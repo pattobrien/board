@@ -7,7 +7,8 @@ import { z } from 'zod'
 import { envelope, eventSchema } from './events.ts'
 import type { ReceivedEvent, ResolvedTarget, SyncContext } from './provider.ts'
 import { createGitHubAdapter } from '@chat-adapter/github'
-import { connectGitHubAdapter } from '@vercel/connect/chat'
+import { connectChat } from './connect.ts'
+import { ownWrites } from './own-writes.ts'
 import { into, withRoutes, type SyncFn, type SyncUnit } from './fn.ts'
 
 /** `owner/repo:12` (and its review threads) → `owner/repo:pulls`; `owner/repo:issue:3` → `owner/repo:issues`. */
@@ -30,6 +31,7 @@ type Comment = { id: number; in_reply_to_id?: number; user?: User; body?: string
 type Repository = { name: string; owner: { login: string } }
 type CommentPayload = {
   action?: string
+  sender?: User
   comment?: Comment
   issue?: { number?: number; pull_request?: unknown }
   pull_request?: { number?: number }
@@ -270,7 +272,7 @@ export const GitHubEvent = z.discriminatedUnion('type', [
 export type GitHubEvent = z.infer<typeof GitHubEvent>
 
 export type GitHubRepo = SyncUnit<GitHubEvent> | { pulls?: SyncUnit<GitHubEvent>; issues?: SyncUnit<GitHubEvent> }
-export type GitHubOptions = {
+export type GitHubAdapterOptions = {
   /**
    * A Vercel Connect connector (`'github/acme'`): board builds the GitHub adapter.
    * Or your own Chat SDK adapter.
@@ -281,7 +283,18 @@ export type GitHubOptions = {
    * board looks it up from the installation token; set it to skip that call.
    */
   botUserId?: number
+  token?: never
+  webhookSecret?: never
+  apiUrl?: never
 }
+export type GitHubTokenOptions = {
+  token: string
+  webhookSecret: string
+  apiUrl?: string
+  adapter?: never
+  botUserId?: never
+}
+export type GitHubOptions = GitHubAdapterOptions | GitHubTokenOptions
 
 /**
  * Syncs GitHub with the board: `app` is a Vercel Connect connector
@@ -330,7 +343,12 @@ type Detecting = {
  * the app's bot user for the same token.
  */
 function fromConnector(connector: string, botUserId: number | undefined): Adapter {
-  const adapter = createGitHubAdapter({ ...connectGitHubAdapter(connector), ...(botUserId !== undefined ? { botUserId } : {}) })
+  const connected = async () => (await connectChat()).connectGitHubAdapter(connector)
+  const adapter = createGitHubAdapter({
+    installationToken: async () => (await connected()).installationToken(),
+    webhookVerifier: async (request, body) => (await connected()).webhookVerifier(request, body),
+    ...(botUserId !== undefined ? { botUserId } : {}),
+  })
   const detecting = adapter as unknown as Detecting
   detecting.detectBotUserId = async (octokit) => {
     if (detecting._botUserId !== null || !octokit.graphql) return
@@ -347,18 +365,27 @@ function fromConnector(connector: string, botUserId: number | undefined): Adapte
   return adapter as unknown as Adapter
 }
 
+function fromToken({ token, webhookSecret, apiUrl }: GitHubTokenOptions): Adapter {
+  if (!token) throw new Error('github needs a token: github({ token, webhookSecret }, repos({ … }))')
+  if (!webhookSecret) throw new Error('github needs the webhook secret its webhooks are signed with: github({ token, webhookSecret }, repos({ … }))')
+  return createGitHubAdapter({ token, webhookSecret, ...(apiUrl ? { apiUrl } : {}) })
+}
+
 export class GitHubProvider extends ChatSyncProvider<GitHubEvent> {
 
   constructor(given: GitHubOptions, sync: SyncFn<GitHubEvent>) {
+    const own = given.adapter === undefined ? ownWrites() : undefined
     const options = {
-      ...given,
-      adapter: typeof given.adapter === 'string'
-        ? fromConnector(given.adapter, given.botUserId)
-        : given.adapter,
+      adapter: given.adapter === undefined
+        ? fromToken(given)
+        : typeof given.adapter === 'string'
+          ? fromConnector(given.adapter, given.botUserId)
+          : given.adapter,
     }
     super({
       platform: 'github',
       adapter: options.adapter,
+      ...(own ? { ownWrites: own } : {}),
       canStartThreads: false,
       // By their login, which an import keeps as their name. Their handle isn't it everywhere: a sync
       // elsewhere's user goes by `<project>/<login>` on the board, which GitHub would read as a team.
@@ -434,9 +461,10 @@ export class GitHubProvider extends ChatSyncProvider<GitHubEvent> {
         } catch {
           return []
         }
-        if ((payload.action !== 'edited' && payload.action !== 'deleted') || !payload.comment?.id || !payload.repository) return []
+        const adapter = options.adapter as Adapter & CommentParser & { botUserId?: string }
+        const skipped = own !== undefined && payload.action === 'created' && payload.sender?.id !== undefined && String(payload.sender.id) === adapter.botUserId
+        if ((payload.action !== 'edited' && payload.action !== 'deleted' && !skipped) || !payload.comment?.id || !payload.repository) return []
         const { comment, repository } = payload
-        const adapter = options.adapter as Adapter & CommentParser
         const review = name === 'pull_request_review_comment'
         const number = review ? payload.pull_request?.number : payload.issue?.number
         if (!number) return []
@@ -448,8 +476,9 @@ export class GitHubProvider extends ChatSyncProvider<GitHubEvent> {
         const message = review
           ? adapter.parseReviewComment(comment, repository, number, threadId)
           : adapter.parseIssueComment(comment, repository, number, threadId, type)
+        if (skipped) return [{ kind: 'message', message }]
         // The board's own comments: it made the change, so it already has it.
-        if (message.author.isMe) return []
+        if (message.author.isMe && !own) return []
         return payload.action === 'edited'
           ? [{ kind: 'edited', message }]
           : [{ kind: 'deleted', thread: threadId, message: message.id, raw: payload }]

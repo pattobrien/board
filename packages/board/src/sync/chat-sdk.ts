@@ -14,7 +14,7 @@ const schemaOf = <P extends string>(platform: P) => eventSchema(platform, 'messa
 export type ChatSdkEvent<P extends string = string> = z.infer<ReturnType<typeof schemaOf<P>>>
 
 /** The adapter, and hooks for what board can't read from it. Every hook is optional. */
-export type ChatSdkOptions<P extends string = string> = Omit<ChatTransport, 'platform'> & {
+export type ChatSdkOptions<P extends string = string> = Omit<ChatTransport, 'platform' | 'ownWrites'> & {
   /** The platform's name, in author IDs, author labels, and `vb sources`. The adapter's `name` unless given. */
   platform?: P
   /**

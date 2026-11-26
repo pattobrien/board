@@ -6,7 +6,8 @@ import { z } from 'zod'
 import { envelope, eventSchema } from './events.ts'
 import { UnreadableError, type ProviderDelivery, type ProviderPost, type ReceivedEvent, type ResolvedTarget, type SyncContext } from './provider.ts'
 import { createLinearAdapter } from '@chat-adapter/linear'
-import { connectLinearAdapter } from '@vercel/connect/chat'
+import { connectChat } from './connect.ts'
+import { ownWrites, type OwnWrites } from './own-writes.ts'
 import { channels, type SyncFn, type SyncUnit } from './fn.ts'
 import { slug, tagOf } from './tags.ts'
 import type { SourceMessage, SourceRead } from '../api/routes.ts'
@@ -14,14 +15,24 @@ import type { SourceMessage, SourceRead } from '../api/routes.ts'
 export const LinearEvent = eventSchema('linear', 'comment')
 export type LinearEvent = z.infer<typeof LinearEvent>
 
-export type LinearOptions = {
+export type LinearAdapterOptions = {
   /**
    * A Vercel Connect connector (`'linear/acme'`) holding a Linear app's token: board builds the
    * Chat SDK adapter from it. Or your own adapter from `createLinearAdapter`, in its default
    * `comments` mode, with the app's own token: the adapter skips what its token's user writes.
    */
   adapter: Adapter | string
+  apiKey?: never
+  webhookSecret?: never
+  apiUrl?: never
 }
+export type LinearKeyOptions = {
+  apiKey: string
+  webhookSecret: string
+  apiUrl?: string
+  adapter?: never
+}
+export type LinearOptions = LinearAdapterOptions | LinearKeyOptions
 
 /**
  * Syncs Linear with the board: `app` is a Vercel Connect connector (`'linear/acme'`) or the
@@ -135,6 +146,7 @@ type LinearClient = {
 
 /** The copy of an issue the board opened: the issue itself, not a comment. */
 const OPENED = 'issue'
+const openedId = (issue: string | undefined) => `issue:${issue}`
 /** A root's copy: one the board opened, or imported (`lifecycle:<event>`, `root:<event>`). Comment IDs are UUIDs. */
 const isIssue = (message: string) => message === OPENED || message.includes(':')
 
@@ -209,17 +221,37 @@ function issueMessage(issue: ReadIssue, descriptionMax: number | null): SourceMe
   }
 }
 
+function fromConnector(connector: string) {
+  const connected = async () => (await connectChat()).connectLinearAdapter(connector)
+  return createLinearAdapter({
+    accessToken: async () => (await connected()).accessToken(),
+    webhookVerifier: async (request, body) => (await connected()).webhookVerifier(request, body),
+    mode: 'comments',
+  })
+}
+
+function fromKey({ apiKey, webhookSecret, apiUrl }: LinearKeyOptions) {
+  if (!apiKey) throw new Error('linear needs an API key: linear({ apiKey, webhookSecret }, teams({ … }))')
+  if (!webhookSecret) throw new Error("linear needs its webhook's signing secret: linear({ apiKey, webhookSecret }, teams({ … }))")
+  return createLinearAdapter({ apiKey, webhookSecret, mode: 'comments', ...(apiUrl ? { apiUrl } : {}) })
+}
+
 export class LinearProvider extends ChatSyncProvider<LinearEvent> {
   private readonly linear: LinearAdapter
   private readonly teamIds = new Map<string, string>()
+  private readonly own: OwnWrites | undefined
 
   constructor(given: LinearOptions, sync: SyncFn<LinearEvent>) {
-    const adapter = (typeof given.adapter === 'string'
-      ? createLinearAdapter({ ...connectLinearAdapter(given.adapter), mode: 'comments' })
-      : given.adapter) as unknown as LinearAdapter
+    const own = given.adapter === undefined ? ownWrites() : undefined
+    const adapter = (given.adapter === undefined
+      ? fromKey(given)
+      : typeof given.adapter === 'string'
+        ? fromConnector(given.adapter)
+        : given.adapter) as unknown as LinearAdapter
     super({
       platform: 'linear',
       adapter,
+      ...(own ? { ownWrites: own } : {}),
       canStartThreads: true,
       // Checked against Linear by the class's own `resolveChannel` and `resolveTarget`, which reach its API.
       resolveChannel: (key) => Promise.resolve(key.toUpperCase()),
@@ -247,8 +279,10 @@ export class LinearProvider extends ChatSyncProvider<LinearEvent> {
         } catch {
           return []
         }
-        if (payload.type !== 'Comment' || (payload.action !== 'update' && payload.action !== 'remove')) return []
+        if (payload.type !== 'Comment') return []
         const { data } = payload
+        const skipped = own !== undefined && payload.action === 'create' && data.user?.id !== undefined && data.user.id === adapter.defaultBotUserId
+        if (payload.action !== 'update' && payload.action !== 'remove' && !skipped) return []
         const issueId = data.issueId ?? data.issue?.id
         if (!issueId || !data.user) return []
         const message = adapter.parseMessage({
@@ -259,13 +293,14 @@ export class LinearProvider extends ChatSyncProvider<LinearEvent> {
             user: { type: 'user', id: data.user.id, displayName: handleOf(data.user) ?? 'unknown', fullName: data.user.name ?? 'unknown', email: undefined, avatarUrl: data.user.avatarUrl ?? undefined },
           },
         })
+        if (skipped) return [{ kind: 'message', message }]
         // The board's own comments: it made the change, so it already has it.
-        if (message.author.isMe) return []
+        if (message.author.isMe && !own) return []
         return payload.action === 'update'
           ? [{ kind: 'edited', message }]
           : [{ kind: 'deleted', thread: message.threadId, message: message.id, raw: payload }]
       },
-      intercept(key, headers, body): ReceivedEvent[] {
+      async intercept(key, headers, body): Promise<ReceivedEvent[]> {
         let payload: IssuePayload
         try {
           payload = JSON.parse(body) as IssuePayload
@@ -282,15 +317,17 @@ export class LinearProvider extends ChatSyncProvider<LinearEvent> {
         // An issue the board opened: its root is the board's, recorded when the post returns,
         // so this event only labels it, and never opens a second root for the same issue.
         const bot = adapter.defaultBotUserId
-        const own = payload.actor?.id !== undefined && payload.actor.id === bot
+        const byToken = payload.actor?.id !== undefined && payload.actor.id === bot
+        const opened = own ? await own.has(openedId(data.id)) : bot !== null && data.creatorId === bot
+        const mine = own ? byToken && opened : byToken
         // An edit opens the thread of an issue the board hasn't seen, so issues that predate the
         // mirror, or moved into a mirrored team, come in when someone next touches them. Not an
         // issue the board created (its root is recorded when the post returns, and an edit in
         // that window would open a second one), and not Linear's own automations or an archive,
         // which sweep through old issues in bulk.
         const opens = created
-          ? !own
-          : !own && (bot === null || data.creatorId !== bot) && payload.actor?.type === 'user' && !data.archivedAt
+          ? !mine
+          : !mine && !opened && payload.actor?.type === 'user' && !data.archivedAt
         const delivery = headers.get('linear-delivery') ?? `${payload.webhookId}:${payload.webhookTimestamp}`
         const properties = propertiesOf(data)
         return [{
@@ -308,7 +345,7 @@ export class LinearProvider extends ChatSyncProvider<LinearEvent> {
             reply: null,
             createRoot: opens,
             ...(retitled ? { retitled: true } : {}),
-            author: author(payload.actor, own),
+            author: author(payload.actor, own ? false : mine),
           },
           raw: payload,
           dedupe: `lifecycle:${delivery}`,
@@ -316,6 +353,11 @@ export class LinearProvider extends ChatSyncProvider<LinearEvent> {
       },
     }, sync)
     this.linear = adapter
+    this.own = own
+  }
+
+  protected override writeId(_thread: string, message: string): string {
+    return message
   }
 
   /**
@@ -496,7 +538,8 @@ export class LinearProvider extends ChatSyncProvider<LinearEvent> {
       return { ...sent, thread: target }
     }
     const teamId = await this.team(target)
-    const created = await this.api(() => this.client().createIssue({ teamId, title: titleOf(post.markdown), description: post.markdown }))
+    const opening = () => this.api(() => this.client().createIssue({ teamId, title: titleOf(post.markdown), description: post.markdown }))
+    const created = await (this.own ? this.own.write(opening, (issue) => openedId(issue.issueId)) : opening())
     if (!created.issueId) throw new Error(`Linear didn't return the issue it opened in ${target}`)
     return { thread: `${target.toUpperCase()}:${created.issueId}`, message: OPENED }
   }
