@@ -539,6 +539,17 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     return { attachments, notes }
   }
 
+  async function delivered(event: ExternalEvent): Promise<boolean> {
+    if (event.kind !== 'message' && event.kind !== 'deleted' && (event.kind !== 'edited' || event.linksOnly)) return false
+    for (const thread of new Set([event.subthread ?? event.thread, event.thread])) {
+      const copied = (await find({ thread, message: event.message })).message
+      if (copied === null) continue
+      const origin = (await messageOf(copied))?.origin
+      return !origin || origin.message !== event.message
+    }
+    return false
+  }
+
   /** One platform event from the inbox, through its entry's sync function. `id` is its ID there, which its writes derive theirs from. */
   async function inbound(key: string, received: InboxDelivery, meta: { id: string; attempt: number }) {
     const platform = platformOf(key)
@@ -546,6 +557,7 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
     const item = { ...received, event: keyedEvent(key, platform.platform, received.event) }
     const { event, raw } = item
     const linked = (await find({ thread: event.thread })).thread ?? undefined
+    if (platform.writesAsUser && (await delivered(event))) return
     if (event.kind === 'message') {
       const copied = (await find({ thread: event.subthread ?? event.thread, message: event.message })).message
       if (copied !== null) {

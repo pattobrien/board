@@ -75,6 +75,7 @@ export type ProviderOptions = {
   uploadsFiles?: boolean
   /** Whether a new thread's root can carry its files in the same message as its text. */
   startsThreadsWithFiles?: boolean
+  writesAsUser?: boolean
 }
 
 export const ReceivedEvent = z.object({ event: ExternalEvent, raw: z.unknown(), dedupe: z.string().min(1) })
@@ -91,6 +92,7 @@ export abstract class SyncProvider<E extends ProviderEvent = ProviderEvent> {
   readonly singleReaction: boolean
   readonly uploadsFiles: boolean
   readonly startsThreadsWithFiles: boolean
+  readonly writesAsUser: boolean
   // A method's parameter is checked both ways, so a SlackProvider is still a SyncProvider.
   private readonly fn: { run(sync: Sync<E>): unknown }
   protected readonly options: ProviderOptions
@@ -106,6 +108,7 @@ export abstract class SyncProvider<E extends ProviderEvent = ProviderEvent> {
     this.singleReaction = options.singleReaction ?? false
     this.uploadsFiles = options.uploadsFiles ?? false
     this.startsThreadsWithFiles = this.uploadsFiles && (options.startsThreadsWithFiles ?? false)
+    this.writesAsUser = options.writesAsUser ?? false
   }
 
   abstract receive(key: string, request: Request, emit: Receive): Promise<Response>

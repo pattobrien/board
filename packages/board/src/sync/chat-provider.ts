@@ -9,6 +9,7 @@ import type { SyncFn } from './fn.ts'
 import type { SourceJoin, SourceRead } from '../api/routes.ts'
 import { createChat, markdownOf } from './chat.ts'
 import { ephemeralState } from './state.ts'
+import type { OwnWrites } from './own-writes.ts'
 import { externalAuthor } from './types.ts'
 export { externalAuthor } from './types.ts'
 
@@ -17,8 +18,9 @@ export type ChatInput =
   | { kind: 'deleted'; thread: string; message: string; raw: unknown }
   | { kind: 'reaction'; reaction: ReactionEvent }
 
-export type ChatTransport = Omit<ProviderOptions, 'uploadsFiles'> & {
+export type ChatTransport = Omit<ProviderOptions, 'uploadsFiles' | 'writesAsUser'> & {
   adapter: Adapter
+  ownWrites?: OwnWrites
   /**
    * Where Chat SDK and the adapter keep their state, like `createRedisState()`. In memory unless
    * given, which is enough when the board's log is all an adapter needs to last.
@@ -58,9 +60,9 @@ export type ChatTransport = Omit<ProviderOptions, 'uploadsFiles'> & {
   join?(target: string): Promise<SourceJoin>
   avatar?(message: ChatMessage): Promise<string | null>
   fetchRoot?(thread: string): Promise<Omit<SyncRoot, 'raw'> & { raw?: unknown }>
-  intercept?(key: string, headers: Headers, body: string): ReceivedEvent[]
+  intercept?(key: string, headers: Headers, body: string): ReceivedEvent[] | Promise<ReceivedEvent[]>
   /** Edits and deletes in a webhook that the adapter doesn't emit itself, as the adapter would have. */
-  missed?(headers: Headers, body: string): ChatInput[]
+  missed?(headers: Headers, body: string): ChatInput[] | Promise<ChatInput[]>
   uploadFiles?(thread: string, files: FileUpload[]): Promise<FileDelivery>
   /** The name a file is uploaded under, when the platform reads more into a name than the board does. */
   uploadName?(file: ProviderFile): string
@@ -92,7 +94,7 @@ export abstract class ChatSyncProvider<E extends ProviderEvent = ProviderEvent> 
   private initialized: Promise<void> | undefined
 
   constructor(transport: ChatTransport, sync: SyncFn<E>) {
-    super({ ...transport, uploadsFiles: !!transport.uploadFiles }, sync)
+    super({ ...transport, uploadsFiles: !!transport.uploadFiles, writesAsUser: !!transport.ownWrites }, sync)
     this.transport = transport
     this.state = transport.state ?? ephemeralState()
     this.chat = createChat(transport.adapter, this.claiming(this.state))
@@ -196,10 +198,21 @@ export abstract class ChatSyncProvider<E extends ProviderEvent = ProviderEvent> 
     } }
   }
 
+  protected writeId(thread: string, message: string): string {
+    return `${thread}|${message}`
+  }
+
+  private async wrote(input: ChatInput): Promise<boolean> {
+    const own = this.transport.ownWrites
+    if (!own || input.kind !== 'message') return false
+    return own.has(this.writeId(input.message.threadId, input.message.id))
+  }
+
   private async emit(input: ChatInput) {
     const context = this.receiving.getStore()
     if (!context) throw new Error('Chat SDK emitted an event outside a verified request')
     try {
+      if (await this.wrote(input)) return
       await context.emit(await this.normalize(context.key, input))
     } catch (error) {
       // Kept here too: an adapter may catch what its handlers throw (Telegram's does) and answer 200.
@@ -254,8 +267,8 @@ export abstract class ChatSyncProvider<E extends ProviderEvent = ProviderEvent> 
     const failed = results.find((result) => result.status === 'rejected')
     if (failed) throw failed.reason
     if (response.ok && (this.transport.intercept || this.transport.missed)) {
-      for (const input of this.transport.missed?.(request.headers, body) ?? []) await emit(await this.normalize(key, input))
-      for (const received of this.transport.intercept?.(key, request.headers, body) ?? []) await emit(received)
+      for (const input of (await this.transport.missed?.(request.headers, body)) ?? []) if (!(await this.wrote(input))) await emit(await this.normalize(key, input))
+      for (const received of (await this.transport.intercept?.(key, request.headers, body)) ?? []) await emit(received)
     }
     return response
   }
@@ -317,7 +330,9 @@ export abstract class ChatSyncProvider<E extends ProviderEvent = ProviderEvent> 
   override async post(target: string, kind: ResolvedTarget['kind'], { as: _sender, deployments: _listed, files, ...body }: ProviderPost): Promise<ProviderDelivery> {
     if (kind === 'channel' && !this.canStartThreads) throw new Error(`${this.platform} cannot start threads`)
     await this.ready()
-    const sent = await (kind === 'channel' ? this.chat.channel(this.toChat(target)) : this.chat.thread(this.toChat(target))).post(files?.length ? { ...body, files: this.named(files) } : body)
+    const posting = () => (kind === 'channel' ? this.chat.channel(this.toChat(target)) : this.chat.thread(this.toChat(target))).post(files?.length ? { ...body, files: this.named(files) } : body)
+    const own = this.transport.ownWrites
+    const sent = await (own ? own.write(posting, (posted) => this.writeId(posted.threadId, posted.id)) : posting())
     return { thread: this.toNative(sent.threadId), message: sent.id, ...(files?.length ? { files: this.transport.fileIds?.(sent.raw) ?? [] } : {}) }
   }
   override async edit(thread: string, message: string, { as: _sender, deployments: _listed, files, ...body }: ProviderPost) {
