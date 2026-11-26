@@ -120,6 +120,8 @@ async function workerd() {
   return {
     url,
     team: board({ backend: http(url, { fetch: authorized }) }).as(null),
+    call: async (method: string, path: string, body: unknown) =>
+      (await authorized(`${url}${path}`, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json(),
     vb: (args: string[]) => run(process.execPath, [CLI, ...args], { ...clean, HOME: home, XDG_CONFIG_HOME: home, BOARD_URL: url, BOARD_TOKEN: token }),
     instance: async () => (await (await fetch(`http://127.0.0.1:${port}/__test/instance`)).json()) as { instance: string; alarms: number },
     evict: async () => void (await fetch(`http://127.0.0.1:${port}/__test/evict`)),
@@ -155,6 +157,8 @@ async function served() {
     },
   }
 }
+
+const bytes = (length: number) => new Uint8Array(randomBytes(length))
 
 const statuses = (report: ConformanceReport) => report.checks.map((check) => `${check.status}  ${check.group}  ${check.name}`)
 
@@ -218,7 +222,7 @@ describe('cloudflare(), in a Durable Object in workerd', () => {
   })
 
   it('keeps attachments in R2, through a restart of the object', async () => {
-    const data = randomBytes(64 * 1024)
+    const data = bytes(64 * 1024)
     const attachment = await worker.team.upload({ name: 'noise.bin', type: 'application/octet-stream', data })
     const posted = await worker.team.post('files', { text: 'with a file', attachments: [attachment.id] })
     await worker.evict()
@@ -229,6 +233,38 @@ describe('cloudflare(), in a Durable Object in workerd', () => {
     const downloaded = await worker.team.download(attachment.id)
     expect(downloaded.headers.get('content-type')).toBe('application/octet-stream')
     expect(Buffer.from(await downloaded.arrayBuffer()).equals(data)).toBe(true)
+  })
+
+  it('takes a file too big for one request straight into R2, on a URL it signed for that file alone', async () => {
+    const data = bytes(5 * 1024 * 1024 + 123)
+    const attachment = await worker.team.upload({ name: 'big.bin', type: 'application/octet-stream', data })
+    expect(attachment).toMatchObject({ name: 'big.bin', type: 'application/octet-stream', size: data.byteLength })
+    await worker.team.post('files', { text: 'with a big file', attachments: [attachment.id] })
+    await worker.evict()
+    expect(Buffer.from(await (await worker.team.download(attachment.id)).arrayBuffer()).equals(data)).toBe(true)
+
+    const uploads = `${worker.url}/attachments/uploads/`
+    const size = 1024
+    const started = (await worker.call('POST', '/attachments/uploads', { name: 'by-hand.bin', type: 'application/octet-stream', size })) as { id: string; url: string }
+    expect(started.url.startsWith(uploads)).toBe(true)
+    const put = async (url: string, body: Uint8Array<ArrayBuffer>, type = 'application/octet-stream') => {
+      const response = await fetch(url, { method: 'PUT', headers: { 'content-type': type }, body })
+      return [response.status, ((await response.json()) as { error?: { code: string } }).error?.code]
+    }
+    const [ticket, signature] = started.url.slice(uploads.length).split('.')
+    const elsewhere = Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(ticket!, 'base64url').toString()), key: `board/attachments/${attachment.id}.json` })).toString('base64url')
+    expect(await put(`${uploads}${elsewhere}.${signature}`, bytes(size))).toEqual([403, 'upload_refused'])
+    expect(await put(`${uploads}${ticket}.${randomBytes(32).toString('base64url')}`, bytes(size))).toEqual([403, 'upload_refused'])
+    expect(await put(started.url, bytes(size + 1))).toEqual([413, 'too_large'])
+    expect(await put(started.url, bytes(size), 'text/plain')).toEqual([400, 'invalid_request'])
+    expect(await worker.call('POST', `/attachments/uploads/${started.id}`, {})).toMatchObject({ error: { code: 'not_uploaded' } })
+
+    const first = bytes(size)
+    expect(await put(started.url, first)).toEqual([201, undefined])
+    expect(await put(started.url, bytes(size))).toEqual([409, 'already_uploaded'])
+    expect(await worker.call('POST', `/attachments/uploads/${started.id}`, {})).toMatchObject({ attachment: { id: started.id, name: 'by-hand.bin', size } })
+    expect(Buffer.from(await (await worker.team.download(started.id)).arrayBuffer()).equals(first)).toBe(true)
+    expect(Buffer.from(await (await worker.team.download(attachment.id)).arrayBuffer()).equals(data)).toBe(true)
   })
 
   it("counts the rows a statement changed, and undoes a transaction that throws, on the object's SQLite", async () => {

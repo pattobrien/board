@@ -1,5 +1,5 @@
 import { a2 } from './a2.ts'
-import type { Backend } from './backend.ts'
+import type { Backend, BoardBinding } from './backend.ts'
 import { r2Blob, type R2 } from './r2-blob.ts'
 import { alarmScheduler, type AlarmStorage } from '../scheduler/alarm.ts'
 import { durable } from '../store/durable.ts'
@@ -32,12 +32,24 @@ function kept(storage: CloudflareStorage, key: string, make: () => string): stri
 export function cloudflare(options: CloudflareOptions): CloudflareBackend {
   const { storage, bucket } = options
   storage.sql.exec(SCHEMA)
+  let binding: BoardBinding | null = null
+  const files = bucket
+    ? r2Blob(bucket, {
+        prefix: kept(storage, 'files', () => crypto.randomUUID()),
+        secret: kept(storage, 'uploads', () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))),
+        url: () => binding?.url() ?? null,
+      })
+    : null
   const scheduler = alarmScheduler(storage)
-  const { scheduler: _callback, ...backend } = a2({
-    store: durable(storage),
-    scheduler,
-    ...(bucket ? { blob: r2Blob(bucket, kept(storage, 'files', () => crypto.randomUUID())) } : {}),
-  })
+  const { scheduler: _callback, bind, ...backend } = a2({ store: durable(storage), scheduler, ...(files ? { blob: files.blob } : {}) })
   scheduler.resume().catch((error: unknown) => console.error("[board] the board's alarm isn't armed:", error))
-  return { ...backend, alarm: () => scheduler.alarm() }
+  return {
+    ...backend,
+    routes: files ? [files.upload] : [],
+    bind(given) {
+      binding = given
+      bind(given)
+    },
+    alarm: () => scheduler.alarm(),
+  }
 }
