@@ -1,7 +1,15 @@
+import { DurableObject } from 'cloudflare:workers'
+import { createLocalJWKSet } from 'jose'
+import { board } from '@vercel/board'
+import { oidcTokens } from '@vercel/board/access'
+import { cloudflare } from '@vercel/board/backend-cloudflare'
 import { durableDb, durableSqlite } from '../../src/store/durable.ts'
-import fixture, { BoardObject as Fixture, type Env } from './worker.ts'
+import fixture, { BoardObject as Fixture, type Env as FixtureEnv } from './worker.ts'
+
+type Env = FixtureEnv & { WATCHED: DurableObjectNamespace<WatchedObject> }
 
 const EVICT = '/__test/evict'
+const WATCHED = '/watched'
 
 const refused = (run: () => unknown) => {
   try {
@@ -68,10 +76,44 @@ export class BoardObject extends Fixture {
   }
 }
 
+export class WatchedObject extends DurableObject<Env> {
+  backend = cloudflare({ storage: this.ctx.storage })
+  team = board({
+    backend: this.backend,
+    url: this.env.BOARD_URL.replace('/api/board', `${WATCHED}/api/board`),
+    authenticate: oidcTokens({ local: { issuer: this.env.BOARD_ISSUER, jwks: createLocalJWKSet(JSON.parse(this.env.BOARD_JWKS)) } }),
+    watch: {
+      flaky: {
+        tail: 'watched',
+        run: async ({ event, board }) => {
+          if (event.type !== 'message.posted' || !event.message || event.message.re !== null) return
+          const attempts = (this.ctx.storage.kv.get<number>('attempts') ?? 0) + 1
+          this.ctx.storage.kv.put('attempts', attempts)
+          if (attempts === 1) throw new Error('the watcher fails its first attempt')
+          await board.reply(event.message.id, `answered on attempt ${attempts}`)
+        },
+      },
+    },
+  })
+
+  override async fetch(request: Request) {
+    const { pathname } = new URL(request.url)
+    if (pathname === `${WATCHED}${EVICT}`) this.ctx.abort('evicted by a test')
+    if (pathname === `${WATCHED}/__test/attempts`) return Response.json({ attempts: this.ctx.storage.kv.get<number>('attempts') ?? 0 })
+    return this.team.fetch(request)
+  }
+
+  override alarm() {
+    return this.backend.alarm()
+  }
+}
+
 export default {
   async fetch(request, env) {
-    if (new URL(request.url).pathname !== EVICT) return fixture.fetch(request, env)
-    await fixture.fetch(request, env).catch(() => null)
+    const { pathname } = new URL(request.url)
+    const answer = () => (pathname.startsWith(`${WATCHED}/`) ? env.WATCHED.getByName('watched').fetch(request) : fixture.fetch(request, env))
+    if (!pathname.endsWith(EVICT)) return answer()
+    await answer().catch(() => null)
     return new Response(null, { status: 204 })
   },
 } satisfies ExportedHandler<Env>

@@ -1,40 +1,14 @@
-import { DatabaseSync } from 'node:sqlite'
 import type { DrainableServer, SchedulerTask } from 'experimental-a2/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { alarmScheduler, type AlarmStorage } from '../src/scheduler/alarm.ts'
+import { alarmScheduler } from '../src/scheduler/alarm.ts'
+import { durableStorage } from './durable-storage.ts'
 
-/** A Durable Object's storage, as far as the scheduler uses it: SQLite, and one alarm, which `fire` rings as the platform does. */
 function durableObject() {
-  const db = new DatabaseSync(':memory:')
-  const state: { alarm: number | null } = { alarm: null }
-  const storage: AlarmStorage = {
-    sql: {
-      exec(query, ...bindings) {
-        if (bindings.length === 0 && query.trim().split(';').filter((statement) => statement.trim()).length > 1) {
-          db.exec(query)
-          return { toArray: () => [] }
-        }
-        const rows = db.prepare(query).all(...(bindings as (string | number | null)[])) as Record<string, string | number | null>[]
-        return { toArray: () => rows }
-      },
-    },
-    transactionSync: (closure) => closure(),
-    getAlarm: async () => state.alarm,
-    async setAlarm(at) {
-      state.alarm = at
-    },
-  }
+  const object = durableStorage()
   return {
-    storage,
-    state,
-    pending: () => db.prepare('select key, attempts from board_scheduler_tasks order by due_at, key').all() as { key: string; attempts: number }[],
-    /** Rings the alarm if it's due: the platform clears it, then calls the object's `alarm()`. */
-    async fire(scheduler: { alarm(): Promise<void> }) {
-      if (state.alarm === null || state.alarm > Date.now()) return false
-      state.alarm = null
-      await scheduler.alarm()
-      return true
-    },
+    ...object,
+    pending: () => object.rows('select key, attempts from board_scheduler_tasks order by due_at, key') as { key: string; attempts: number }[],
+    fire: object.ring,
   }
 }
 

@@ -48,14 +48,11 @@ async function workerd() {
   const url = `http://127.0.0.1:${port}/api/board`
   const { publicKey, privateKey } = await generateKeyPair('ES256')
   const jwks = JSON.stringify({ keys: [{ ...(await exportJWK(publicKey)), kid: 'local', alg: 'ES256' }] })
-  const token = await new SignJWT({})
-    .setProtectedHeader({ alg: 'ES256', kid: 'local' })
-    .setIssuer(ISSUER)
-    .setAudience(url)
-    .setSubject('fixture')
-    .setIssuedAt()
-    .setExpirationTime('1h')
-    .sign(privateKey)
+  const signed = (audience: string) =>
+    new SignJWT({}).setProtectedHeader({ alg: 'ES256', kid: 'local' }).setIssuer(ISSUER).setAudience(audience).setSubject('fixture').setIssuedAt().setExpirationTime('1h').sign(privateKey)
+  const token = await signed(url)
+  const watchedUrl = `http://127.0.0.1:${port}/watched/api/board`
+  const watchedToken = await signed(watchedUrl)
   const env = { ...clean, HOME: home, XDG_CONFIG_HOME: home, WRANGLER_SEND_METRICS: 'false', WRANGLER_LOG_PATH: join(home, 'logs'), WRANGLER_REGISTRY_PATH: join(home, 'registry'), CI: '1' }
 
   let child: ChildProcess | null = null
@@ -67,9 +64,8 @@ async function workerd() {
       join(BIN, 'wrangler'),
       [
         'dev',
-        join(FIXTURE, 'harness.ts'),
         '--config',
-        join(FIXTURE, 'wrangler.jsonc'),
+        join(FIXTURE, 'harness.jsonc'),
         '--ip',
         '127.0.0.1',
         '--port',
@@ -109,11 +105,14 @@ async function workerd() {
     await exited
   }
 
-  const authorized: typeof fetch = (input, init) => {
-    const request = new Request(input, init)
-    request.headers.set('authorization', `Bearer ${token}`)
-    return fetch(request)
-  }
+  const bearer =
+    (credential: string): typeof fetch =>
+    (input, init) => {
+      const request = new Request(input, init)
+      request.headers.set('authorization', `Bearer ${credential}`)
+      return fetch(request)
+    }
+  const authorized = bearer(token)
 
   await mkdir(state, { recursive: true })
   await start()
@@ -126,6 +125,11 @@ async function workerd() {
     instance: async () => (await (await fetch(`http://127.0.0.1:${port}/__test/instance`)).json()) as { instance: string; alarms: number },
     evict: async () => void (await fetch(`http://127.0.0.1:${port}/__test/evict`)),
     drivers: async () => (await fetch(`http://127.0.0.1:${port}/__test/drivers`)).json(),
+    watched: {
+      team: board({ backend: http(watchedUrl, { fetch: bearer(watchedToken) }) }).as(null),
+      attempts: async () => ((await (await fetch(`http://127.0.0.1:${port}/watched/__test/attempts`)).json()) as { attempts: number }).attempts,
+      evict: async () => void (await fetch(`http://127.0.0.1:${port}/watched/__test/evict`)),
+    },
     async restart() {
       await stop()
       await start()
@@ -221,6 +225,32 @@ describe('cloudflare(), in a Durable Object in workerd', () => {
     expect((await worker.team.schedules({ all: true, channel })).map((schedule) => schedule.next)).toEqual([null])
   })
 
+  it('keeps a message, and finds text, past what SQLite binds and matches in a Durable Object', async () => {
+    const labels = Object.fromEntries(Array.from({ length: 70 }, (_, n) => [`key-${n}`, `value-${n}`]))
+    const mentions = Array.from({ length: 70 }, (_, n) => `@[slack:user:U${n}]`).join(' ')
+    const long = 'the quick brown fox jumps over the lazy dog, and then 100% of the way_back again'
+    const posted = await worker.team.post('limits', { text: `${long.toUpperCase()} ${mentions}`, labels })
+    const replies = await Promise.all(Array.from({ length: 120 }, (_, n) => worker.team.reply(posted.id, `reply ${n}`)))
+
+    const [message] = (await worker.team.channel('limits').messages({ limit: 1 })).messages
+    expect(message!.id).toBe(replies.map((reply) => Number(reply.id)).sort((a, b) => b - a)[0]!.toString())
+    expect((await worker.team.threads({ label: { 'key-69': 'value-69' } })).threads.map((thread) => thread.message.id)).toEqual([posted.id])
+    expect((await worker.team.threads({ mentions: 'slack:user:U69' })).threads.map((thread) => thread.message.id)).toEqual([posted.id])
+    expect((await worker.team.threads({ text: long })).threads.map((thread) => thread.message.id)).toEqual([posted.id])
+    const thread = await worker.team.thread(posted.id, { limit: 500 })
+    expect(thread.message.labels).toEqual(labels)
+    expect(thread.replies).toHaveLength(120)
+  })
+
+  it("runs a watcher that failed again from the object's alarm, in an object evicted since", async () => {
+    const { team, attempts, evict } = worker.watched
+    const posted = await team.post('watched', 'needs an answer')
+    await vi.waitFor(async () => expect(await attempts()).toBe(1), { timeout: 10_000, interval: 100 })
+    await evict()
+    await vi.waitFor(async () => expect((await team.thread(posted.id)).replies.map((reply) => reply.text)).toEqual(['answered on attempt 2']), { timeout: 30_000, interval: 500 })
+    expect(await attempts()).toBe(2)
+  })
+
   it('keeps attachments in R2, through a restart of the object', async () => {
     const data = bytes(64 * 1024)
     const attachment = await worker.team.upload({ name: 'noise.bin', type: 'application/octet-stream', data })
@@ -285,9 +315,12 @@ describe('cloudflare(), in a Durable Object in workerd', () => {
     })
   })
 
-  it('wires up with the types Cloudflare publishes for a Durable Object and an R2 bucket', async () => {
+  it('wires up with the types Cloudflare publishes for a Durable Object and an R2 bucket, and bundles as wrangler deploys it', async () => {
     const checked = await run(join(BIN, 'tsc'), ['--noEmit', '-p', FIXTURE], clean)
     expect(checked.stdout + checked.stderr).toBe('')
     expect(checked.code).toBe(0)
+    const out = await tmp('cloudflare-bundle-')
+    const bundled = await run(join(BIN, 'wrangler'), ['deploy', '--dry-run', '--outdir', out, '--config', join(FIXTURE, 'wrangler.jsonc')], { ...clean, HOME: out, XDG_CONFIG_HOME: out, WRANGLER_SEND_METRICS: 'false', CI: '1' })
+    expect(bundled.code).toBe(0)
   })
 })

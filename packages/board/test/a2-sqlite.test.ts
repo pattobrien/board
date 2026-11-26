@@ -6,7 +6,9 @@ import type { A2Store, AppendEvent } from 'experimental-a2/server'
 import { sqlite } from 'experimental-a2/store-sqlite'
 import { afterAll, describe, expect, it } from 'vitest'
 import type { HeadRef, StoreConsumer } from '../src/store/a2-internals.ts'
-import { a2Sqlite } from '../src/store/a2-sqlite.ts'
+import { a2Sqlite, type SqliteDriver } from '../src/store/a2-sqlite.ts'
+import { durableSqlite } from '../src/store/durable.ts'
+import { durableStorage } from './durable-storage.ts'
 import { nodeSqlite } from './sqlite-driver.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'board-a2-sqlite-'))
@@ -206,13 +208,32 @@ function steps(seed: number, length: number): Step[] {
       )
     }
     out.push(({ store, answer }) => answer(async () => [await store.cursors(sessionId), await store.read(sessionId, { afterIndex: at % 7 }), await store.read(sessionId, { throughIndex: at % 11 })]))
+    if (i % 100 === 50) {
+      // More events in a batch than a Durable Object's SQLite binds values, then the same batch again, and half of it.
+      const many = Array.from({ length: 130 }, (_, n) => ({ type: 'c', payload: { many: n }, id: `many-${i}-${n}` }))
+      out.push(({ store, answer }) => answer(() => store.append(sessionId, structuredClone(many), { consumers: CONSUMERS })))
+      out.push(({ store, answer }) => answer(() => store.append(sessionId, structuredClone(many), { consumers: CONSUMERS })))
+      out.push(({ store, answer }) => answer(() => store.append(sessionId, [...structuredClone(many).slice(0, 110), { type: 'c', payload: {}, id: `more-${i}` }], { consumers: CONSUMERS })))
+    }
   }
   return out
 }
 
-describe('the log store a Durable Object keeps', () => {
+/** The ported store's drivers: `node:sqlite` as it is, and a Durable Object's SQLite, with what it refuses. */
+const DRIVERS: { name: string; open: (path: string) => SqliteDriver & { close(): void } }[] = [
+  { name: 'node:sqlite', open: nodeSqlite },
+  {
+    name: "a Durable Object's SQLite",
+    open(path) {
+      const object = durableStorage(path)
+      return { ...durableSqlite(object.storage), close: object.close }
+    },
+  },
+]
+
+describe.each(DRIVERS)('the log store a Durable Object keeps, on $name', ({ name, open }) => {
   it.each([1, 2, 3, 4, 5, 6])("answers every call as A2's SQLite store does, and keeps the same rows (run %i)", async (seed) => {
-    const paths = { reference: join(dir, `reference-${seed}.db`), ported: join(dir, `ported-${seed}.db`) }
+    const paths = { reference: join(dir, `reference-${name.length}-${seed}.db`), ported: join(dir, `ported-${name.length}-${seed}.db`) }
     const start = Date.parse('2026-10-01T00:00:00Z')
     const ids = () => {
       let n = 0
@@ -221,7 +242,7 @@ describe('the log store a Durable Object keeps', () => {
     const referenceClock = { at: start }
     const portedClock = { at: start }
     const referenceStore = sqlite({ path: paths.reference, clock: { now: () => new Date(referenceClock.at) }, ids: ids() })
-    const driver = nodeSqlite(paths.ported)
+    const driver = open(paths.ported)
     const reference = harness(referenceStore, referenceClock)
     const ported = harness(a2Sqlite(driver, { clock: { now: () => new Date(portedClock.at) }, ids: ids() }), portedClock)
     try {
@@ -244,7 +265,7 @@ describe('the log store a Durable Object keeps', () => {
   })
 
   it('wakes a stream when an event is appended, and ends it when its reader leaves', async () => {
-    const driver = nodeSqlite(':memory:')
+    const driver = open(':memory:')
     const store = a2Sqlite(driver)
     try {
       await store.append('one', [{ type: 'a', payload: 1 }])
