@@ -121,8 +121,6 @@ class Params {
   }
 }
 
-const likeEscape = (text: string) => text.replace(/[\\%_]/g, (c) => `\\${c}`)
-
 /** A channel, or a channel and everything under it, on the messages table aliased `alias`. */
 function channelClause(alias: string, channel: NonNullable<MessageFilter['channel']>, p: Params): string {
   const path = p.add(channel.path)
@@ -161,7 +159,7 @@ function clauses(filter: MessageFilter, p: Params): string[] {
     out.push(either.length ? `exists (select 1 from board_terms t where t.message_id = m.id and t.term = '${MENTION}' and (${either.join(' or ')}))` : '1 = 0')
   }
   if (filter.from !== undefined) out.push(`coalesce(m.from_key, 'board') = ${p.add(filter.from)}`)
-  if (filter.text !== undefined) out.push(`m.text_lower like ${p.add(`%${likeEscape(filter.text)}%`)} escape '\\'`)
+  if (filter.text !== undefined) out.push(`instr(m.text_lower, ${p.add(filter.text)}) > 0`)
   for (const label of filter.labels ?? []) {
     const values = label.values === null ? '' : ` and t.value in (${p.list(label.values)})`
     out.push(`exists (select 1 from board_terms t where t.message_id in (m.id, m.re) and t.term = ${p.add(label.key)}${values})`)

@@ -59,7 +59,7 @@ export type ProtocolMethods = {
 
 /** A route of a backend's own, beside the protocol: http()'s wake-ups. */
 export type BackendRoute = {
-  method: 'GET' | 'POST'
+  method: 'GET' | 'POST' | 'PUT'
   /** Under the board's mount, with `:param` segments, e.g. `/wake`. One at a protocol route's path takes its place. */
   path: string
   /** `caller` is this deployment's own code, or null for a request, which board() doesn't verify for it: the route checks what it needs. */

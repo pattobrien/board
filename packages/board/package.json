@@ -67,6 +67,10 @@
       "types": "./dist/backend-local.d.mts",
       "default": "./dist/backend-local.mjs"
     },
+    "./backend-cloudflare": {
+      "types": "./dist/backend-cloudflare.d.mts",
+      "default": "./dist/backend-cloudflare.mjs"
+    },
     "./sync": {
       "types": "./dist/sync.d.mts",
       "default": "./dist/sync.mjs"
@@ -116,6 +120,7 @@
     "@chat-adapter/slack": "^4.41.1",
     "@chat-adapter/telegram": "4.41.1",
     "@chat-adapter/tests": "^4.41.1",
+    "@cloudflare/workers-types": "^5.20261125.1",
     "@types/node": "^26.6.3",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",

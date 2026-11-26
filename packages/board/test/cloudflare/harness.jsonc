@@ -1,0 +1,14 @@
+{
+  "name": "board-harness",
+  "main": "harness.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": {
+    "bindings": [
+      { "name": "BOARD", "class_name": "BoardObject" },
+      { "name": "WATCHED", "class_name": "WatchedObject" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BoardObject", "WatchedObject"] }],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "board-files" }]
+}
