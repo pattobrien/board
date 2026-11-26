@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { envelope, eventSchema } from './events.ts'
 import { UnreadableError, type ProviderDelivery, type ProviderPost, type ReceivedEvent, type ResolvedTarget, type SyncContext } from './provider.ts'
 import { createLinearAdapter } from '@chat-adapter/linear'
-import { connectLinearAdapter } from '@vercel/connect/chat'
+import { connectChat } from './connect.ts'
 import { channels, type SyncFn, type SyncUnit } from './fn.ts'
 import { slug, tagOf } from './tags.ts'
 import type { SourceMessage, SourceRead } from '../api/routes.ts'
@@ -209,13 +209,22 @@ function issueMessage(issue: ReadIssue, descriptionMax: number | null): SourceMe
   }
 }
 
+function fromConnector(connector: string) {
+  const connected = async () => (await connectChat()).connectLinearAdapter(connector)
+  return createLinearAdapter({
+    accessToken: async () => (await connected()).accessToken(),
+    webhookVerifier: async (request, body) => (await connected()).webhookVerifier(request, body),
+    mode: 'comments',
+  })
+}
+
 export class LinearProvider extends ChatSyncProvider<LinearEvent> {
   private readonly linear: LinearAdapter
   private readonly teamIds = new Map<string, string>()
 
   constructor(given: LinearOptions, sync: SyncFn<LinearEvent>) {
     const adapter = (typeof given.adapter === 'string'
-      ? createLinearAdapter({ ...connectLinearAdapter(given.adapter), mode: 'comments' })
+      ? fromConnector(given.adapter)
       : given.adapter) as unknown as LinearAdapter
     super({
       platform: 'linear',
