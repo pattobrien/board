@@ -1,3 +1,4 @@
+import { readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { build, defineConfig, type InlineConfig, type Rolldown } from 'tsdown'
 
@@ -50,6 +51,7 @@ export default defineConfig([
       'cli-commands': 'src/cli/commands.ts',
       // `@vercel/board/inspect`: the inspector as a route handler in your app, with its page beside it.
       inspect: 'src/inspect/handler.ts',
+      cloudflare: 'src/cloudflare/index.ts',
     },
     format: 'esm',
     platform: 'node',
@@ -79,6 +81,9 @@ function inspectorPage(): Rolldown.Plugin {
     name: 'board:inspector-page',
     async buildStart() {
       await build(page)
+      const script = await readFile(here('dist/inspect/app.js'), 'utf8')
+      await writeFile(here('dist/inspect/page.mjs'), `export default ${JSON.stringify(script)}\n`)
+      await writeFile(here('dist/inspect/page.d.mts'), 'declare const page: string\nexport default page\n')
     },
   }
 }
