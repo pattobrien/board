@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { envelope, eventSchema } from './events.ts'
 import type { ReceivedEvent, ResolvedTarget, SyncContext } from './provider.ts'
 import { createGitHubAdapter } from '@chat-adapter/github'
-import { connectGitHubAdapter } from '@vercel/connect/chat'
+import { connectChat } from './connect.ts'
 import { into, withRoutes, type SyncFn, type SyncUnit } from './fn.ts'
 
 /** `owner/repo:12` (and its review threads) → `owner/repo:pulls`; `owner/repo:issue:3` → `owner/repo:issues`. */
@@ -330,7 +330,12 @@ type Detecting = {
  * the app's bot user for the same token.
  */
 function fromConnector(connector: string, botUserId: number | undefined): Adapter {
-  const adapter = createGitHubAdapter({ ...connectGitHubAdapter(connector), ...(botUserId !== undefined ? { botUserId } : {}) })
+  const connected = async () => (await connectChat()).connectGitHubAdapter(connector)
+  const adapter = createGitHubAdapter({
+    installationToken: async () => (await connected()).installationToken(),
+    webhookVerifier: async (request, body) => (await connected()).webhookVerifier(request, body),
+    ...(botUserId !== undefined ? { botUserId } : {}),
+  })
   const detecting = adapter as unknown as Detecting
   detecting.detectBotUserId = async (octokit) => {
     if (detecting._botUserId !== null || !octokit.graphql) return
