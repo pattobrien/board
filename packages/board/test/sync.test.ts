@@ -18,10 +18,6 @@ import type { MessageTables } from '../src/store/types.ts'
 import { VERCEL_BUILDING } from './vercel-fixtures.ts'
 import { fakeQueue } from './queue.ts'
 import { HttpError } from '../src/server/errors.ts'
-import { block } from '../src/contract/blocks.ts'
-
-const pullBlock = (number: number, title: string, url = `https://github.com/vercel/board/pull/${number}`) =>
-  block('github-pr@1', { repository: 'vercel/board', number, title, url })
 
 type SlackChannels = Record<string, SyncUnit<SlackEvent>>
 
@@ -947,7 +943,7 @@ describe('sync', () => {
     await webhook('github', { action: 'opened', repository, sender, pull_request: { ...pr, draft: true } }, { 'x-github-event': 'pull_request', 'x-github-delivery': 'draft-opened' })
     await vi.waitFor(async () => expect(await read(julian, 'prs')).toHaveLength(1))
     const [root] = await read(julian, 'prs')
-    expect(root).toMatchObject({ text: `PR #38: Fix imports\n${pr.html_url}\n\n${pullBlock(38, 'Fix imports')}`, labels: { pr: 'vercel/board#38', state: 'draft' } })
+    expect(root).toMatchObject({ text: `PR #38: Fix imports\n${pr.html_url}`, labels: { pr: 'vercel/board#38', state: 'draft' } })
 
     await webhook('github', { type: 'message', threadId: 'github:vercel/board:38', id: 'deploy', text: 'Building', user: '35613825', name: 'vercel[bot]' })
     await vi.waitFor(async () => expect(await read(julian, 'prs')).toHaveLength(2))
@@ -985,18 +981,17 @@ describe('sync', () => {
     const { board, s, g, webhook } = setup({ githubClient: { rest: { pulls: { get: vi.fn() }, issues: { get: vi.fn() } } } })
     const julian = caller(board.fetch, await personToken())
     const item = { number: 42, title: 'Old title', html_url: `https://github.com/vercel/board/pull/42`, draft: false, merged: false }
-    const drawn = (title: string) => (kind === 'PR' ? `\n\n${pullBlock(42, title)}` : '')
     const send = (action: string, extra: Record<string, unknown>, delivery: string) =>
       webhook('github', { action, repository: { full_name: 'vercel/board' }, sender: { id: 42, login: 'grace' }, ...extra }, { 'x-github-event': event, 'x-github-delivery': delivery })
     await send('opened', { [key]: item }, 'retitle-opened')
     await vi.waitFor(() => expect(s.channelPosts).toHaveLength(1))
     const [root] = await read(julian, 'prs')
-    expect(root!.text).toBe(`${kind} #42: Old title\n${item.html_url}${drawn('Old title')}`)
+    expect(root!.text).toBe(`${kind} #42: Old title\n${item.html_url}`)
 
     // A new description isn't on the board; a new title is.
     await send('edited', { [key]: { ...item, body: 'more detail' }, changes: { body: { from: '' } } }, 'retitle-body')
     await send('edited', { [key]: { ...item, title: 'New title' }, changes: { title: { from: 'Old title' } } }, 'retitle-title')
-    await vi.waitFor(async () => expect((await julian('GET', `/messages/${root!.id}`)).body.message.text).toBe(`${kind} #42: New title\n${item.html_url}${drawn('New title')}`))
+    await vi.waitFor(async () => expect((await julian('GET', `/messages/${root!.id}`)).body.message.text).toBe(`${kind} #42: New title\n${item.html_url}`))
     await vi.waitFor(() => expect(s.edits.map((edit) => edit.text)).toEqual([expect.stringContaining('New title')]))
     expect(g.edits).toEqual([]) // GitHub's own title never goes back to GitHub
   })
@@ -1017,7 +1012,7 @@ describe('sync', () => {
     await webhook('github', { action: 'edited', repository, sender, pull_request: pr(2, 'Second, renamed'), changes: { title: { from: 'Second' } } }, { 'x-github-event': 'pull_request', 'x-github-delivery': 'joined-retitle' })
     await webhook('github', { type: 'message', threadId: 'github:vercel/board:2', id: 'c3', text: 'after the rename', user: '43' })
     await vi.waitFor(async () => expect((await julian('GET', `/messages/${root!.id}`)).body.replies).toHaveLength(2))
-    expect((await julian('GET', `/messages/${root!.id}`)).body.message.text).toBe(`PR #1: First\nhttps://github.com/vercel/board/pull/1\n\n${pullBlock(1, 'First')}`)
+    expect((await julian('GET', `/messages/${root!.id}`)).body.message.text).toBe('PR #1: First\nhttps://github.com/vercel/board/pull/1')
   })
 
   it("gives a root override the root's labels when a retitle redraws it, as when it was made", async () => {
@@ -1035,9 +1030,9 @@ describe('sync', () => {
     const sender = { id: 42, login: 'grace' }
     const pr = (title: string) => ({ number: 44, title, html_url: 'https://github.com/vercel/board/pull/44', draft: false, merged: false })
     await webhook('github', { action: 'opened', repository, sender, pull_request: pr('Old') }, { 'x-github-event': 'pull_request', 'x-github-delivery': 'override-opened' })
-    await vi.waitFor(async () => expect((await read(julian, 'prs'))[0]?.text).toBe(`[pr] PR #44: Old\nhttps://github.com/vercel/board/pull/44\n\n${pullBlock(44, 'Old')}`))
+    await vi.waitFor(async () => expect((await read(julian, 'prs'))[0]?.text).toBe('[pr] PR #44: Old\nhttps://github.com/vercel/board/pull/44'))
     await webhook('github', { action: 'edited', repository, sender, pull_request: pr('New'), changes: { title: { from: 'Old' } } }, { 'x-github-event': 'pull_request', 'x-github-delivery': 'override-retitle' })
-    await vi.waitFor(async () => expect((await read(julian, 'prs'))[0]?.text).toBe(`[pr] PR #44: New\nhttps://github.com/vercel/board/pull/44\n\n${pullBlock(44, 'New')}`))
+    await vi.waitFor(async () => expect((await read(julian, 'prs'))[0]?.text).toBe('[pr] PR #44: New\nhttps://github.com/vercel/board/pull/44'))
   })
 
   it.each([
@@ -1306,7 +1301,7 @@ describe('sync', () => {
     await vi.waitFor(async () => expect(await read(julian, 'prs')).toHaveLength(2))
     const [root, comment] = await read(julian, 'prs')
     expect(root).toMatchObject({
-      text: `${issue ? 'Issue' : 'PR'} #50: Root first\n${url}${issue ? '' : `\n\n${pullBlock(50, 'Root first')}`}`, re: null, by: { actor: 'github:user:42' },
+      text: `${issue ? 'Issue' : 'PR'} #50: Root first\n${url}`, re: null, by: { actor: 'github:user:42' },
       labels: { [issue ? 'issue' : 'pr']: 'vercel/board#50', state: expectedState, 'tag.bug': 'bug', 'assignee.ada': 'ada' },
     })
     expect(comment).toMatchObject({ text: 'Building', re: root!.id, by: { actor: 'github:user:35613825' } })
@@ -1457,7 +1452,7 @@ describe('sync', () => {
     await send('pull_request', { action: 'opened', pull_request: { ...pr, draft: true } })
     await vi.waitFor(async () => expect(await read(julian, 'prs')).toHaveLength(1))
     const [draft] = await read(julian, 'prs')
-    expect(draft).toMatchObject({ text: `PR #11: Draft\nhttps://github.com/x/pull/11\n\n${pullBlock(11, 'Draft', 'https://github.com/x/pull/11')}`, labels: { pr: 'vercel/board#11', state: 'draft' } })
+    expect(draft).toMatchObject({ text: 'PR #11: Draft\nhttps://github.com/x/pull/11', labels: { pr: 'vercel/board#11', state: 'draft' } })
     await send('pull_request', { action: 'labeled', pull_request: { ...pr, draft: true, labels: [{ name: 'wip' }] }, label: { name: 'wip' } })
     await send('pull_request', { action: 'ready_for_review', pull_request: { ...pr, draft: false, labels: [{ name: 'wip' }] } })
     await vi.waitFor(async () => expect((await read(julian, 'prs'))[0]).toMatchObject({ id: draft!.id, labels: { state: 'open', 'tag.wip': 'wip' } }))
@@ -1536,7 +1531,7 @@ describe('sync', () => {
     })
     await vi.waitFor(async () => expect(await read(julian, 'prs')).toHaveLength(2))
     const [root, comment] = await read(julian, 'prs')
-    expect(root!.text).toBe(`PR #3: Deploy previews\nhttps://github.com/vercel/board/pull/3\n\n${pullBlock(3, 'Deploy previews')}`)
+    expect(root!.text).toBe('PR #3: Deploy previews\nhttps://github.com/vercel/board/pull/3')
     expect(comment).toMatchObject({ text: table, re: root!.id })
     expect(get).toHaveBeenCalledExactlyOnceWith({ owner: 'vercel', repo: 'board', pull_number: 3 })
     const { body } = await julian('GET', '/actors')
@@ -1995,7 +1990,7 @@ describe('provider callbacks', () => {
           pull_request: { number: 72, title: 'Trimmed metadata', html_url: 'https://github.com/vercel/board/pull/72', base: {} },
         }),
       }))
-      await vi.waitFor(async () => expect((await read(call, 'prs'))[0]?.text).toBe(`PR #72: Trimmed metadata\nhttps://github.com/vercel/board/pull/72\n\n${pullBlock(72, 'Trimmed metadata')}`))
+      await vi.waitFor(async () => expect((await read(call, 'prs'))[0]?.text).toBe('PR #72: Trimmed metadata\nhttps://github.com/vercel/board/pull/72'))
     } finally {
       error.mockRestore()
     }
@@ -2004,7 +1999,7 @@ describe('provider callbacks', () => {
   it.each([
     { action: 'opened', existing: false, rootText: 'event text' },
     { action: 'reopened', existing: false, rootText: 'root draft' },
-    { action: 'reopened', existing: true, rootText: `PR #73: Original\nhttps://github.com/vercel/board/pull/73\n\n${pullBlock(73, 'Original')}` },
+    { action: 'reopened', existing: true, rootText: 'PR #73: Original\nhttps://github.com/vercel/board/pull/73' },
   ])('defines text/root precedence for $action (existing: $existing)', async ({ action, existing, rootText }) => {
     const g = fakePlatform('github')
     const board = testBoard({ sync: { github: github({ adapter: g.adapter }, repos({

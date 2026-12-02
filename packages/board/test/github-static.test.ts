@@ -4,7 +4,6 @@ import { mirror } from '../src/sync/fn.ts'
 import type { ReceivedEvent } from '../src/sync/provider.ts'
 import type { GitHubOptions } from '../src/sync/github.ts'
 import { memory } from '../src/store/memory.ts'
-import { block } from '../src/contract/blocks.ts'
 import { BOARD_URL, caller, personToken, testBoard } from './harness.ts'
 
 vi.mock('@vercel/connect/chat', () => {
@@ -20,7 +19,6 @@ const ada: User = { id: 42, login: 'ada', type: 'User' }
 const repository = { id: 1, name: 'www', full_name: 'acme/www', owner: { id: 2, login: 'acme' } }
 const pull = { number: 100, title: 'Read line numbers out', html_url: 'https://github.com/acme/www/pull/100', draft: false, merged: false, state: 'open', user: ada, labels: [], assignees: [], head: { sha: 'a1b2c3d4' } }
 const issue = { number: 100, title: pull.title, pull_request: { url: 'x' } }
-const pullRoot = `PR #100: ${pull.title}\n${pull.html_url}\n\n${block('github-pr@1', { repository: 'acme/www', number: 100, title: pull.title, url: pull.html_url })}`
 
 type Call = { method: string; path: string; authorization: string | null; body: Record<string, unknown> | null }
 const calls: Call[] = []
@@ -40,9 +38,8 @@ beforeEach(() => {
     const pathname = new URL(request.url).pathname.replace(/^\/api\/v3/, '')
     const text = await request.text()
     const body = text ? (JSON.parse(text) as Record<string, unknown>) : null
-    const answer = (data: unknown, status = 200) => new Response(status === 204 ? null : JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } })
-    if (request.method === 'POST' && pathname === '/graphql') return answer({ data: { repository: { pullRequest: null } } })
     calls.push({ method: request.method, path: new URL(request.url).pathname, authorization: request.headers.get('authorization'), body })
+    const answer = (data: unknown, status = 200) => new Response(status === 204 ? null : JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } })
     if (request.method === 'GET' && pathname === '/user') return answer(owner)
     if (request.method === 'GET' && pathname === '/repos/acme/www/pulls/100') return answer(pull)
     if (request.method === 'POST' && pathname === '/repos/acme/www/issues/100/comments') {
@@ -201,7 +198,7 @@ it("keeps a thread in step both ways as the token's user: their comment lands on
   }
 
   await webhook(board, 'pull_request', { action: 'opened', pull_request: pull, repository, sender: ada })
-  await vi.waitFor(async () => expect(await texts()).toEqual([pullRoot]))
+  await vi.waitFor(async () => expect(await texts()).toEqual([`PR #100: ${pull.title}\n${pull.html_url}`]))
   const root = (await roots())[0]!
 
   await webhook(board, 'issue_comment', commented('created', 77, 'I wrote this on GitHub'))
@@ -224,6 +221,6 @@ it("keeps a thread in step both ways as the token's user: their comment lands on
   await webhook(restarted, 'issue_comment', commented('created', 78, 'thanks'))
 
   await vi.waitFor(async () => expect(await texts()).toContain('thanks'))
-  expect(await texts()).toEqual([pullRoot, 'I wrote this on GitHub', 'on it, fix is up', 'thanks'])
+  expect(await texts()).toEqual([`PR #100: ${pull.title}\n${pull.html_url}`, 'I wrote this on GitHub', 'on it, fix is up', 'thanks'])
   expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1)
 })

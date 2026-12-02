@@ -10,9 +10,6 @@ import { createGitHubAdapter } from '@chat-adapter/github'
 import { connectChat } from './connect.ts'
 import { ownWrites } from './own-writes.ts'
 import { into, withRoutes, type SyncFn, type SyncUnit } from './fn.ts'
-import type { SchemaInput } from '../api/routes.ts'
-import { block } from '../contract/blocks.ts'
-import { schemaId } from '../contract/data-schemas.ts'
 
 /** `owner/repo:12` (and its review threads) → `owner/repo:pulls`; `owner/repo:issue:3` → `owner/repo:issues`. */
 function channelOf(thread: string): string {
@@ -59,7 +56,6 @@ type GitHubItem = Item & {
   merged?: boolean
 }
 type GitHubClient = {
-  graphql?<T>(query: string, variables: Record<string, unknown>): Promise<T>
   rest: {
     pulls: { get(args: { owner: string; repo: string; pull_number: number }): Promise<{ data: GitHubItem }> }
     issues: { get(args: { owner: string; repo: string; issue_number: number }): Promise<{ data: GitHubItem }> }
@@ -93,84 +89,6 @@ function ownedBy(item: Item): string[] {
 
 type Lifecycle = Omit<Extract<ExternalEvent, { kind: 'lifecycle' }>, 'kind' | 'channel' | 'thread' | 'author'>
 
-/** The block a root that a pull request made carries: declare it in `board({ schemas: [githubPr] })`. */
-export const githubPr = {
-  name: 'github-pr',
-  version: 1,
-  description: 'A GitHub pull request, by its repository, number, title and link.',
-  schema: {
-    type: 'object',
-    additionalProperties: false,
-    required: ['repository', 'number', 'title', 'url'],
-    properties: {
-      repository: { type: 'string', minLength: 3, maxLength: 256, description: 'Repository, as owner/name' },
-      number: { type: 'integer', minimum: 1 },
-      title: { type: 'string', minLength: 1, maxLength: 1024 },
-      url: { type: 'string', format: 'uri', maxLength: 2048 },
-    },
-  },
-} satisfies SchemaInput
-
-const PR_BLOCK = schemaId(githubPr.name, githubPr.version)
-
-const pullBlock = (repository: string, pull: { number: number; title: string; html_url: string }) =>
-  block(PR_BLOCK, { repository, number: pull.number, title: pull.title, url: pull.html_url })
-
-type PullMerge = {
-  state: string
-  isDraft: boolean
-  mergeable: string
-  mergeStateStatus: string
-  latestOpinionatedReviews: { nodes: { state: string }[] } | null
-  commits: { nodes: { commit: { statusCheckRollup: { state: string } | null } }[] }
-}
-
-const PULL_MERGE = `query BoardPullMerge($owner: String!, $repo: String!, $number: Int!) {
-  repository(owner: $owner, name: $repo) {
-    pullRequest(number: $number) {
-      state isDraft mergeable mergeStateStatus
-      latestOpinionatedReviews(first: 50) { nodes { state } }
-      commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
-    }
-  }
-}`
-
-/**
- * Whether an open PR can merge now, as a `merge` label: `blocked` by a conflict, a failed check, a
- * review that asks for changes, or a rule GitHub holds it to; `ready` when GitHub would merge it.
- * Null while that isn't known: its checks are running, GitHub hasn't worked it out, or it isn't open.
- */
-export function mergeOf(pull: PullMerge): 'ready' | 'blocked' | null {
-  if (pull.state !== 'OPEN' || pull.isDraft) return null
-  const checks = pull.commits.nodes[0]?.commit.statusCheckRollup?.state
-  const refused = pull.latestOpinionatedReviews?.nodes.some((review) => review.state === 'CHANGES_REQUESTED') ?? false
-  if (pull.mergeable === 'CONFLICTING' || checks === 'FAILURE' || checks === 'ERROR' || refused) return 'blocked'
-  if (pull.mergeable === 'UNKNOWN' || checks === 'PENDING' || checks === 'EXPECTED') return null
-  if (['CLEAN', 'HAS_HOOKS', 'UNSTABLE'].includes(pull.mergeStateStatus)) return 'ready'
-  return ['BLOCKED', 'BEHIND', 'DIRTY'].includes(pull.mergeStateStatus) ? 'blocked' : null
-}
-
-/** Events after which a PR's `merge` is read again: GitHub sends none when it changes. */
-const MERGE_READ = ['pr.opened', 'pr.ready', 'pr.reopened', 'pr.synchronized', 'review.submitted', 'review.dismissed', 'ci.failed', 'ci.passed']
-/** Events after which a PR has no `merge`: it isn't open for review. */
-const MERGE_OVER = ['pr.draft', 'pr.closed']
-
-/** `lifecycle` with the PR's `merge` as it is now: set, unset, or left as it was when GitHub can't be asked. */
-async function withMerge(lifecycle: Lifecycle, client: GitHubClient | undefined, repo: string, number: number): Promise<Lifecycle> {
-  const without = { ...lifecycle, unset: [...lifecycle.unset, 'merge'] }
-  if (MERGE_OVER.includes(lifecycle.type)) return without
-  if (!MERGE_READ.includes(lifecycle.type) || !client?.graphql) return lifecycle
-  const [owner, name] = repo.split('/')
-  try {
-    const { repository } = await client.graphql<{ repository: { pullRequest: PullMerge | null } | null }>(PULL_MERGE, { owner, repo: name, number })
-    const merge = repository?.pullRequest ? mergeOf(repository.pullRequest) : null
-    return merge ? { ...lifecycle, labels: { ...lifecycle.labels, merge } } : without
-  } catch (error) {
-    console.warn(`[board] couldn't read whether ${repo}#${number} can merge:`, error)
-    return lifecycle
-  }
-}
-
 /** Maps a raw `pull_request`, `pull_request_review`, or `issues` webhook to a lifecycle event. */
 function lifecycle(name: string, body: Record<string, unknown>): { lifecycle: Lifecycle; number: number; user: User } | null {
   const action = String(body.action ?? '')
@@ -180,9 +98,8 @@ function lifecycle(name: string, body: Record<string, unknown>): { lifecycle: Li
     // The commit the PR is at, so a watcher can tell which commit it judged and notice when that's no longer it.
     const sha = pr.head?.sha
     const head: Record<string, string> = sha ? { head: sha } : {}
-    const repo = (body.repository as { full_name: string }).full_name
-    const pr_label = { pr: `${repo}#${pr.number}`, ...head }
-    const base = { title: `PR #${pr.number}: ${pr.title}`, url: pr.html_url, body: pullBlock(repo, pr), unset: [] as string[] }
+    const pr_label = { pr: `${(body.repository as { full_name: string }).full_name}#${pr.number}`, ...head }
+    const base = { title: `PR #${pr.number}: ${pr.title}`, url: pr.html_url, unset: [] as string[] }
     if (TAG_ACTIONS.includes(action))
       return { number: pr.number, user: sender ?? {}, lifecycle: { ...base, type: `pr.${action}`, labels: {}, reply: null, createRoot: false } }
     switch (action) {
@@ -470,7 +387,6 @@ export class GitHubProvider extends ChatSyncProvider<GitHubEvent> {
           ? fromConnector(given.adapter, given.botUserId)
           : given.adapter,
     }
-    const client = () => (options.adapter as Adapter & { octokit?: GitHubClient }).octokit
     super({
       platform: 'github',
       adapter: options.adapter,
@@ -513,9 +429,7 @@ export class GitHubProvider extends ChatSyncProvider<GitHubEvent> {
           ? await client.issues.get({ owner: owner!, repo: repo!, issue_number: Number(number) })
           : await client.pulls.get({ owner: owner!, repo: repo!, pull_number: Number(number) })
         return {
-          text: issue
-            ? `Issue #${data.number}: ${data.title}\n${data.html_url}`
-            : `PR #${data.number}: ${data.title}\n${data.html_url}\n\n${pullBlock(`${owner}/${repo}`, data)}`,
+          text: `${issue ? 'Issue' : 'PR'} #${data.number}: ${data.title}\n${data.html_url}`,
           raw: issue ? { issue: data } : { pull_request: data },
           author: author(data.user),
           labels: {
@@ -574,7 +488,7 @@ export class GitHubProvider extends ChatSyncProvider<GitHubEvent> {
           ? [{ kind: 'edited', message }]
           : [{ kind: 'deleted', thread: threadId, message: message.id, raw: payload }]
       },
-      async intercept(key, headers, body): Promise<ReceivedEvent[]> {
+      intercept(key, headers, body): ReceivedEvent[] {
         const name = headers.get('x-github-event') ?? ''
         if (!['pull_request', 'pull_request_review', 'issues', 'workflow_run'].includes(name)) return []
         let parsed: Record<string, unknown>
@@ -586,14 +500,11 @@ export class GitHubProvider extends ChatSyncProvider<GitHubEvent> {
         const repo = (parsed.repository as { full_name: string }).full_name
         if (name === 'workflow_run') {
           const delivery = headers.get('x-github-delivery') ?? `${name}:${(parsed.workflow_run as { id?: number } | undefined)?.id}`
-          return Promise.all(workflowRun(parsed).map(async (found): Promise<ReceivedEvent> => ({
-            event: {
-              kind: 'lifecycle', channel: `${key}:${repo}:pulls`, thread: `${key}:${repo}:${found.number}`, author: author(found.user),
-              ...(await withMerge(found.lifecycle, client(), repo, found.number)),
-            },
+          return workflowRun(parsed).map((found) => ({
+            event: { kind: 'lifecycle', channel: `${key}:${repo}:pulls`, thread: `${key}:${repo}:${found.number}`, author: author(found.user), ...found.lifecycle },
             raw: parsed,
             dedupe: `lifecycle:${delivery}:${found.number}`,
-          })))
+          }))
         }
         const found = lifecycle(name, parsed)
         if (!found) return []
@@ -602,10 +513,9 @@ export class GitHubProvider extends ChatSyncProvider<GitHubEvent> {
         if (item) Object.assign(found.lifecycle, { labels: { ...tagsOf(item), ...found.lifecycle.labels }, owns: [...ownedBy(item), ...(found.lifecycle.owns ?? [])] })
         const thread = name === 'issues' ? `${key}:${repo}:issue:${found.number}` : `${key}:${repo}:${found.number}`
         const delivery = headers.get('x-github-delivery') ?? `${name}:${found.lifecycle.type}:${found.number}`
-        const drawn = name === 'issues' ? found.lifecycle : await withMerge(found.lifecycle, client(), repo, found.number)
         return [
           {
-            event: { kind: 'lifecycle', channel: `${key}:${repo}:${name === 'issues' ? 'issues' : 'pulls'}`, thread, author: author(found.user), ...drawn },
+            event: { kind: 'lifecycle', channel: `${key}:${repo}:${name === 'issues' ? 'issues' : 'pulls'}`, thread, author: author(found.user), ...found.lifecycle },
             raw: parsed,
             dedupe: `lifecycle:${delivery}`,
           },
