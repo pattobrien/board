@@ -41,4 +41,9 @@ describe('@vercel/board/inspect/client off the page', () => {
     }
     expect(renderToString(createElement(Shell))).toBe('<p>connecting 0 0</p>')
   })
+
+  it('parses a watcher tail as the board does', async () => {
+    const client = (await import(entry)) as typeof import('../src/inspect/client.ts')
+    expect(client.parseWatchTail('scratch --label agent=claude')).toEqual({ filters: { channel: 'scratch', label: [['agent', ['claude']]] }, all: false })
+  })
 })

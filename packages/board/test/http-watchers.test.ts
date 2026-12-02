@@ -5,6 +5,7 @@ import { http } from '../src/backend-http/index.ts'
 import { bearer, BOARD_URL, caller, deploymentToken, personToken, testBoard } from './harness.ts'
 import { LEASE_MS, retryDelay } from '../src/server/registered.ts'
 import { canonicalWatchers } from '../src/server/watchers-hash.ts'
+import { watchersHash } from '../src/server/registry.ts'
 import { slack } from '../src/sync/slack.ts'
 import { channels } from '../src/sync/fn.ts'
 import { fakePlatform } from './sync-fixtures.ts'
@@ -397,6 +398,34 @@ describe('registering', () => {
       ['sync', [['B', 'slack'], ['a', 'slack']]],
     ])
     expect(canonicalWatchers({ B: spec, a: spec }, [entry('B'), entry('a')])).toBe(canonical)
+  })
+})
+
+describe("listing a board's own watchers", () => {
+  const TRIAGE = "feedback --label 'status=needs agent' --all"
+  const own = { triage: { tail: TRIAGE, run: async () => {} } } satisfies Record<string, Watcher>
+
+  it('lists them first, as board:watch, to manage everywhere', async () => {
+    const remote = testBoard({ watch: own })
+    await grant(remote, 'prj_marketing', 'all')
+    await caller(remote.fetch, await deploymentToken())('POST', '/watchers', { watch: { fix: { tail: 'feedback' } } })
+    expect((await (await julianOn(remote.fetch))('GET', '/watchers')).body.watchers).toEqual([
+      { owner: 'board:watch', url: null, watch: { triage: { tail: TRIAGE } }, sync: [], hash: watchersHash({ triage: { tail: TRIAGE } }) },
+      expect.objectContaining({ owner: 'vercel:project:prj_marketing:production' }),
+    ])
+  })
+
+  it("shows them to no one who can't manage everywhere", async () => {
+    const remote = testBoard({ watch: own })
+    await grant(remote, 'prj_v0', { feedback: ['read', 'manage'] })
+    const v0 = caller(remote.fetch, await v0Token())
+    expect((await v0('POST', '/watchers', { watch: { fix: { tail: 'feedback' } } })).status).toBe(200)
+    expect((await v0('GET', '/watchers')).body.watchers.map((found: { owner: string }) => found.owner)).toEqual([V0])
+  })
+
+  it('lists none for a board without any', async () => {
+    const remote = testBoard()
+    expect((await (await julianOn(remote.fetch))('GET', '/watchers')).body.watchers).toEqual([])
   })
 })
 

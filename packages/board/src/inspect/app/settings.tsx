@@ -100,7 +100,7 @@ function Schedules({ state, viewer, now, all }: { state: State; viewer: Viewer; 
 
 // --- watchers ----------------------------------------------------------------------------------
 
-/** What boards elsewhere registered here, and what each tails. Read-only: a board registers its own. */
+/** What boards elsewhere registered here and the board's own, and what each tails. Read-only: a board registers its own. */
 function Watchers({ state }: { state: State }) {
   useEffect(() => {
     void board.loadWatchers()

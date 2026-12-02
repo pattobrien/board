@@ -54,8 +54,11 @@ const RECEIPTS = new Set(['message.synced', 'message.files_synced', 'task.renewe
  */
 const SYNCED = new Set(['message.posted', 'message.edited', 'message.deleted', 'reaction.added', 'reaction.removed', 'labels.changed', 'thread.synced'])
 
+/** Who the board's own watchers are: one writes as `board:watch:<id>`. */
+export const WATCH_ACTOR = 'board:watch'
+
 /** A watcher writes as `board:watch:<id>`, and its own writes never wake it, but for a schedule's sends. */
-const actorOf = (id: string) => `board:watch:${id}`
+const actorOf = (id: string) => `${WATCH_ACTOR}:${id}`
 
 export { compileWatcher }
 

@@ -13,7 +13,7 @@ import { type Actor, type ExternalCopy, type Message } from '../contract/folds.t
 import { importedHandle, shownName, userIdOf } from '../contract/profiles.ts'
 import { extractMentions, isEmail, replaceMentions } from '../contract/mentions.ts'
 import { ATTACHMENT_BYTES_MAX, ATTACHMENTS_PER_MESSAGE_MAX, IMPORT_BYTES_MAX, MESSAGE_TEXT_MAX, platformAvatar, RemoteWatcherId, type Labels } from '../contract/schemas.ts'
-import { CHANNELS_LIMIT_DEFAULT, INBOX_EVENT_ID_MAX, REGISTERED_WATCHERS_MAX, type Discovery, type InboxEntry, type Me, type ScheduleView } from '../api/routes.ts'
+import { CHANNELS_LIMIT_DEFAULT, INBOX_EVENT_ID_MAX, REGISTERED_WATCHERS_MAX, type Discovery, type InboxEntry, type Me, type RegistrationView, type ScheduleView } from '../api/routes.ts'
 import type { Protocol } from '../api/protocol.ts'
 import { FULL_ACCESS, parseCan, type Access, type Permission } from './access.ts'
 import { authenticates, type Granted } from './auth.ts'
@@ -27,9 +27,9 @@ import { createReads, tablesConsumer } from './reads.ts'
 import { createdBy, createSchedules, type Schedule } from './schedules.ts'
 import { createTasks, taskLimits } from './tasks.ts'
 import type { BoardStore, MessageFilter, ThreadPosition } from '../store/types.ts'
-import { compileWatcher, createWatchers, ID, registrantSession } from './watch.ts'
+import { compileWatcher, createWatchers, ID, registrantSession, WATCH_ACTOR } from './watch.ts'
 import { ack, pull, pullInbox, type QueueSession } from './registered.ts'
-import { createRegistry, storedPrincipal, type SyncEntrySpec } from './registry.ts'
+import { createRegistry, storedPrincipal, watchersHash, type SyncEntrySpec } from './registry.ts'
 import { METHODS } from './routing.ts'
 import { authorizeMessage, authorizeOwn, authorizePost, blindText, trusted, writeAttach, writeChannel, writeDelete, writeEdit, writeLabels, writeLinks, writePost, writeReaction, writeRoots, landedBatch, deploymentIdentity, landedFor, type Identity, type WriteContext } from './writes.ts'
 import { SYNC_ACTOR, type WriteOrigin } from './origin.ts'
@@ -145,7 +145,7 @@ function selfIdentity(caller: SelfCaller): Identity {
 /** Who this deployment's own code is, before a handle's `can` narrows it. */
 function ownIdentity(caller: SelfCaller): Identity {
   const { self, origin } = caller
-  if (origin.via?.kind === 'watcher') return deploymentIdentity(`board:watch:${self}`, self ?? 'watch')
+  if (origin.via?.kind === 'watcher') return deploymentIdentity(`${WATCH_ACTOR}:${self}`, self ?? 'watch')
   if (origin.via?.kind === 'middleware') return deploymentIdentity(MIDDLEWARE_ACTOR, 'middleware')
   if (origin.via?.kind === 'engine') return deploymentIdentity(SYNC_ACTOR, 'sync')
   if (self === null) return deploymentIdentity(CLIENT_ACTOR, 'client')
@@ -244,6 +244,9 @@ function build(options: A2Options, binding: BoardBinding) {
     scheduler: options.scheduler,
     registered: { state: registry.state, accessNow: (principal) => binding.accessNow(principal) },
   })
+  /** The board's own watchers, as one registration by `board:watch`: none when it has none. */
+  const ownRegistration = (): RegistrationView[] =>
+    Object.keys(tails).length === 0 ? [] : [{ owner: WATCH_ACTOR, url: null, watch: structuredClone(tails), sync: [], hash: watchersHash(tails) }]
   const schedules = createSchedules({ store: log, scheduler: options.scheduler })
   const tasks = createTasks({ store: log, scheduler: options.scheduler })
   const projection = tablesConsumer(store.tables)
@@ -757,9 +760,9 @@ function build(options: A2Options, binding: BoardBinding) {
     },
     async watchers(caller) {
       const { principal } = (await identityOf(caller))
-      // Each names a board's URL and tails: all of them only for `manage` in every channel, the caller's own for anyone.
+      // Each names a board's URL and tails: all of them, the board's own first, only for `manage` in every channel, the caller's own for anyone.
       const all = await registry.list()
-      return { watchers: principal.access.everywhere('manage') ? all : all.filter((found) => found.owner === principal.id) }
+      return { watchers: principal.access.everywhere('manage') ? [...ownRegistration(), ...all] : all.filter((found) => found.owner === principal.id) }
     },
     async register(caller, body) {
       // This board wakes nothing: a registrant pulls its matches. A path wakes the caller's own Vercel project, which only Vercel's board can.
