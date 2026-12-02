@@ -80,7 +80,7 @@ export type State = {
   /** Scheduled messages: pending ones, or with `everySchedule` done and canceled ones too. Nothing in the feed says when one changes, so the page asks again. */
   schedules: Listed<ScheduleView>
   everySchedule: boolean
-  /** The watchers boards elsewhere registered here. */
+  /** The watchers boards elsewhere registered here, and the board's own. */
   watchers: Listed<RegistrationView>
 }
 

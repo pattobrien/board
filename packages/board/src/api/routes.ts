@@ -1318,7 +1318,7 @@ export const routes = {
   /** After the `PUT`: the board checks what landed in the store and records the attachment. */
   uploadFinish: { method: 'POST', path: '/attachments/uploads/:id' },
   openapi: { method: 'GET', path: '/openapi.json' },
-  /** Watchers registered by boards on `http()`: every one to `manage` everywhere, the caller's own to anyone else. */
+  /** Watchers registered by boards on `http()`, and a `local()` or `cloudflare()` board's own as `board:watch`: every one to `manage` everywhere, the caller's own to anyone else. */
   watchers: { method: 'GET', path: '/watchers' },
   /** Registers the caller's watchers, replacing its last registration. On a board on `http()`, registers its own, with no body or token. */
   register: { method: 'POST', path: '/watchers', body: RegisterBody },

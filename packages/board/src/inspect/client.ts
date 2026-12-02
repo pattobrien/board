@@ -43,6 +43,7 @@ export {
   writeDraft,
 } from './app/conventions.ts'
 
+export { parseWatchTail } from '../api/tail.ts'
 export { BoardError } from '../server/index.default.ts'
 export type { Attachment, EventsState, ExplainPrincipal, PostOptions, ScheduleTiming } from '../server/index.default.ts'
 export type {
@@ -60,6 +61,7 @@ export type {
   Me,
   MessagesPage,
   MessageView,
+  ParsedFilters,
   PrincipalInput,
   PrincipalView,
   RegistrationView,

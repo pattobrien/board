@@ -734,7 +734,7 @@ export async function cancelSchedule(id: string) {
 
 // --- watchers, sync, and channels ------------------------------------------------------------
 
-/** The watchers boards elsewhere registered here, and what each tails: all of them with `manage` everywhere, or else your own. */
+/** The watchers boards elsewhere registered here and the board's own, and what each tails: all of them with `manage` everywhere, or else your own. */
 export async function loadWatchers() {
   set((s) => (s.watchers.is === 'here' ? s : { ...s, watchers: { is: 'loading' } }))
   try {
