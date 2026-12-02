@@ -15,7 +15,7 @@ function signal<T>(initial: T) {
       value = next
       for (const listener of listeners) listener()
     },
-    use: () => useSyncExternalStore(subscribe, () => value),
+    use: () => useSyncExternalStore(subscribe, () => value, () => initial),
   }
 }
 

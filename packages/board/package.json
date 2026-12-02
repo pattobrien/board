@@ -56,6 +56,10 @@
       "types": "./dist/inspect.d.mts",
       "default": "./dist/inspect.mjs"
     },
+    "./inspect/client": {
+      "types": "./dist/inspect-client.d.mts",
+      "default": "./dist/inspect-client.mjs"
+    },
     "./backend-local": {
       "types": "./dist/backend-local.d.mts",
       "default": "./dist/backend-local.mjs"
@@ -114,7 +118,8 @@
     "@vercel/connect": "^2.3.4",
     "@vercel/queue": "*",
     "chat": "^4.41.1",
-    "pg": "^8.11.0"
+    "pg": "^8.11.0",
+    "react": "^19.0.0"
   },
   "devDependencies": {
     "@base-ui/react": "^1.8.0",
@@ -175,6 +180,9 @@
       "optional": true
     },
     "pg": {
+      "optional": true
+    },
+    "react": {
       "optional": true
     }
   },

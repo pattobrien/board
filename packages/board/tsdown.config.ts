@@ -72,6 +72,15 @@ export default defineConfig([
     plugins: [inspectorPage()],
     clean: true,
   },
+  {
+    entry: { 'inspect-client': 'src/inspect/client.ts' },
+    format: 'esm',
+    platform: 'browser',
+    target: 'es2022',
+    fixedExtension: true,
+    dts: true,
+    deps: { onlyImport: ['react', 'zod', 'jose'] },
+  },
 ])
 
 /**
