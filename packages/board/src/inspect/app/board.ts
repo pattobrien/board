@@ -660,7 +660,8 @@ export async function loadGrants() {
 }
 
 /** Whether the board refused a grant change as one its caller couldn't take back: it takes their own `manage` where it reaches. */
-const lockout = (error: unknown) => error instanceof BoardError && error.code === 'grant_lockout'
+/** Whether the board refused a grant change as a lockout: one that `lockMeOut` would let through. */
+export const isLockout = (error: unknown) => error instanceof BoardError && error.code === 'grant_lockout'
 
 /**
  * A grant change, asked about first when the board refuses it as a lockout: it's sent again with
@@ -670,30 +671,37 @@ async function askingFirst<T>(write: (options: GrantWriteOptions) => Promise<T>)
   try {
     return await write({})
   } catch (error) {
-    if (!lockout(error) || !confirm(`${said(error)}: only someone who still manages grants there could change it then. Go ahead?`)) throw error
+    if (!isLockout(error) || !confirm(`${said(error)}: only someone who still manages grants there could change it then. Go ahead?`)) throw error
     return write({ lockMeOut: true })
   }
 }
 
-/** A new grant. Answers what the board refused it for, in its words, or null once it's made. */
-export async function createGrant(input: GrantInput): Promise<string | null> {
+/**
+ * A new grant. Answers what the board refused it for, in its words, or null once it's made. With
+ * `options` it's sent as given and a lockout is thrown, for the caller to ask about; without, it's asked about here.
+ */
+export async function createGrant(input: GrantInput, options?: GrantWriteOptions): Promise<string | null> {
   try {
-    await askingFirst((options) => handle().createGrant(input, options))
+    if (options) await handle().createGrant(input, options)
+    else await askingFirst((options) => handle().createGrant(input, options))
     await loadGrants()
     return null
   } catch (error) {
+    if (options && isLockout(error)) throw error
     // Kept open on a lockout they said no to, with what would avoid it.
-    return lockout(error) ? `${said(error)}. Make a grant that names you there first.` : said(error)
+    return isLockout(error) ? `${said(error)}. Make a grant that names you there first.` : said(error)
   }
 }
 
-/** Revokes a grant: its principals' next requests are refused. */
-export async function revokeGrant(id: string) {
+/** Revokes a grant: its principals' next requests are refused. With `options`, as `createGrant` takes them. */
+export async function revokeGrant(id: string, options?: GrantWriteOptions) {
   try {
-    await askingFirst((options) => handle().revokeGrant(id, options))
+    if (options) await handle().revokeGrant(id, options)
+    else await askingFirst((options) => handle().revokeGrant(id, options))
   } catch (error) {
+    if (options && isLockout(error)) throw error
     // A lockout they said no to is no failure: nothing was asked of the board again.
-    if (!lockout(error)) toast(`couldn't revoke ${id}: ${said(error)}`)
+    if (!isLockout(error)) toast(`couldn't revoke ${id}: ${said(error)}`)
   }
   await loadGrants()
 }
