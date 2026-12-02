@@ -230,3 +230,22 @@ describe("the inspector's page, reading", () => {
     expect(gets('/threads').at(-1)).toEqual({ channel: 'ops', label: 'state=open', limit: '50' })
   })
 })
+
+describe("the inspector's page, changing grants for a caller that asks its own way", () => {
+  it('throws a lockout to a caller that passed options, asking nothing, and sends lockMeOut when the caller says so', async () => {
+    vi.stubGlobal('confirm', () => {
+      throw new Error('the page asked with confirm()')
+    })
+    const lockout = refuse(409, 'grant_lockout', 'you would lose manage on dev/')
+    const grant = { principals: [{ kind: 'everyone' as const }], can: { 'dev/': ['read' as const] } }
+    next.set('POST /grants', [lockout])
+    const refused = await page.createGrant(grant, {}).catch((error: unknown) => error)
+    expect(page.isLockout(refused)).toBe(true)
+    next.set('POST /grants', [() => Response.json({ grant: { id: 'g1' } }, { status: 201 })])
+    expect(await page.createGrant(grant, { lockMeOut: true })).toBeNull()
+    expect(posts('/grants').at(-1)).toMatchObject({ lockMeOut: true })
+    next.set('POST /grants/g1/revoke', [lockout])
+    expect(page.isLockout(await page.revokeGrant('g1', {}).catch((error: unknown) => error))).toBe(true)
+    expect(page.isLockout(new Error('grant_lockout'))).toBe(false)
+  })
+})

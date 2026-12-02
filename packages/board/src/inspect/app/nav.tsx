@@ -6,13 +6,13 @@ import { ago } from './words.ts'
 // here is the page's own (`/c/dev`), under `base` in the address bar.
 
 /** The path the page is served under: `''` from `vb inspect`, `/board` where an app mounts it there. */
-export const base = document.querySelector<HTMLMetaElement>('meta[name="inspect-base"]')?.content ?? ''
+export const base = () => document.querySelector<HTMLMetaElement>('meta[name="inspect-base"]')?.content ?? ''
 
 /** The page's own path for where the address bar is: `/` at `base` itself. */
-const current = () => (location.pathname === base || location.pathname.startsWith(`${base}/`) ? location.pathname.slice(base.length) : location.pathname) || '/'
+const current = () => (location.pathname === base() || location.pathname.startsWith(`${base()}/`) ? location.pathname.slice(base().length) : location.pathname) || '/'
 
 /** Where one of the page's paths is in the address bar. */
-const address = (to: string) => `${base}${to}`
+const address = (to: string) => `${base()}${to}`
 
 /** `to` without `message`: only `pointAt` points at a message. */
 function unpointed(to: string): string {
