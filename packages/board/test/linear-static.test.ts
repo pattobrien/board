@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { ReceivedEvent } from '../src/sync/provider.ts'
 import type { LinearOptions } from '../src/sync/linear.ts'
 import { memory } from '../src/store/memory.ts'
+import { block } from '../src/contract/blocks.ts'
 import { BOARD_URL, caller, personToken, testBoard } from './harness.ts'
 
 vi.mock('@vercel/connect/chat', () => {
@@ -57,6 +58,7 @@ beforeEach(() => {
       return answer({ commentUpdate: { success: true, lastSyncId: 3, comment: { id } } })
     }
     if (/^\s*query comment\(/i.test(query)) return answer({ comment: stored(String(variables.id)) })
+    if (/query BoardIssueAttached/.test(query)) return answer({ issues: { nodes: [] } })
     throw new Error(`unexpected Linear call: ${query.slice(0, 80)}`)
   })
 })
@@ -195,7 +197,7 @@ it("keeps an issue in step both ways as the key's user: their issue and comment 
     const { message, replies } = (await julian('GET', `/messages/${root.id}`)).body as { message: { text: string }; replies: { text: string; deleted?: boolean }[] }
     return [message.text, ...replies.filter((reply) => !reply.deleted).map((reply) => reply.text)]
   }
-  const title = `ENG-12: ${issue.title}\n${issue.url}`
+  const title = `ENG-12: ${issue.title}\n${issue.url}\n\n${block('linear-issue@1', { identifier: 'ENG-12', title: issue.title, url: issue.url })}`
 
   await webhook(board, issued('create', { creatorId: OWNER }))
   await vi.waitFor(async () => expect(await texts()).toEqual([title]))

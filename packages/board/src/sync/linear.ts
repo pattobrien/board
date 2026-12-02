@@ -11,6 +11,9 @@ import { ownWrites, type OwnWrites } from './own-writes.ts'
 import { channels, type SyncFn, type SyncUnit } from './fn.ts'
 import { slug, tagOf } from './tags.ts'
 import type { SourceMessage, SourceRead } from '../api/routes.ts'
+import { block } from '../contract/blocks.ts'
+import { checkValue } from '../contract/data-values.ts'
+import { schemaId, type SchemaDefinition } from '../contract/data-schemas.ts'
 
 export const LinearEvent = eventSchema('linear', 'comment')
 export type LinearEvent = z.infer<typeof LinearEvent>
@@ -116,6 +119,11 @@ function propertiesOf(data: IssueData): { labels: Record<string, string>; unset:
   } else if (!data.assigneeId) owns.push('assignee.')
   return { labels, unset, owns }
 }
+type AttachedPayload = {
+  type: 'Attachment' | 'Document'; action: string; data: { id: string; issueId?: string | null }
+  updatedFrom?: Record<string, unknown>; actor?: User; webhookId?: string; webhookTimestamp?: number
+}
+const FIELDS_ON_ROOT = { Attachment: ['title', 'subtitle', 'url', 'sourceType'], Document: ['title', 'trashed', 'archivedAt', 'issueId'] }
 type LinearRaw = { kind?: string; comment?: { url?: string; issueId?: string; parentId?: string; id?: string; body?: string; user?: { avatarUrl?: string } } }
 
 /** The adapter's own parsing, and its client for a Connect token outside a webhook. */
@@ -138,6 +146,7 @@ type Issue = {
   labels?: () => Promise<{ nodes: { name?: string }[] }>
 }
 type LinearClient = {
+  client: { rawRequest<T>(query: string, variables: Record<string, unknown>): Promise<{ data?: T }> }
   teams(args: { filter: { key: { eq: string } } }): Promise<{ nodes: { id: string; key: string }[] }>
   issue(id: string): Promise<Issue>
   createIssue(input: { teamId: string; title: string; description: string }): Promise<{ issueId?: string }>
@@ -179,7 +188,104 @@ type ReadIssue = {
 }
 type ReadComment = { id: string; body?: string; createdAt: string; user?: User | null }
 type Page = { hasNextPage: boolean; endCursor?: string | null }
-type GraphQL = { client: { rawRequest<T>(query: string, variables: Record<string, unknown>): Promise<{ data?: T }> } }
+
+const link = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['title', 'url'],
+  properties: {
+    title: { type: 'string', minLength: 1, maxLength: 512 },
+    url: { type: 'string', format: 'uri', maxLength: 2048 },
+    subtitle: { type: 'string', maxLength: 512 },
+    source: { type: 'string', minLength: 1, maxLength: 64, description: 'Where the link points, as Linear names it, such as github or slack' },
+  },
+} satisfies SchemaDefinition
+const document = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['title', 'url'],
+  properties: {
+    title: { type: 'string', minLength: 1, maxLength: 512 },
+    url: { type: 'string', format: 'uri', maxLength: 2048 },
+  },
+} satisfies SchemaDefinition
+
+/** The block a root that Linear made carries: declare it in `board({ schemas: [linearIssue] })`. */
+export const linearIssue = {
+  name: 'linear-issue',
+  version: 1,
+  description: 'A Linear issue, by its identifier, title and link, with the links and documents attached to it.',
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['identifier', 'title', 'url'],
+    properties: {
+      identifier: { type: 'string', minLength: 3, maxLength: 32, description: 'Issue identifier, such as ENG-123' },
+      title: { type: 'string', minLength: 1, maxLength: 1024 },
+      url: { type: 'string', format: 'uri', maxLength: 2048 },
+      links: { type: 'array', maxItems: 32, items: link },
+      documents: { type: 'array', maxItems: 32, items: document },
+    },
+  },
+} satisfies { name: string; version: number; description: string; schema: SchemaDefinition }
+
+const ISSUE_BLOCK = schemaId(linearIssue.name, linearIssue.version)
+const ATTACHED_MAX = 32
+const ISSUE_BLOCK_MAX = 4000
+
+type Attached = {
+  attachments?: { nodes: { title?: string | null; subtitle?: string | null; url?: string | null; sourceType?: string | null; createdAt: string }[] }
+  documents?: { nodes: { title?: string | null; url?: string | null; trashed?: boolean | null; archivedAt?: string | null; createdAt: string }[] }
+}
+type AttachedIssue = Attached & { id: string; identifier: string; title: string; url: string; description?: string | null; team?: { key?: string } | null }
+
+const ATTACHED_FIELDS = `attachments(first: ${ATTACHED_MAX}) { nodes { title subtitle url sourceType createdAt } }
+  documents(first: ${ATTACHED_MAX}) { nodes { title url trashed archivedAt createdAt } }`
+const ATTACHED_ISSUE_FIELDS = `id identifier title url description team { key } ${ATTACHED_FIELDS}`
+
+async function attachedIssue(client: LinearClient, id: string): Promise<AttachedIssue | null> {
+  const { data } = await client.client.rawRequest<{ issues: { nodes: AttachedIssue[] } }>(
+    `query BoardIssueAttached($id: ID!) { issues(filter: { id: { eq: $id } }, includeArchived: true, first: 1) { nodes { ${ATTACHED_ISSUE_FIELDS} } } }`,
+    { id },
+  )
+  return data?.issues.nodes[0] ?? null
+}
+
+const oldestFirst = <T extends { createdAt: string }>(nodes: T[]) => [...nodes].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+
+function linksOf(attached: Attached) {
+  return oldestFirst(attached.attachments?.nodes ?? [])
+    .map(({ title, subtitle, url, sourceType }) => ({
+      title: (title?.trim() || url || '').slice(0, 512),
+      url: url ?? '',
+      ...(subtitle?.trim() ? { subtitle: subtitle.trim().slice(0, 512) } : {}),
+      ...(sourceType && sourceType !== 'unknown' ? { source: sourceType.slice(0, 64) } : {}),
+    }))
+    .filter((item) => /^https?:\/\//i.test(item.url) && checkValue(link, item) === null)
+}
+
+function documentsOf(attached: Attached) {
+  return oldestFirst(attached.documents?.nodes ?? [])
+    .filter(({ trashed, archivedAt }) => !trashed && !archivedAt)
+    .map(({ title, url }) => ({ title: (title?.trim() || 'Untitled').slice(0, 512), url: url ?? '' }))
+    .filter((item) => checkValue(document, item) === null)
+}
+
+function issueBlock(issue: { identifier: string; title: string; url: string }, attached: Attached): string {
+  const links = linksOf(attached)
+  const documents = documentsOf(attached)
+  const drawn = () =>
+    block(ISSUE_BLOCK, {
+      identifier: issue.identifier, title: issue.title, url: issue.url,
+      ...(links.length ? { links } : {}),
+      ...(documents.length ? { documents } : {}),
+    })
+  while (drawn().length > ISSUE_BLOCK_MAX && links.length + documents.length > 0) (links.length >= documents.length ? links : documents).pop()
+  return drawn()
+}
+
+const rootBody = (issue: { identifier: string; title: string; url: string; description?: string | null }, attached: Attached) =>
+  [issueBlock(issue, attached), bodyOf(issue.description)].filter(Boolean).join('\n\n')
 
 const ISSUE_FIELDS = `id identifier title description url createdAt priority priorityLabel
   state { name } assignee { name displayName url } creator { name displayName url } project { name }
@@ -248,6 +354,30 @@ export class LinearProvider extends ChatSyncProvider<LinearEvent> {
       : typeof given.adapter === 'string'
         ? fromConnector(given.adapter)
         : given.adapter) as unknown as LinearAdapter
+    const api = <T>(fn: () => Promise<T>) => (adapter.isConnectMode() ? adapter.withConnectClient(undefined, fn) : fn())
+    const redraw = (key: string, headers: Headers, payload: AttachedPayload, issue: AttachedIssue): ReceivedEvent[] => {
+      const team = (issue.team?.key ?? teamOf(issue.identifier))?.toUpperCase()
+      if (!team) return []
+      return [{
+        event: {
+          kind: 'lifecycle',
+          channel: `${key}:${team}`,
+          thread: `${key}:${team}:${issue.id}`,
+          type: 'issue.updated',
+          title: `${issue.identifier}: ${issue.title}`,
+          url: issue.url,
+          body: rootBody(issue, issue),
+          labels: { issue: issue.identifier },
+          unset: [],
+          reply: null,
+          createRoot: false,
+          retitled: true,
+          author: author(payload.actor, false),
+        },
+        raw: payload,
+        dedupe: `lifecycle:${headers.get('linear-delivery') ?? `${payload.webhookId}:${payload.webhookTimestamp}`}:${issue.id}`,
+      }]
+    }
     super({
       platform: 'linear',
       adapter,
@@ -301,11 +431,18 @@ export class LinearProvider extends ChatSyncProvider<LinearEvent> {
           : [{ kind: 'deleted', thread: message.threadId, message: message.id, raw: payload }]
       },
       async intercept(key, headers, body): Promise<ReceivedEvent[]> {
-        let payload: IssuePayload
+        let payload: IssuePayload | AttachedPayload
         try {
-          payload = JSON.parse(body) as IssuePayload
+          payload = JSON.parse(body) as IssuePayload | AttachedPayload
         } catch {
           return []
+        }
+        if (payload.type === 'Attachment' || payload.type === 'Document') {
+          const changed = payload.updatedFrom ?? {}
+          if (payload.action === 'update' && !FIELDS_ON_ROOT[payload.type].some((field) => field in changed)) return []
+          const issues = [...new Set([payload.data?.issueId, changed.issueId].filter((id): id is string => typeof id === 'string' && id !== ''))]
+          const found = await Promise.all(issues.map((id) => api(() => attachedIssue(adapter.linearClient, id))))
+          return found.flatMap((issue) => (issue ? redraw(key, headers, payload, issue) : []))
         }
         if (payload.type !== 'Issue' || !payload.data?.identifier) return []
         const { data } = payload
@@ -330,6 +467,8 @@ export class LinearProvider extends ChatSyncProvider<LinearEvent> {
           : !mine && !opened && payload.actor?.type === 'user' && !data.archivedAt
         const delivery = headers.get('linear-delivery') ?? `${payload.webhookId}:${payload.webhookTimestamp}`
         const properties = propertiesOf(data)
+        const url = data.url ?? payload.url ?? null
+        const drawn = url !== null && (opens || (retitled && !opened)) ? { identifier: data.identifier, title: data.title, url, description: data.description } : null
         return [{
           event: {
             kind: 'lifecycle',
@@ -337,8 +476,8 @@ export class LinearProvider extends ChatSyncProvider<LinearEvent> {
             thread: `${key}:${team}:${data.id}`,
             type: created ? 'issue.created' : 'issue.updated',
             title: `${data.identifier}: ${data.title}`,
-            url: data.url ?? payload.url ?? null,
-            body: bodyOf(data.description),
+            url,
+            body: drawn ? rootBody(drawn, (await api(() => attachedIssue(adapter.linearClient, data.id))) ?? {}) : bodyOf(data.description),
             labels: { issue: data.identifier, ...(state ? { state } : {}), ...properties.labels },
             unset: properties.unset,
             owns: properties.owns,
@@ -376,7 +515,7 @@ export class LinearProvider extends ChatSyncProvider<LinearEvent> {
   override async read(target: string, { limit, after }: { limit: number; after: string | null }): Promise<SourceRead> {
     const wanted = readTargetOf(target)
     const query = <T>(text: string, variables: Record<string, unknown>) =>
-      this.api(async () => (await (this.client() as unknown as GraphQL).client.rawRequest<T>(text, variables)).data)
+      this.api(async () => (await this.client().client.rawRequest<T>(text, variables)).data)
     if (wanted.kind === 'issue') {
       // Linear pages comments by its own order, so read them all and page oldest first here.
       let issue: ReadIssue | null = null
@@ -472,14 +611,14 @@ export class LinearProvider extends ChatSyncProvider<LinearEvent> {
   override async fetchRoot(thread: string) {
     return this.api(async () => {
       const issue = await this.client().issue(parseThread(thread).issue)
-      const [state, creator, project, assignee, tags] = await Promise.all([issue.state, issue.creator, issue.project, issue.assignee, issue.labels?.()])
+      const [state, creator, project, assignee, tags, attached] = await Promise.all([issue.state, issue.creator, issue.project, issue.assignee, issue.labels?.(), attachedIssue(this.client(), issue.id)])
       const found = stateOf(state)
       const properties = propertiesOf({
         id: issue.id, identifier: issue.identifier, title: issue.title,
         priority: issue.priority, priorityLabel: issue.priorityLabel, project, assignee, labels: tags?.nodes,
       })
       return {
-        text: [`${issue.identifier}: ${issue.title}\n${issue.url}`, bodyOf(issue.description)].filter(Boolean).join('\n\n'),
+        text: `${issue.identifier}: ${issue.title}\n${issue.url}\n\n${rootBody(issue, attached ?? {})}`,
         raw: { issue: { id: issue.id, identifier: issue.identifier, title: issue.title, url: issue.url } },
         author: author(creator, false),
         labels: { issue: issue.identifier, ...(found ? { state: found } : {}), ...properties.labels },
