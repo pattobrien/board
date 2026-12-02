@@ -435,9 +435,8 @@ it("puts an issue's description on its root, redraws it when the description cha
 
 async function mirrored() {
   const adapter = createLinearAdapter({ apiKey: 'lin_api_test', webhookSecret: secret, userName: 'board' }) as unknown as Adapter
-  const board = testBoard({ sync: { linear: linear({ adapter }, teams({ ENG: 'dev' })) } })
+  const board = testBoard({ schemas: [linearIssue], sync: { linear: linear({ adapter }, teams({ ENG: 'dev' })) } })
   const julian = caller(board.fetch, await personToken())
-  expect((await julian('POST', '/schemas', linearIssue)).status).toBe(200)
   const send = (payload: Record<string, unknown>) => {
     const body = JSON.stringify({ organizationId: 'org-1', webhookId: 'hook-1', webhookTimestamp: Date.now(), ...payload })
     return board.fetch(new Request(`${BOARD_URL}/webhooks/linear`, {

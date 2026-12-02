@@ -10,7 +10,7 @@ import { connectChat } from './connect.ts'
 import { ownWrites, type OwnWrites } from './own-writes.ts'
 import { channels, type SyncFn, type SyncUnit } from './fn.ts'
 import { slug, tagOf } from './tags.ts'
-import type { SourceMessage, SourceRead } from '../api/routes.ts'
+import type { SchemaInput, SourceMessage, SourceRead } from '../api/routes.ts'
 import { block } from '../contract/blocks.ts'
 import { checkValue } from '../contract/data-values.ts'
 import { schemaId, type SchemaDefinition } from '../contract/data-schemas.ts'
@@ -227,7 +227,7 @@ export const linearIssue = {
       documents: { type: 'array', maxItems: 32, items: document },
     },
   },
-} satisfies { name: string; version: number; description: string; schema: SchemaDefinition }
+} satisfies SchemaInput
 
 const ISSUE_BLOCK = schemaId(linearIssue.name, linearIssue.version)
 const ATTACHED_MAX = 32
