@@ -2,8 +2,7 @@ import { createHmac } from 'node:crypto'
 import { createLinearAdapter } from '@chat-adapter/linear'
 import type { Adapter } from 'chat'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { linear, linearIssue, teams } from '../src/sync/linear.ts'
-import { block } from '../src/contract/blocks.ts'
+import { linear, teams } from '../src/sync/linear.ts'
 import type { ReceivedEvent } from '../src/sync/provider.ts'
 import { BOARD_URL, caller, personToken, testBoard } from './harness.ts'
 import { NewLabels } from '../src/contract/schemas.ts'
@@ -18,14 +17,7 @@ const issue = { id: ISSUE, identifier: 'ENG-12', title: 'Sync Linear to the boar
 const thread = `linear:ENG:${ISSUE}`
 const DOCUMENT = '8b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e'
 const MOVED_TO = '5d6e7f8a-9b0c-4d1e-8f2a-3b4c5d6e7f8a'
-const pull = { title: 'feat(sync): mirror Linear #93', subtitle: 'Open', url: 'https://github.com/acme/web/pull/93', sourceType: 'github', createdAt: '2026-10-29T11:00:00Z' }
-const pasted = { title: 'Runbook', subtitle: null, url: 'https://example.com/runbook', sourceType: 'unknown', createdAt: '2026-10-28T09:00:00Z' }
-const design = { title: 'Sync design', url: 'https://linear.app/acme/document/sync-design-0a1b2c3d4e5f', trashed: false, archivedAt: null, createdAt: '2026-10-29T12:00:00Z' }
-const pullLink = { title: pull.title, url: pull.url, subtitle: 'Open', source: 'github' }
-const designDocument = { title: design.title, url: design.url }
-const issueBlock = (extra: Record<string, unknown> = {}, title = issue.title) => block('linear-issue@1', { identifier: 'ENG-12', title, url: issue.url, ...extra })
-const attached: { attachments: Record<string, unknown>[]; documents: Record<string, unknown>[] } = { attachments: [], documents: [] }
-const attachedIssue = () => ({ ...issue, description: 'Comments and states, both ways.', team: { key: 'ENG' }, attachments: { nodes: attached.attachments }, documents: { nodes: attached.documents } })
+const changedIssue = (id: string) => ({ ...issue, id, description: 'Comments and states, both ways.', team: { key: 'ENG' } })
 
 const readIssue = {
   ...issue, description: 'Line numbers are not read out.', createdAt: '2026-10-29T10:00:00Z', priority: 2, priorityLabel: 'High',
@@ -41,8 +33,6 @@ const readIssues = (variables: Record<string, unknown>) => ({
 const calls: { query: string; variables: Record<string, unknown> }[] = []
 beforeEach(() => {
   calls.length = 0
-  attached.attachments = []
-  attached.documents = []
   vi.stubGlobal('fetch', async (_url: string, init: { body: string }) => {
     const { query, variables } = JSON.parse(init.body) as { query: string; variables: Record<string, unknown> }
     calls.push({ query, variables })
@@ -55,8 +45,8 @@ beforeEach(() => {
     if (/^\s*query workflowState\(/i.test(query)) return answer({ workflowState: { id: 'state-todo', name: 'Todo', type: 'unstarted', color: '#ccc', position: 1, team: { id: 'team-eng' } } })
     if (/issueCreate\(/.test(query)) return answer({ issueCreate: { success: true, lastSyncId: 1, issue: { id: OPENED } } })
     if (/issueUpdate\(/.test(query)) return answer({ issueUpdate: { success: true, lastSyncId: 2, issue: { id: OPENED } } })
+    if (/query BoardIssueChanged/.test(query)) return answer({ issues: { nodes: [ISSUE, OPENED, MOVED_TO].includes(variables.id as string) ? [changedIssue(variables.id as string)] : [] } })
     if (/^\s*query issue_labels\(/i.test(query)) return answer({ issue: { labels: { nodes: [{ id: 'label-1', name: 'Bug', color: '#f00' }], pageInfo: { hasNextPage: false } } } })
-    if (/query BoardIssueAttached/.test(query)) return answer({ issues: { nodes: [ISSUE, OPENED, MOVED_TO].includes(variables.id as string) ? [{ ...attachedIssue(), id: variables.id }] : [] } })
     if (/query BoardReadProject/.test(query)) return answer({ projects: { nodes: variables.slugId === 'aa87a7750b04' ? [{ id: 'project-1', name: 'v0 Accessibility', url: 'https://linear.app/acme/project/v0-accessibility-aa87a7750b04' }] : [] } })
     if (/query BoardReadIssues/.test(query)) return answer({ issues: readIssues(variables) })
     if (/query BoardReadIssue\(/.test(query)) {
@@ -183,7 +173,7 @@ it("carries an issue's description, and its priority, project, labels, and assig
   }
   const { received } = await send({ type: 'Issue', action: 'create', url: issue.url, data, actor: ada })
   expect(received.map((r) => r.event)).toMatchObject([{
-    body: `${issueBlock()}\n\nLine numbers are not read out.\n\nSteps: open the editor.`,
+    body: 'Line numbers are not read out.\n\nSteps: open the editor.',
     labels: { issue: 'ENG-12', state: 'started', priority: 'high', project: 'v0-accessibility', 'tag.screen-reader': 'Screen reader', 'assignee.ada': 'ada' },
     unset: [],
     owns: ['tag.', 'assignee.'],
@@ -199,7 +189,7 @@ it("carries an issue's description, and its priority, project, labels, and assig
   expect(event!.labels).toEqual({ issue: 'ENG-12', state: 'started' })
   expect(event!.unset).toEqual(['priority', 'project'])
   expect(event!.owns).toEqual(['tag.', 'assignee.'])
-  expect(event!.body).toBe(issueBlock())
+  expect(event!.body).toBeNull()
 })
 
 it('leaves a property as it was when the payload names it without its details', async () => {
@@ -220,80 +210,44 @@ it('marks a description change as a redraw of the root', async () => {
   const { send } = setup()
   const data = { ...issue, team: { key: 'ENG' }, state: { name: 'Todo', type: 'unstarted' }, description: 'New steps' }
   const { received } = await send({ type: 'Issue', action: 'update', url: issue.url, data, updatedFrom: { description: 'Old steps' }, actor: ada })
-  expect(received.map((r) => r.event)).toMatchObject([{ retitled: true, body: `${issueBlock()}\n\nNew steps` }])
+  expect(received.map((r) => r.event)).toMatchObject([{ retitled: true, body: 'New steps' }])
 })
 
-it("says an issue's links and documents on the root it opens, oldest first, without what Linear has trashed", async () => {
+it("marks a link added to an issue, changed, or removed as a redraw of the issue's root", async () => {
   const { send } = setup()
-  attached.attachments = [{ title: 'Later thread', subtitle: null, url: 'https://acme.slack.com/archives/C1/p2', sourceType: 'slack', createdAt: '2026-10-30T09:00:00Z' }, pull, pasted]
-  attached.documents = [design, { ...design, title: 'Old notes', url: 'https://linear.app/acme/document/old-notes-111111111111', trashed: true }]
-  const data = { ...issue, team: { key: 'ENG' }, state: { name: 'Todo', type: 'unstarted' }, description: 'Steps' }
-  const { received } = await send({ type: 'Issue', action: 'create', url: issue.url, data, actor: ada })
-  expect(received.map((r) => r.event)).toMatchObject([{
-    createRoot: true,
-    body: `${issueBlock({ links: [{ title: 'Runbook', url: pasted.url }, pullLink, { title: 'Later thread', url: 'https://acme.slack.com/archives/C1/p2', source: 'slack' }], documents: [designDocument] })}\n\nSteps`,
-  }])
-})
-
-it('leaves out a link the block cannot hold, and keeps the rest', async () => {
-  const { send } = setup()
-  attached.attachments = [{ ...pull, url: 'not a link' }, { ...pull, url: 'javascript:alert(1)' }, { ...pull, title: '', subtitle: '' }]
-  const data = { ...issue, team: { key: 'ENG' }, state: { name: 'Todo', type: 'unstarted' } }
-  const { received } = await send({ type: 'Issue', action: 'create', url: issue.url, data, actor: ada })
-  expect(received.map((r) => r.event)).toMatchObject([{ body: issueBlock({ links: [{ title: pull.url, url: pull.url, source: 'github' }] }) }])
-})
-
-it('drops the newest links and documents once the block is as long as a root can spare', async () => {
-  const { send } = setup()
-  attached.attachments = Array.from({ length: 32 }, (_, at) => ({ ...pull, title: `Pull ${at}`, url: `https://github.com/acme/web/pull/${at}?${'x'.repeat(300)}`, createdAt: `2026-10-29T11:${String(at).padStart(2, '0')}:00Z` }))
-  const data = { ...issue, team: { key: 'ENG' }, state: { name: 'Todo', type: 'unstarted' }, description: 'Steps' }
-  const { received } = await send({ type: 'Issue', action: 'create', url: issue.url, data, actor: ada })
-  const { body } = received[0]!.event as { body: string }
-  expect(body.endsWith('\n```\n\nSteps')).toBe(true)
-  expect(body.length).toBeLessThan(4100)
-  expect(body).toContain('"Pull 0"')
-  expect(body).not.toContain('"Pull 31"')
-})
-
-it("redraws an issue's root when a link is added to it, changed, or removed", async () => {
-  const { send } = setup()
-  attached.attachments = [pull]
-  const data = { id: 'attachment-1', issueId: ISSUE, title: pull.title, url: pull.url }
+  const data = { id: 'attachment-1', issueId: ISSUE, title: 'feat(sync): mirror Linear #93', url: 'https://github.com/acme/web/pull/93' }
   for (const payload of [{ action: 'create', data }, { action: 'update', data, updatedFrom: { subtitle: 'Draft', updatedAt: '2026-10-29T11:00:00Z' } }, { action: 'remove', data }]) {
     const { received } = await send({ type: 'Attachment', actor: ada, ...payload })
     expect(received.map((r) => r.event)).toMatchObject([{
       kind: 'lifecycle', type: 'issue.updated', channel: 'linear:ENG', thread,
       title: 'ENG-12: Sync Linear to the board', url: issue.url,
-      body: `${issueBlock({ links: [pullLink] })}\n\nComments and states, both ways.`,
+      body: 'Comments and states, both ways.',
       labels: { issue: 'ENG-12' }, unset: [], createRoot: false, retitled: true,
       author: { handle: 'ada' },
     }])
+    expect(received[0]!.raw).toMatchObject({ type: 'Attachment', data: { issueId: ISSUE } })
   }
 })
 
-it("redraws an issue's root when a document is added to it, renamed, or trashed", async () => {
+it("marks a document added to an issue, renamed, or trashed as a redraw of the issue's root", async () => {
   const { send } = setup()
-  attached.documents = [design]
-  const data = { id: DOCUMENT, issueId: ISSUE, title: design.title, slugId: '0a1b2c3d4e5f', content: 'First draft.' }
+  const data = { id: DOCUMENT, issueId: ISSUE, title: 'Sync design', slugId: '0a1b2c3d4e5f', content: 'First draft.' }
   for (const payload of [{ action: 'create', data }, { action: 'update', data, updatedFrom: { title: 'Sync', updatedAt: '2026-10-29T12:00:00Z' } }, { action: 'remove', data: { ...data, trashed: true } }]) {
-    const { received } = await send({ type: 'Document', url: design.url, actor: ada, ...payload })
-    expect(received.map((r) => r.event)).toMatchObject([{
-      kind: 'lifecycle', type: 'issue.updated', thread, createRoot: false, retitled: true,
-      body: `${issueBlock({ documents: [designDocument] })}\n\nComments and states, both ways.`,
-    }])
+    const { received } = await send({ type: 'Document', actor: ada, ...payload })
+    expect(received.map((r) => r.event)).toMatchObject([{ kind: 'lifecycle', type: 'issue.updated', thread, createRoot: false, retitled: true, body: 'Comments and states, both ways.' }])
   }
 })
 
-it("redraws both issues' roots when a document moves from one to the other", async () => {
+it("marks both issues' roots when a document moves from one to the other", async () => {
   const { send } = setup()
-  const { received } = await send({ type: 'Document', action: 'update', actor: ada, data: { id: DOCUMENT, issueId: MOVED_TO, title: design.title }, updatedFrom: { issueId: ISSUE } })
+  const { received } = await send({ type: 'Document', action: 'update', actor: ada, data: { id: DOCUMENT, issueId: MOVED_TO, title: 'Sync design' }, updatedFrom: { issueId: ISSUE } })
   expect(received.map((r) => (r.event as { thread: string }).thread).sort()).toEqual([`linear:ENG:${MOVED_TO}`, thread].sort())
   expect(new Set(received.map((r) => r.dedupe)).size).toBe(2)
 })
 
 it('asks Linear nothing for a document of no issue, or an edit to what a root does not say', async () => {
   const { send } = setup()
-  const document = { id: DOCUMENT, issueId: ISSUE, title: design.title, content: 'Second draft.' }
+  const document = { id: DOCUMENT, issueId: ISSUE, title: 'Sync design', content: 'Second draft.' }
   expect((await send({ type: 'Document', action: 'create', data: { id: DOCUMENT, projectId: 'project-1', title: 'Roadmap' }, actor: ada })).received).toEqual([])
   expect((await send({ type: 'Document', action: 'update', data: document, updatedFrom: { content: 'First draft.', updatedAt: '2026-10-29T12:00:00Z' }, actor: ada })).received).toEqual([])
   expect((await send({ type: 'Document', action: 'update', data: document, updatedFrom: { summary: null } })).received).toEqual([])
@@ -305,14 +259,6 @@ it('ignores a link or a document on an issue Linear no longer has', async () => 
   const { send } = setup()
   expect((await send({ type: 'Attachment', action: 'create', data: { id: 'attachment-2', issueId: 'gone' }, actor: ada })).received).toEqual([])
   expect((await send({ type: 'Document', action: 'remove', data: { id: DOCUMENT, issueId: 'gone', trashed: true }, actor: ada })).received).toEqual([])
-})
-
-it("asks Linear nothing for a change that neither opens nor redraws a root", async () => {
-  const { send } = setup()
-  const data = { ...issue, team: { key: 'ENG' }, state: { name: 'Canceled', type: 'canceled' }, description: 'Steps' }
-  const { received } = await send({ type: 'Issue', action: 'update', url: issue.url, data, updatedFrom: { stateId: 'state-todo' } })
-  expect(received.map((r) => r.event)).toMatchObject([{ createRoot: false, body: 'Steps' }])
-  expect(apiCalls()).toEqual([])
 })
 
 it('never opens a second root for an issue the board opened', async () => {
@@ -396,13 +342,8 @@ it('reaches Linear outside a webhook with a Connect token', async () => {
   await expect(provider.resolveTarget('ENG-12')).resolves.toEqual({ target: `ENG:${ISSUE}`, channel: 'ENG', kind: 'thread' })
   await expect(provider.post('ENG', 'channel', { markdown: 'From Connect' })).resolves.toEqual({ thread: `ENG:${OPENED}`, message: 'issue' })
   await expect(provider.fetchRoot(`ENG:${ISSUE}`)).resolves.toMatchObject({
-    text: `ENG-12: Sync Linear to the board\n${issue.url}\n\n${issueBlock()}\n\nComments and states, both ways.`,
+    text: `ENG-12: Sync Linear to the board\n${issue.url}\n\nComments and states, both ways.`,
     labels: { issue: 'ENG-12', state: 'unstarted', priority: 'high', 'tag.bug': 'Bug' },
-  })
-  attached.attachments = [pull]
-  attached.documents = [design]
-  await expect(provider.fetchRoot(`ENG:${ISSUE}`)).resolves.toMatchObject({
-    text: `ENG-12: Sync Linear to the board\n${issue.url}\n\n${issueBlock({ links: [pullLink], documents: [designDocument] })}\n\nComments and states, both ways.`,
   })
 })
 
@@ -423,19 +364,29 @@ it("puts an issue's description on its root, redraws it when the description cha
     priority: 2, priorityLabel: 'High', projectId: 'project-1', project: { id: 'project-1', name: 'v0 Accessibility' },
   }
   await send({ type: 'Issue', action: 'create', url: issue.url, data, actor: ada })
-  await vi.waitFor(async () => expect((await root())?.text).toBe(`ENG-12: Sync Linear to the board\n${issue.url}\n\n${issueBlock()}\n\nOld steps`))
+  await vi.waitFor(async () => expect((await root())?.text).toBe(`ENG-12: Sync Linear to the board\n${issue.url}\n\nOld steps`))
   const { id } = (await root())!
   // A label someone set that only starts like a property's stays.
   await julian('POST', `/messages/${id}/labels`, { set: { 'project-lead': 'ada' } })
 
   await send({ type: 'Issue', action: 'update', url: issue.url, data: { ...data, description: 'New steps', priority: 0, priorityLabel: 'No priority' }, updatedFrom: { description: 'Old steps', priority: 2 }, actor: ada })
-  await vi.waitFor(async () => expect((await root())?.text).toBe(`ENG-12: Sync Linear to the board\n${issue.url}\n\n${issueBlock()}\n\nNew steps`))
+  await vi.waitFor(async () => expect((await root())?.text).toBe(`ENG-12: Sync Linear to the board\n${issue.url}\n\nNew steps`))
   await vi.waitFor(async () => expect((await root())?.labels).toEqual({ issue: 'ENG-12', state: 'unstarted', project: 'v0-accessibility', 'project-lead': 'ada' }))
 })
 
-async function mirrored() {
+async function drawnByTheApp() {
   const adapter = createLinearAdapter({ apiKey: 'lin_api_test', webhookSecret: secret, userName: 'board' }) as unknown as Adapter
-  const board = testBoard({ schemas: [linearIssue], sync: { linear: linear({ adapter }, teams({ ENG: 'dev' })) } })
+  const links: string[] = []
+  const board = testBoard({
+    sync: {
+      linear: linear({ adapter }, teams({
+        ENG: async (sync) => {
+          if (sync.direction === 'out') return void (sync.target === null ? await sync.start('ENG') : await sync.deliver())
+          await sync.import('dev', { root: (root) => ({ text: [root.text, ...links].join('\n') }) })
+        },
+      })),
+    },
+  })
   const julian = caller(board.fetch, await personToken())
   const send = (payload: Record<string, unknown>) => {
     const body = JSON.stringify({ organizationId: 'org-1', webhookId: 'hook-1', webhookTimestamp: Date.now(), ...payload })
@@ -444,47 +395,43 @@ async function mirrored() {
       headers: { 'content-type': 'application/json', 'linear-delivery': `delivery-${Math.random()}`, 'linear-signature': createHmac('sha256', secret).update(body).digest('hex') },
     }))
   }
-  type Shown = { id: string; text: string; labels: Record<string, string>; blocks: { schema: string; version: number; data: unknown }[] }
-  const root = async () => ((await julian('GET', '/messages?channel=dev')).body.messages as Shown[])[0]
-  return { julian, send, root }
+  return { julian, send, links }
 }
 
-it("keeps a root's block in step with the links and documents on its issue, and leaves its labels alone", async () => {
-  const { julian, send, root } = await mirrored()
+it("lets a sync function redraw a root when a link or a document lands on its issue, and leaves its labels alone", async () => {
+  const { julian, send, links } = await drawnByTheApp()
+  const root = async () => ((await julian('GET', '/messages?channel=dev')).body.messages as { text: string; labels: Record<string, string> }[])[0]
+  const drawn = `ENG-12: Sync Linear to the board\n${issue.url}\n\nComments and states, both ways.`
   const data = { ...issue, team: { key: 'ENG' }, state: { name: 'Todo', type: 'unstarted' }, description: 'Comments and states, both ways.', priority: 2, priorityLabel: 'High' }
   await send({ type: 'Issue', action: 'create', url: issue.url, data, actor: ada })
-  await vi.waitFor(async () => expect((await root())?.blocks).toEqual([{ schema: 'linear-issue', version: 1, data: { identifier: 'ENG-12', title: issue.title, url: issue.url } }]))
+  await vi.waitFor(async () => expect((await root())?.text).toBe(drawn))
 
-  attached.attachments = [pull]
+  links.push('https://github.com/acme/web/pull/93')
   await send({ type: 'Attachment', action: 'create', data: { id: 'attachment-1', issueId: ISSUE }, actor: ada })
-  await vi.waitFor(async () => expect((await root())?.blocks[0]?.data).toEqual({ identifier: 'ENG-12', title: issue.title, url: issue.url, links: [pullLink] }))
+  await vi.waitFor(async () => expect((await root())?.text).toBe(`${drawn}\nhttps://github.com/acme/web/pull/93`))
 
-  attached.documents = [design]
-  await send({ type: 'Document', action: 'create', data: { id: DOCUMENT, issueId: ISSUE, title: design.title }, actor: ada })
-  await vi.waitFor(async () => expect((await root())?.blocks[0]?.data).toEqual({ identifier: 'ENG-12', title: issue.title, url: issue.url, links: [pullLink], documents: [designDocument] }))
+  links.push('https://linear.app/acme/document/sync-design-0a1b2c3d4e5f')
+  await send({ type: 'Document', action: 'create', data: { id: DOCUMENT, issueId: ISSUE, title: 'Sync design' }, actor: ada })
+  await vi.waitFor(async () => expect((await root())?.text).toBe(`${drawn}\nhttps://github.com/acme/web/pull/93\nhttps://linear.app/acme/document/sync-design-0a1b2c3d4e5f`))
 
-  attached.attachments = []
+  links.length = 0
   await send({ type: 'Attachment', action: 'remove', data: { id: 'attachment-1', issueId: ISSUE }, actor: ada })
-  await vi.waitFor(async () => expect((await root())?.text).toBe(`ENG-12: Sync Linear to the board\n${issue.url}\n\n${issueBlock({ documents: [designDocument] })}\n\nComments and states, both ways.`))
+  await vi.waitFor(async () => expect((await root())?.text).toBe(drawn))
   expect((await root())?.labels).toEqual({ issue: 'ENG-12', state: 'unstarted', priority: 'high' })
-
-  const posted = await julian('POST', '/messages', { channel: 'dev', text: (await root())!.text })
-  expect(posted.status).toBe(201)
-  expect(posted.body.message.blocks).toHaveLength(1)
 })
 
 it('leaves a root the board opened as its author wrote it when a link lands on its issue', async () => {
-  const { julian, send } = await mirrored()
+  const { julian, send, links } = await drawnByTheApp()
   const posted = await julian('POST', '/messages', { channel: 'dev', text: 'Mirror links too\n\nAs a block.' })
-  const shown = async () => (await julian('GET', `/messages/${posted.body.message.id}`)).body as { message: { text: string; blocks: unknown[] }; replies: { text: string }[] }
+  const shown = async () => (await julian('GET', `/messages/${posted.body.message.id}`)).body as { message: { text: string }; replies: { text: string }[] }
   await vi.waitFor(() => expect(calls.some((call) => /issueCreate\(/.test(call.query))).toBe(true))
   await vi.waitFor(async () => expect(((await julian('GET', `/messages/${posted.body.message.id}/sync`)).body.targets as { thread: string | null }[])[0]?.thread).toBe(`linear:ENG:${OPENED}`))
 
-  attached.attachments = [pull]
+  links.push('https://github.com/acme/web/pull/93')
   await send({ type: 'Attachment', action: 'create', data: { id: 'attachment-1', issueId: OPENED }, actor: ada })
   await send({ type: 'Comment', action: 'create', url: `${issue.url}#comment-9`, data: comment('comment-9', 'linked the pull', { issueId: OPENED, issue: { id: OPENED, title: 'Mirror links too' } }) })
   await vi.waitFor(async () => expect((await shown()).replies.map((reply) => reply.text)).toEqual(['linked the pull']))
-  expect((await shown()).message).toMatchObject({ text: 'Mirror links too\n\nAs a block.', blocks: [] })
+  expect((await shown()).message.text).toBe('Mirror links too\n\nAs a block.')
 })
 
 it("drops a root's assignee and project labels once they're removed, which Linear says by leaving them out", async () => {
