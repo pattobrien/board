@@ -59,6 +59,10 @@
       "types": "./dist/inspect/page.d.mts",
       "default": "./dist/inspect/page.mjs"
     },
+    "./inspect/client": {
+      "types": "./dist/inspect-client.d.mts",
+      "default": "./dist/inspect-client.mjs"
+    },
     "./cloudflare": {
       "types": "./dist/cloudflare.d.mts",
       "default": "./dist/cloudflare.mjs"
@@ -110,7 +114,8 @@
     "@chat-adapter/linear": "^4.41.1",
     "@chat-adapter/slack": "^4.41.1",
     "@vercel/connect": "^2.3.4",
-    "chat": "^4.41.1"
+    "chat": "^4.41.1",
+    "react": "^19.0.0"
   },
   "devDependencies": {
     "@base-ui/react": "^1.8.0",
@@ -169,6 +174,9 @@
       "optional": true
     },
     "chat": {
+      "optional": true
+    },
+    "react": {
       "optional": true
     }
   },

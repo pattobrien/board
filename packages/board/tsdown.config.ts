@@ -71,6 +71,19 @@ export default defineConfig([
     plugins: [inspectorPage()],
     clean: true,
   },
+  {
+    entry: { 'inspect-client': 'src/inspect/client.ts' },
+    format: 'esm',
+    platform: 'browser',
+    target: 'es2022',
+    fixedExtension: true,
+    treeshake: { moduleSideEffects: [{ external: true, sideEffects: false }] },
+    dts: true,
+    deps: {
+      onlyBundle: [/^micromark-/],
+      onlyImport: ['react', 'zod'],
+    },
+  },
 ])
 
 /**
