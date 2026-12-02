@@ -4,6 +4,7 @@ export * from './app/words.ts'
 export * as store from './app/store.ts'
 export { remarkMentions } from './app/markdown.ts'
 export { base, useNow } from './app/nav.tsx'
+export { notifyMentions } from './app/notify.ts'
 
 export { BoardError } from '../server/index.default.ts'
 export type { Attachment, EventsState, ExplainPrincipal, PostOptions, ScheduleTiming } from '../server/index.default.ts'

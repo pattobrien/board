@@ -34,7 +34,7 @@ function askOnGesture(): () => void {
 }
 
 /** Shows a notification of a new post that mentions you; clicking it focuses the tab and opens its thread at it. */
-function mentioned(event: BoardEventView) {
+function mentioned(event: BoardEventView, open: (thread: string, channel: string, message: string) => void) {
   const person = board.getPerson()
   const message = person && mentionOf(event, person)
   if (!message || board.wroteHere(message) || Notification.permission !== 'granted') return
@@ -50,7 +50,7 @@ function mentioned(event: BoardEventView) {
   }
   notification.onclick = () => {
     window.focus()
-    pointAt(message.re ?? message.id, message.channel, message.id)
+    open(message.re ?? message.id, message.channel, message.id)
     notification.close()
   }
 }
@@ -60,10 +60,10 @@ function mentioned(event: BoardEventView) {
  * A browser with no `Notification` gets none. Served from an app, the page acts as the app, not
  * as whoever's visiting, so it notifies no one.
  */
-export function notifyMentions(): () => void {
+export function notifyMentions(open: (thread: string, channel: string, message: string) => void = pointAt): () => void {
   if (typeof Notification === 'undefined' || board.named) return () => {}
   const stopAsking = Notification.permission === 'default' ? askOnGesture() : () => {}
-  const stopHearing = board.onLive(mentioned)
+  const stopHearing = board.onLive((event) => mentioned(event, open))
   return () => {
     stopAsking()
     stopHearing()
