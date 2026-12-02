@@ -141,6 +141,7 @@
     "@vercel/blob": "^2.8.0",
     "@vercel/connect": "^2.3.4",
     "@vercel/queue": "*",
+    "aws4fetch": "^1.0.20",
     "chat": "^4.41.1",
     "pg": "^8.11.0",
     "react": "^19.0.0"
@@ -164,6 +165,7 @@
     "ai": "^7.0.130",
     "ajv": "8.17.1",
     "ajv-formats": "2.1.1",
+    "aws4fetch": "^1.0.20",
     "chat": "^4.41.1",
     "experimental-a2": "0.24.0",
     "github-slugger": "^2.0.0",
@@ -209,6 +211,9 @@
       "optional": true
     },
     "@vercel/queue": {
+      "optional": true
+    },
+    "aws4fetch": {
       "optional": true
     },
     "chat": {

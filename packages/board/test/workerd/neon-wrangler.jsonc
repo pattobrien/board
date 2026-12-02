@@ -1,0 +1,5 @@
+{
+  "name": "board-neon-workerd",
+  "main": "./neon-worker.mjs",
+  "compatibility_date": "2026-11-01"
+}
