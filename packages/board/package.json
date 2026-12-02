@@ -88,6 +88,18 @@
       "types": "./dist/backend-postgres/scheduler-vercel.d.mts",
       "default": "./dist/backend-postgres/scheduler-vercel.mjs"
     },
+    "./backend-postgres/scheduler-cloudflare": {
+      "types": "./dist/backend-postgres/scheduler-cloudflare.d.mts",
+      "default": "./dist/backend-postgres/scheduler-cloudflare.mjs"
+    },
+    "./backend-postgres/blob-r2": {
+      "types": "./dist/backend-postgres/blob-r2.d.mts",
+      "default": "./dist/backend-postgres/blob-r2.mjs"
+    },
+    "./backend-postgres/blob-neon": {
+      "types": "./dist/backend-postgres/blob-neon.d.mts",
+      "default": "./dist/backend-postgres/blob-neon.mjs"
+    },
     "./sync": {
       "types": "./dist/sync.d.mts",
       "default": "./dist/sync.mjs"
