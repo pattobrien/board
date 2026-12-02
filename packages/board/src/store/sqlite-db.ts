@@ -48,6 +48,7 @@ export function sqliteDb(path: string): Db {
   }
 
   return {
+    dialect: 'sqlite',
     all: async (query) => run(query),
     async read(queries) {
       db.exec('begin')

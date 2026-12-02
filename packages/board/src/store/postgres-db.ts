@@ -79,6 +79,7 @@ export function postgresDb(pool: PgPool): Db {
     }
   }
   return {
+    dialect: 'postgres',
     all: (query) => run(pool, query),
     async read(queries) {
       const rows: Record<string, unknown>[][] = []

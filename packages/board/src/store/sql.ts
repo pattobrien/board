@@ -14,6 +14,7 @@ export type Sql = { text: string; values: unknown[] }
 
 /** A database the tables run on: SQLite or Postgres, behind three calls. */
 export type Db = {
+  readonly dialect: Dialect
   all(query: Sql): Promise<Record<string, unknown>[]>
   /** Each query's rows, all from one snapshot. */
   read(queries: Sql[]): Promise<Record<string, unknown>[][]>
@@ -146,7 +147,7 @@ function channelClause(alias: string, channel: NonNullable<MessageFilter['channe
 }
 
 /** The filter as `where` clauses on the messages table aliased `m`. */
-function clauses(filter: MessageFilter, p: Params): string[] {
+function clauses(filter: MessageFilter, p: Params, dialect: Dialect): string[] {
   const out: string[] = []
   if (filter.channel) out.push(channelClause('m', filter.channel, p))
   if (filter.channels) out.push(filter.channels.length ? `m.channel in (${p.list(filter.channels)})` : '1 = 0')
@@ -174,7 +175,7 @@ function clauses(filter: MessageFilter, p: Params): string[] {
     out.push(either.length ? `exists (select 1 from board_terms t where t.message_id = m.id and t.term = '${MENTION}' and (${either.join(' or ')}))` : '1 = 0')
   }
   if (filter.from !== undefined) out.push(`coalesce(m.from_key, 'board') = ${p.add(filter.from)}`)
-  if (filter.text !== undefined) out.push(`instr(m.text_lower, ${p.add(filter.text)}) > 0`)
+  if (filter.text !== undefined) out.push(`${dialect === 'postgres' ? 'strpos' : 'instr'}(m.text_lower, cast(${p.add(filter.text)} as text)) > 0`)
   for (const label of filter.labels ?? []) {
     const values = label.values === null ? '' : ` and t.value in (${p.list(label.values)})`
     out.push(`exists (select 1 from board_terms t where t.message_id in (m.id, m.re) and t.term = ${p.add(label.key)}${values})`)
@@ -393,7 +394,7 @@ export function sqlTables(db: Db): MessageTables {
     const { channel, channels, ...rest } = filter
     if (channel) where.push(channelClause('r', channel, p))
     if (channels) where.push(channels.length ? `r.channel in (${p.list(channels)})` : '1 = 0')
-    const matching = clauses(rest, p)
+    const matching = clauses(rest, p, db.dialect)
     if (matching.length > 0)
       where.push(`r.id in (select coalesce(m.re, m.id) from board_messages m where ${matching.join(' and ')})`)
     if (page.after !== undefined) where.push(`r.at > ${p.add(page.after)}`)
@@ -413,7 +414,7 @@ order by r.at ${order}, r.id ${order} limit ${p.add(limit)}`,
   /** Roots that match, each with its summary, by ID: a root's own row holds its reply count and its latest reply. */
   function rootsQuery(filter: MessageFilter, page: Page): Sql {
     const p = new Params()
-    const where = ['m.re is null', ...clauses(filter, p)]
+    const where = ['m.re is null', ...clauses(filter, p, db.dialect)]
     if (page.before !== undefined) where.push(`m.id < ${p.add(page.before)}`)
     if (page.after !== undefined) where.push(`m.id > ${p.add(page.after)}`)
     const order = page.after !== undefined ? 'asc' : 'desc'
@@ -477,7 +478,7 @@ where v.message_id in (${p.list([...new Set(ids)])})
     async messages(filter, page) {
       if (filter.mentions) await mentionsReady()
       const p = new Params()
-      const where = clauses(filter, p)
+      const where = clauses(filter, p, db.dialect)
       if (page.before !== undefined) where.push(`m.id < ${p.add(page.before)}`)
       if (page.after !== undefined) where.push(`m.id > ${p.add(page.after)}`)
       const order = page.after !== undefined ? 'asc' : 'desc'

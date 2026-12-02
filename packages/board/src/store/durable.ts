@@ -59,12 +59,13 @@ export function durableSqlite(storage: SqlStorage): SqliteDriver {
 }
 
 export function durableDb(storage: SqlStorage): Db {
-  for (const statement of ddl()) storage.sql.exec(statement)
+  for (const statement of ddl('sqlite')) storage.sql.exec(statement)
   const run = (query: Sql) => {
     const { text, bindings } = numbered(query)
     return storage.sql.exec(text, ...bindings).toArray()
   }
   return {
+    dialect: 'sqlite',
     all: async (query) => run(query),
     read: async (queries) => storage.transactionSync(() => queries.map(run)),
     commit: async (claim, writes) =>
