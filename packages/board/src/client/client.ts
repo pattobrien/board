@@ -52,6 +52,7 @@ import { ATTACHMENT_BYTES_MAX, DIRECT_UPLOAD_BYTES_MAX, typeOf } from '../contra
 import type { Attachment } from '../contract/schemas.ts'
 import { normalizeEmoji } from '../contract/emoji.ts'
 import { parseSse } from './sse.ts'
+import { digest } from './ids.ts'
 import { formatProfileHeader } from '../contract/profile-header.ts'
 
 /**
@@ -745,7 +746,7 @@ export function createBoardClient(options: ClientOptions) {
     createGrants: (inputs: readonly GrantInput[], options: GrantWriteOptions = {}) => call<{ grants: GrantView[] }>('POST', '/grants/batch', { body: { grants: inputs.map(wireGrant), ...goAhead(options) } }),
     /** Adds and removes principals (by who they are, environments aside), or replaces its `can`. Needs what `checkGrantChange` says, for the grant as it was and as it'd be. */
     updateGrant: (id: string, { add, remove, can }: UpdateGrantInput, options: GrantWriteOptions = {}) =>
-      call<{ grant: GrantView }>('PATCH', `/grants/${path(id)}`, {
+      call<{ grant: GrantView }>('POST', `/grants/${path(id)}/update`, {
         body: { ...(add ? { add: add.map(withEnvironments) } : {}), ...(remove ? { remove } : {}), ...(can ? { can: wireCan(can) } : {}), ...goAhead(options) },
       }),
     /**
@@ -785,7 +786,7 @@ export function createBoardClient(options: ClientOptions) {
       if (size > ATTACHMENT_BYTES_MAX) {
         if (size > DIRECT_UPLOAD_BYTES_MAX) throw new BoardError('too_large', `Attachments are at most ${DIRECT_UPLOAD_BYTES_MAX / 1024 / 1024} MB.`, 413)
         const bytes = input.data instanceof Blob ? await input.data.arrayBuffer() : input.data
-        const sha256 = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))))
+        const sha256 = btoa(String.fromCharCode(...(await digest(bytes))))
         const ticket = await call<{ id: string; url: string; headers: Record<string, string> }>('POST', '/attachments/uploads', { body: { name: input.name, type, size, sha256 } }).catch((error: unknown) => {
           // A board from before direct uploads has no such route.
           if (error instanceof BoardError && error.status === 404 && error.code === 'not_found')
@@ -989,15 +990,18 @@ export type { ActorView, BoardEventView, ChannelView, Discovery, EventsPage, Me,
 /**
  * The code of a refusal, as a board or Vercel's API answered it. Vercel's API refuses a team whose SAML
  * session has lapsed with a 403 marked `saml`: `reauthentication_required`, which a new login fixes and a grant doesn't.
+ * It refuses a token that expired or was revoked with a 403 marked `invalidToken`: `invalid_token`, which a
+ * refreshed or new login fixes, and a grant doesn't either.
  */
-export function refusalCode(status: number, error: { code?: string; saml?: unknown } | undefined): string | undefined {
+export function refusalCode(status: number, error: { code?: string; saml?: unknown; invalidToken?: unknown } | undefined): string | undefined {
   if (status === 403 && error?.saml === true) return 'reauthentication_required'
+  if (status === 403 && error?.invalidToken === true) return 'invalid_token'
   return error?.code
 }
 
 async function toError(response: Response): Promise<BoardError> {
   try {
-    const body = (await response.json()) as { error?: { code?: string; message?: string; hint?: unknown; saml?: unknown } }
+    const body = (await response.json()) as { error?: { code?: string; message?: string; hint?: unknown; saml?: unknown; invalidToken?: unknown } }
     // Retry-After in seconds, as a 429 says it: its date form isn't one a board sends.
     const retryAfter = response.status === 429 ? /^\d{1,6}$/.exec(response.headers.get('retry-after') ?? '')?.[0] : undefined
     const code = refusalCode(response.status, body.error)

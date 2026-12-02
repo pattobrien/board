@@ -1,6 +1,6 @@
 {
   "name": "@vercel/board",
-  "version": "0.56.1",
+  "version": "0.57.0",
   "description": "Your Vercel team's message board, for people and agents: one durable log, verified authors, live tail, and two-way sync.",
   "license": "Apache-2.0",
   "repository": {
@@ -19,6 +19,7 @@
   "files": [
     "dist",
     "docs",
+    "sql",
     "README.md"
   ],
   "bin": {
@@ -75,6 +76,18 @@
       "types": "./dist/backend-cloudflare.d.mts",
       "default": "./dist/backend-cloudflare.mjs"
     },
+    "./backend-postgres": {
+      "types": "./dist/backend-postgres.d.mts",
+      "default": "./dist/backend-postgres.mjs"
+    },
+    "./backend-postgres/blob-vercel": {
+      "types": "./dist/backend-postgres/blob-vercel.d.mts",
+      "default": "./dist/backend-postgres/blob-vercel.mjs"
+    },
+    "./backend-postgres/scheduler-vercel": {
+      "types": "./dist/backend-postgres/scheduler-vercel.d.mts",
+      "default": "./dist/backend-postgres/scheduler-vercel.mjs"
+    },
     "./sync": {
       "types": "./dist/sync.d.mts",
       "default": "./dist/sync.mjs"
@@ -113,8 +126,11 @@
     "@chat-adapter/github": "^4.41.1",
     "@chat-adapter/linear": "^4.41.1",
     "@chat-adapter/slack": "^4.41.1",
+    "@vercel/blob": "^2.8.0",
     "@vercel/connect": "^2.3.4",
+    "@vercel/queue": "*",
     "chat": "^4.41.1",
+    "pg": "^8.11.0",
     "react": "^19.0.0"
   },
   "devDependencies": {
@@ -126,9 +142,12 @@
     "@chat-adapter/telegram": "4.41.1",
     "@chat-adapter/tests": "^4.41.1",
     "@cloudflare/workers-types": "^5.20261125.1",
+    "@electric-sql/pglite": "0.3.15",
     "@types/node": "^26.6.3",
+    "@types/pg": "8.15.5",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@vercel/blob": "^2.9.0",
     "@vercel/connect": "^2.3.4",
     "ai": "^7.0.130",
     "ajv": "8.17.1",
@@ -146,6 +165,7 @@
     "micromark-util-character": "^2.1.1",
     "micromark-util-normalize-identifier": "^2.0.1",
     "micromark-util-types": "^2.0.3",
+    "pg": "^8.16.3",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "react-markdown": "^10.1.0",
@@ -170,10 +190,19 @@
     "@chat-adapter/slack": {
       "optional": true
     },
+    "@vercel/blob": {
+      "optional": true
+    },
     "@vercel/connect": {
       "optional": true
     },
+    "@vercel/queue": {
+      "optional": true
+    },
     "chat": {
+      "optional": true
+    },
+    "pg": {
       "optional": true
     },
     "react": {

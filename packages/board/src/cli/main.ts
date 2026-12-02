@@ -15,6 +15,7 @@ import { board as boardAt, type Board } from '../server/index.ts'
 import { isBoardName } from '../server/board.ts'
 import { apiThreadRoot, isApiMessageId } from '../server/backend-vercel.ts'
 import { normalizeEmoji } from '../contract/emoji.ts'
+import { typeOf } from '../contract/files.ts'
 import { ATTACHMENTS_PER_MESSAGE_MAX, DIRECT_UPLOAD_BYTES_MAX, MESSAGE_TEXT_MAX, type Attachment, AttachmentId } from '../contract/schemas.ts'
 import { VERSION } from '../version.ts'
 import { conformance } from '../conformance/index.ts'
@@ -568,16 +569,22 @@ function labelPairs(
 }
 
 /**
- * A post or reply takes one text. What follows it was meant to be part of the message, or a label,
+ * A post, reply, edit, or schedule takes one text. What follows it was meant to be part of the message, or a label,
  * and would be dropped without a word: say so, and how each is written.
  */
 function oneText(command: string, target: string, extra: string[]) {
   const [first] = extra
   if (first === undefined) return
-  if (/^[\w.-]+=/.test(first))
+  if (/^[\w.-]+=/.test(first)) {
+    // An edit changes the text alone: a message's labels are `label`'s.
+    if (command === 'edit')
+      throw usage(`${first} looks like a label, and edit changes only the text.`, {
+        next: [{ instruction: 'Label the message', argv: [...cli(), 'label', target, first] }],
+      })
     throw usage(`${first} looks like a label, and ${command} takes labels with --label.`, {
       next: [{ instruction: 'Label it as you post it', argv: [...cli(), command, target, '<TEXT>', '--label', first] }],
     })
+  }
   // With --schema the text is the JSON alone, so quoting both as one fails as not JSON: say where prose goes.
   if (flags.schema !== undefined && first !== '-')
     throw usage(
@@ -640,8 +647,24 @@ async function attachments(board: ReturnType<typeof client>): Promise<Attachment
     files.push({ path, data })
   }
   const uploaded: Attachment[] = []
-  for (const { path, data } of files) uploaded.push(await board.upload({ data: new Uint8Array(data), name: basename(path) }))
+  for (const { path, data } of files) {
+    try {
+      uploaded.push(await board.upload({ data: new Uint8Array(data), name: basename(path) }))
+    } catch (error) {
+      throw error instanceof BoardError && error.code === 'attachment_type_mismatch' ? mismatched(path) : error
+    }
+  }
   return uploaded
+}
+
+/** A file a board refused because its bytes aren't the type its name says. */
+function mismatched(path: string): Failed {
+  return new Failed({
+    class: 'usage',
+    reason: 'attachment_type_mismatch',
+    message: `Can't attach ${path}. Its name says ${typeOf(basename(path))}, but its bytes aren't that type.`,
+    next: [{ instruction: 'Give it the extension of the format it holds, or save it as a real one, and attach it again' }],
+  })
 }
 
 /**
@@ -1097,6 +1120,8 @@ function failureOf(error: unknown): Failure {
   if (status === 401) return theirs('auth', 'login_required', "The board didn't accept your credentials.", loginRecoveries())
   // A team's SAML session that lapsed: a new login reaches it again, where a grant changes nothing.
   if (status === 403 && code === 'reauthentication_required') return theirs('auth', 'login_required', 'Your team needs you to log in again.', loginRecoveries())
+  // A token that expired or was revoked: logging in again fixes it, where a grant changes nothing.
+  if (status === 403 && code === 'invalid_token') return theirs('auth', 'login_required', "The board didn't accept your credentials: they expired or were revoked.", loginRecoveries())
   if (status === 403) return theirs('permission', 'permission_denied', `You can't ${doing()}.`, refusedRecoveries())
   if (status === 404) {
     const thing = missing()
@@ -1594,12 +1619,18 @@ async function run(command: string | undefined, args: string[]): Promise<number>
       if (target && (link || isMessageRef(target))) {
         // A thread is read whole: what finds threads doesn't narrow one, and it's said before anything is read.
         const across = (['by', 'text', 'mentions', 'source', 're', 'before'] as const).find((name) => flags[name] !== undefined)
-        if (across !== undefined) throw usage(`Can't use --${across} on one thread. It's read whole: --after and --label narrow its replies.`)
+        if (across !== undefined) throw usage(`Can't use --${across} on one thread. It's read whole: --after, --limit, and --label narrow its replies.`)
+        // A link reads the thread it synced whole.
+        if (link && flags.limit !== undefined) throw usage("Can't use --limit with a link. Read the thread by its ID to page its replies.")
         // A board reads the replies after a message itself, so a long thread isn't read whole for its last few.
         const after = !link && flags.after !== undefined ? flags.after.replace(/^#/, '') : undefined
         const thread = link
           ? await board.linked(target)
-          : await board.thread(messageId(target), after !== undefined && isMessageRef(after) ? { after: messageId(after) } : {}).catch((error: unknown) => {
+          : await board.thread(messageId(target), {
+              ...(after !== undefined && isMessageRef(after) ? { after: messageId(after) } : {}),
+              // The newest replies, or with --after the first after it: the board says what a count is.
+              ...(flags.limit !== undefined ? { limit: flags.limit } : {}),
+            }).catch((error: unknown) => {
               // A message of another thread is no place in this one, which is the flag's to say.
               if (error instanceof BoardError && error.status === 400 && /isn't a message of this thread/.test(error.message))
                 throw usage(`--after ${flags.after} isn't a message of this thread. On one thread, it takes one of its messages.`)
@@ -1781,6 +1812,7 @@ async function run(command: string | undefined, args: string[]): Promise<number>
       }
       const [target, body] = args
       if (!target) throw usage('Missing the channel or message to schedule a message in.', { reason: 'missing_arguments' })
+      oneText('schedule', target, args.slice(2))
       if (!flags.in && !flags.at && !flags.every) throw usage("Can't schedule a message without a time: pass --in 1d, --at <time>, or --every 30m.", { reason: 'missing_arguments' })
       const times = flags.times === undefined ? undefined : Number(flags.times)
       if (times !== undefined && !(Number.isInteger(times) && times > 0)) throw usage(`--times takes a count, and ${flags.times} isn't one.`)
@@ -1976,6 +2008,7 @@ async function run(command: string | undefined, args: string[]): Promise<number>
 
     case 'edit': {
       const id = messageId(args[0])
+      oneText('edit', args[0]!, args.slice(2))
       const { mentions } = await client().edit(id, await content(args[1]), ifRevision())
       printDone(id, 'edited', mentions)
       return 0
@@ -2223,10 +2256,15 @@ async function createPlan(target: string, text: string | undefined, path: string
   if (text !== undefined) throw usage("Text is one task's: with --file, each task in the file has its own.")
   // What the file holds comes first: one task's text in it means these options are that task's, on stdin.
   const parsed = await planSource(path)
-  const own = (['label', 'needs', 'for', 'claim', 'lease', 'no-sync'] as const).find((name) => (flags as Record<string, unknown>)[name] !== undefined && (flags as Record<string, unknown>)[name] !== false)
-  if (own !== undefined) throw usage(`--${own} is one task's: with --file, each task in the file has its own.`)
+  const own = (['label', 'needs', 'for', 'claim', 'lease'] as const).find((name) => (flags as Record<string, unknown>)[name] !== undefined && (flags as Record<string, unknown>)[name] !== false)
+  if (own !== undefined) {
+    const key = PLAN_KEY_OF_FLAG[own]
+    if (key === undefined) throw usage(`--${own} is one task's: with --file, each task in the file has its own.`)
+    throw usage(`--${own} is one task's: with --file, set ${key} on each task in the file.`)
+  }
   const board = client()
-  const tasks = await planFrom(parsed, path, board)
+  // --no-sync is each task's that doesn't say: one with its own noSync keeps it.
+  const tasks = (await planFrom(parsed, path, board)).map((task) => (flags['no-sync'] && task.noSync === undefined ? { ...task, noSync: true } : task))
   // Each root is a message: the longest says what a backend's refusal of one's text means, as for a task made alone.
   sentLength = Math.max(0, ...tasks.map((task) => (typeof task.text === 'string' ? task.text.length : 0)))
   const key = flags['idempotency-key'] ?? crypto.randomUUID()
@@ -2261,6 +2299,13 @@ async function createPlan(target: string, text: string | undefined, path: string
 
 /** What a task of a plan's `--file` takes, as `tasks.createMany` does. */
 const PLAN_KEYS = ['key', 'text', 'labels', 'needs', 'for', 'noSync', 'attachments']
+
+/** The key of a plan's task that says what a task's own option does, as the error naming it shows it. */
+const PLAN_KEY_OF_FLAG: Partial<Record<'label' | 'needs' | 'for' | 'claim' | 'lease', string>> = {
+  label: '"labels": {…}',
+  needs: '"needs": […]',
+  for: '"for": "…"',
+}
 
 /** The help page that says what a plan holds. */
 const planHelp = (): Recovery => ({ instruction: 'See what a plan takes', argv: [...cli(), 'tasks', 'create', '--help'] })
@@ -2591,6 +2636,7 @@ async function tasks(args: string[]): Promise<number> {
     const [target, body, extra] = rest
     if (!target) throw usage("Missing a channel to start a task in, or a thread's ID to make one of.", { reason: 'missing_arguments' })
     if (extra !== undefined) throw usage(`tasks create takes a channel and quoted text: ${extra} is one too many.`)
+    if (flags.file !== undefined && flags.attach?.length) throw usage("Can't use --attach with --file: a plan's tasks take their files as attachments, by ID.", { next: [planHelp()] })
     if (flags.file !== undefined) return createPlan(target, body, flags.file)
     const lease = seconds('lease')
     if (lease !== undefined && !claimFlag()) throw usage('--lease is how long a claim holds the task: pass --claim too.')
@@ -2605,7 +2651,7 @@ async function tasks(args: string[]): Promise<number> {
     let made: Awaited<ReturnType<Board['tasks']['create']>>
     if (isMessageRef(target)) {
       // A thread that's there becomes a task as it is: what it says and wears are its author's.
-      const own = body !== undefined ? 'text' : (['label', 'no-sync', 'idempotency-key'] as const).find((name) => flags[name] !== undefined && flags[name] !== false)
+      const own = body !== undefined ? 'text' : (['label', 'attach', 'no-sync', 'idempotency-key'] as const).find((name) => flags[name] !== undefined && flags[name] !== false)
       if (own !== undefined)
         throw usage(`${ref(target)} becomes a task as it is: ${own === 'text' ? 'text' : `--${own}`} is for a new thread.`, {
           next: [{ instruction: 'Make it a task as it is', argv: [...cli(), 'tasks', 'create', messageId(target)] }],
@@ -2615,8 +2661,10 @@ async function tasks(args: string[]): Promise<number> {
       // A task's root is a message: how long its text is says what a backend's refusal of it means, as for a post.
       const said = await text(body, { missing: "Missing the task's text: pass it, or - to read it from stdin. --file takes a plan of several." })
       sentLength = said.length
+      const files = await attachments(board)
       made = await board.tasks.create(target, {
         text: said,
+        ...(files.length ? { attachments: files } : {}),
         ...(flags.label?.length ? { labels: labelPairs(flags.label) } : {}),
         ...(flags['no-sync'] ? { noSync: true } : {}),
         ...(flags['idempotency-key'] ? { id: flags['idempotency-key'] } : {}),

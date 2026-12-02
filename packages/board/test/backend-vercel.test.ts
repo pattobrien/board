@@ -536,7 +536,8 @@ describe('vercel()', () => {
 
   it("shows a channel's threads from the thread list alone where the API lists them with their messages, and reads each by ID where it doesn't, asking it once", async () => {
     const shown = async (inlineThreadMessages: boolean) => {
-      const api = fakeMessageboard({ inlineThreadMessages })
+      // It names actors with its reads either way, so the first list isn't also the read that learns it doesn't.
+      const api = fakeMessageboard({ inlineThreadMessages, inlineActors: true })
       const team = handleOn(api)
       const roots = []
       for (let i = 0; i < 20; i++) roots.push(await team.post('busy', { text: `thread ${i}` }))
@@ -759,14 +760,19 @@ describe('vercel()', () => {
     const team = handleOn(api)
     for (const channel of ['dev', 'ops', 'web']) await team.post(channel, { text: `hi ${channel}` })
     const root = await team.post('questions', { text: 'anyone?' })
-    // A process that has listed nothing, as each `vb` run is: a reply, then the thread.
+    // A process that has listed nothing, as each `vb` run is: the thread a message is in, which reads the message, twice.
     const fresh = handleOn(api)
+    const channelOf = async (team: ReturnType<typeof handleOn>) => (await team.threads({ re: root.id })).threads.map((thread) => thread.message.channel)
     api.requests.length = 0
-    expect(await fresh.reply(root.id, { text: 'me!' })).toMatchObject({ channel: 'questions', re: root.id })
-    expect((await fresh.thread(root.id)).message.channel).toBe('questions')
+    expect(await channelOf(fresh)).toEqual(['questions'])
+    expect(await channelOf(fresh)).toEqual(['questions'])
     // One request for the one channel, asked once: the list is a page of the API's at a time, however many the board has.
     expect(api.requests.filter((r) => /^GET .*\/channels$/.test(r))).toEqual([])
     expect(api.requests.filter((r) => /^GET .*\/channels\/[^/]+$/.test(r))).toHaveLength(1)
+    // A reply's channel comes with the post, so another process's reply asks for none.
+    api.requests.length = 0
+    expect(await handleOn(api).reply(root.id, { text: 'me!' })).toMatchObject({ channel: 'questions', re: root.id })
+    expect(api.requests.filter((r) => /^GET .*\/channels(\/[^/]+)?$/.test(r))).toEqual([])
     // Where the API won't show a channel by its ID, it's looked for in the list, as before, and still named.
     const fetching = as(api, 'user:u_jb')
     const refused = (async (input: RequestInfo | URL, init?: RequestInit) =>
@@ -775,8 +781,67 @@ describe('vercel()', () => {
         : fetching(input, init)) as typeof fetch
     const older = board({ backend: vercel({ team: 'team_test', api: API, fetch: refused, files: api.files }) })
     api.requests.length = 0
-    expect((await older.thread(root.id)).message.channel).toBe('questions')
+    expect(await channelOf(older)).toEqual(['questions'])
     expect(api.requests.filter((r) => /^GET .*\/channels$/.test(r))).toHaveLength(1)
+  })
+
+  it('replies in one request: the post answers its channel and who wrote it, so no message is read first', async () => {
+    const api = fakeMessageboard()
+    const team = handleOn(api)
+    const root = await team.post('dev', { text: 'deploy failed' })
+    const first = await team.reply(root.id, { text: 'looking' })
+    // A process that has read nothing, as each `vb` run is.
+    const fresh = handleOn(api, 'user:u_val')
+    api.requests.length = 0
+    const reply = await fresh.reply(first.id, { text: 'fixed', labels: { area: 'ci' }, after: first.id })
+    expect(reply).toMatchObject({ channel: 'dev', re: root.id, replyTo: first.id, text: 'fixed', labels: { area: 'ci' }, author: { id: 'vercel:user:u_val', handle: 'u_val' } })
+    // Beside finding the team's board, the post is all it asks: no message, channel, or actor is read for it.
+    expect(api.requests.filter((request) => request !== 'GET /boards')).toEqual([`POST /boards/brd_test/threads/${root.thread}/messages`])
+    expect((await team.thread(root.id)).replies.map((message) => message.text)).toEqual(['looking', 'fixed'])
+  })
+
+  it("refuses a reply to a message that isn't there as message_not_found, and posts nothing", async () => {
+    const api = fakeMessageboard()
+    const team = handleOn(api)
+    const root = await team.post('dev', { text: 'deploy failed' })
+    // No thread by its ID, a thread that ends before it, and no ID at all.
+    for (const id of ['msg_00000000-0000-4000-8000-000000000000_1', root.id.replace(/_1$/, '_9'), 'nope'])
+      await expect(team.reply(id, { text: 'hello?' }), id).rejects.toMatchObject({ status: 404, code: 'message_not_found', message: `message not found: ${id}` })
+    expect((await team.thread(root.id)).replies).toEqual([])
+  })
+
+  it('reads a thread in one request: its messages answer their channel and who wrote them, so no message is read first', async () => {
+    const api = fakeMessageboard({ inlineActors: true })
+    const team = handleOn(api, 'user:u_ada')
+    const root = await team.post('dev', { text: 'deploy failed' })
+    const first = await team.reply(root.id, { text: 'looking' })
+    // A process that has read nothing, as each `vb` run is, and the thread by a reply's ID.
+    const fresh = handleOn(api)
+    api.requests.length = 0
+    const read = await fresh.thread(first.id)
+    expect([read.message, ...read.replies].map((message) => [message.id, message.channel, message.text, message.author?.handle])).toEqual([
+      [root.id, 'dev', 'deploy failed', 'ada'],
+      [first.id, 'dev', 'looking', 'ada'],
+    ])
+    // Beside finding the team's board, the thread's messages are all it asks: no message, channel, or actor is read for them.
+    expect(api.requests.filter((request) => request !== 'GET /boards')).toEqual([`GET /boards/brd_test/threads/${root.thread}/messages`])
+  })
+
+  it("says so when the API answers a thread's messages without their channel, and reads nothing in its place", async () => {
+    const api = fakeMessageboard({ inlineActors: true })
+    const root = await handleOn(api).post('dev', { text: 'deploy failed' })
+    const fetching = as(api, 'user:u_jb')
+    // An API that takes `include=channel` on a thread's messages and answers no channel.
+    const without = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await fetching(input, init)
+      if (!/\/threads\/[^/]+\/messages$/.test(new URL(String(input instanceof Request ? input.url : input)).pathname)) return response
+      const { channel: _channel, ...answer } = (await response.json()) as Record<string, unknown>
+      return Response.json(answer, { status: response.status })
+    }) as typeof fetch
+    const team = board({ backend: vercel({ team: 'team_test', api: API, fetch: without, files: api.files }) })
+    api.requests.length = 0
+    await expect(team.thread(root.id)).rejects.toMatchObject({ status: 502, code: 'remote_error' })
+    expect(api.requests.filter((request) => request !== 'GET /boards')).toEqual([`GET /boards/brd_test/threads/${root.thread}/messages`])
   })
 
   it("lists a busy channel's threads from the API's thread list, reading only the roots and latest replies it shows", async () => {
@@ -948,12 +1013,13 @@ describe('vercel()', () => {
     // With the name, the channel, and the authors all in the read's own answers, nothing else is asked.
     expect(all.threads).toMatchObject({ sent: ['/changes', '/threads'], refused: [] })
     expect(all.messages).toMatchObject({ sent: ['/messages'], refused: [] })
-    expect(all.thread).toMatchObject({ sent: ['/messages/:id', '/threads/:id/messages'], refused: [] })
+    expect(all.thread).toMatchObject({ sent: ['/threads/:id/messages'], refused: [] })
     // An API that takes none of them answers the same, and refuses each parameter once, not once for each of the others.
     for (const read of ['threads', 'messages', 'thread']) expect([read, today[read]!.answer]).toEqual([read, all[read]!.answer])
     expect([...today.threads!.refused].sort()).toEqual(['/changes channel', '/threads include', '/threads with'])
     expect([...today.messages!.refused].sort()).toEqual(['/messages channel', '/messages with'])
-    expect([...today.thread!.refused].sort()).toEqual(['/messages/:id include', '/messages/:id with'])
+    // A thread's messages answer their channel whichever API it is.
+    expect([...today.thread!.refused].sort()).toEqual(['/threads/:id/messages with'])
   })
 
   it("reads as it did before names whatever the API refuses a name or a message's channel with", async () => {
@@ -973,7 +1039,7 @@ describe('vercel()', () => {
       expect((await team.channel('dev/web').messages()).messages.map((m) => m.text)).toEqual(['first'])
       expect((await team.poll({ channel: 'dev/web' })).events).toEqual([])
       expect((await team.schedules({ channel: 'dev/web' })).map((s) => s.channel)).toEqual(['dev/web'])
-      expect((await team.thread(root.id)).message.channel).toBe('dev/web')
+      expect((await team.threads({ re: root.id })).threads.map((t) => t.message.channel)).toEqual(['dev/web'])
       // And a channel that isn't there is still nothing, not the refusal.
       expect((await team.threads({ channel: 'nope' })).threads).toEqual([])
       expect((await team.channel('nope').messages()).messages).toEqual([])
@@ -985,6 +1051,35 @@ describe('vercel()', () => {
       Response.json({ error: { code: 'forbidden', message: 'Not authorized', saml: true, teamId: 'team_test', scope: 'test', enforced: true } }, { status: 403 })) as typeof fetch
     const team = board({ backend: vercel({ team: 'team_test', api: API, fetch: lapsed, files: fakeMessageboard().files }) })
     await expect(team.me()).rejects.toMatchObject({ status: 403, code: 'reauthentication_required' })
+  })
+
+  it("asks for the credential again once when Vercel's API says it expired, as a long wait outlives a login's access token", async () => {
+    const api = fakeMessageboard()
+    // The credential is asked for on each request, as a login is: the first has expired, and asking again refreshes it.
+    const logins = ['expired', 'user:u_jb']
+    const sent: string[] = []
+    const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const login = logins.length > 1 ? logins.shift()! : logins[0]!
+      sent.push(String(input))
+      if (login === 'expired') return Response.json({ error: { code: 'forbidden', message: 'Not authorized', invalidToken: true } }, { status: 403 })
+      return as(api, login)(input, init)
+    }) as typeof globalThis.fetch
+    const handle = board({ backend: vercel({ team: 'team_test', api: API, fetch, files: api.files }) })
+    const posted = await handle.post('dev', { text: 'still here' })
+    // The refused request goes again, as it was.
+    expect(sent[1]).toBe(sent[0])
+    expect((await handleOn(api).channel('dev').messages()).messages.map((message) => message.id)).toEqual([posted.id])
+  })
+
+  it("says a token Vercel's API won't take as expired needs a new login, after one more try", async () => {
+    let tries = 0
+    const dead = (async () => {
+      tries++
+      return Response.json({ error: { code: 'forbidden', message: 'Not authorized', invalidToken: true } }, { status: 403 })
+    }) as typeof fetch
+    const team = board({ backend: vercel({ team: 'team_test', api: API, fetch: dead, files: fakeMessageboard().files }) })
+    await expect(team.me()).rejects.toMatchObject({ status: 403, code: 'invalid_token' })
+    expect(tries).toBe(2)
   })
 
   it("names a message's channel from the message's own answer where the API sends it, asking for no channel", async () => {
@@ -1213,6 +1308,8 @@ describe('vercel()', () => {
     try {
       const log = await pong.upload({ data: new TextEncoder().encode('log'), name: 'a.log' })
       const video = new Uint8Array(ATTACHMENT_BYTES_MAX + 1).fill(7)
+      // An MP4's `ftyp` box, which Vercel's API checks a video/mp4 starts with.
+      video.set([0x66, 0x74, 0x79, 0x70], 4)
       const after = await pong.upload({ data: video, name: 'after.mp4', type: 'video/mp4' })
       expect(api.requests.filter((r) => r.endsWith('/complete'))).toHaveLength(2)
       const posted = await pong.post('dev', { text: 'before and after', attachments: [log.id, after.id] })
@@ -2721,7 +2818,7 @@ describe('vercel()', () => {
       basePath: '/api/board',
       sync: { slack: slack({ adapter: s.adapter }, channels({ C1: 'general' })) },
     })
-    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3])
     s.served.set('https://files.slack.test/shot.png', png)
     // The deployment's first request: nothing has registered its sync key with the API yet.
     const webhook = await pong.fetch(
