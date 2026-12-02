@@ -6,6 +6,7 @@ import { PERMISSIONS } from '../../server/access.ts'
 import type { ExplainPrincipal } from '../../server/index.default.ts'
 import * as board from './board.ts'
 import { Ago, here, navigate, type Where } from './nav.tsx'
+import { EXPLAIN_KINDS, EXPLAIN_LABELS, FIELDS, GRANT_KINDS, GRANT_LABELS, isKind, KINDS, principalOf, whomOf, type Kind } from './principals.ts'
 import { Actions } from './settings.tsx'
 import { canFromLines, nameOf, type State, type Viewer } from './store.ts'
 import { fieldMenu, nativeMenu, Panel, Suggest, Unlisted } from './ui.tsx'
@@ -13,29 +14,6 @@ import { principalName, said } from './words.ts'
 
 // Access: what you may do, the grants that let everyone else in, and the board's own answer to
 // "who decides this channel, for whom". The page shows what the board says; it works nothing out.
-
-/** Who a grant, or a question, can be about, and what the page asks to name one. */
-const KINDS = {
-  user: { label: 'user', fields: [{ name: 'id', placeholder: 'email, or a user ID' }] },
-  project: {
-    label: 'project',
-    fields: [
-      { name: 'id', placeholder: 'project name or ID' },
-      { name: 'environment', placeholder: 'environment (production)' },
-    ],
-  },
-  github: {
-    label: 'github',
-    fields: [
-      { name: 'id', placeholder: 'owner/repository' },
-      { name: 'workflow', placeholder: 'workflow, e.g. ci.yml (any)' },
-      { name: 'branch', placeholder: 'branch (any)' },
-    ],
-  },
-  app: { label: 'app', fields: [{ name: 'id', placeholder: 'app slug or client ID' }] },
-} as const
-type Kind = keyof typeof KINDS
-const isKind = (value: string | null): value is Kind => value !== null && value in KINDS
 
 export function Access(props: { state: State; viewer: Viewer; where: Where }) {
   const { state, viewer } = props
@@ -109,16 +87,6 @@ function GrantRow({ grant, state, revoke }: { grant: GrantView; state: State; re
   )
 }
 
-/** The principal the fields name, as `explain` takes one. */
-function whomOf(kind: Kind | 'you', fields: Record<string, string>): ExplainPrincipal {
-  const id = fields.id ?? ''
-  if (kind === 'user') return { user: id }
-  if (kind === 'project') return { project: id, ...(fields.environment ? { environment: fields.environment } : {}) }
-  if (kind === 'github') return { github: id, ...(fields.workflow ? { workflow: fields.workflow } : {}), ...(fields.branch ? { branch: fields.branch } : {}) }
-  if (kind === 'app') return { app: id }
-  return {}
-}
-
 /** Picks who it's about: one of the kinds, and what names one. */
 function Who<K extends string>(props: { kinds: readonly K[]; labels: Record<K, string>; kind: K; onKind: (kind: K) => void; fields: Record<string, string>; onField: (name: string, value: string) => void }) {
   const named = isKind(props.kind) ? KINDS[props.kind].fields : []
@@ -143,10 +111,6 @@ function Who<K extends string>(props: { kinds: readonly K[]; labels: Record<K, s
     </>
   )
 }
-
-const EXPLAIN_KINDS = ['you', 'user', 'project', 'github', 'app'] as const
-const EXPLAIN_LABELS = { you: 'you', user: 'user', project: 'project', github: 'github', app: 'app' }
-const FIELDS = ['id', 'environment', 'workflow', 'branch']
 
 /** Asks the board which grants decide a channel, for you or a principal you name. The question lives in the URL. */
 function Explain({ state, where }: { state: State; where: Where }) {
@@ -230,21 +194,6 @@ function Explained({ explanation, subject, state }: { explanation: Explanation; 
       ))}
     </div>
   )
-}
-
-const GRANT_KINDS = ['user', 'project', 'github', 'app', 'all-users', 'all-projects', 'all-apps', 'everyone'] as const
-const GRANT_LABELS = { user: 'user', project: 'project', github: 'github', app: 'app', 'all-users': 'every user', 'all-projects': 'every project', 'all-apps': 'every app', everyone: 'everyone' }
-
-/** The principal the fields name, as a grant takes one. */
-function principalOf(kind: (typeof GRANT_KINDS)[number], fields: Record<string, string>): PrincipalInput {
-  const id = (fields.id ?? '').trim()
-  const environment = (fields.environment ?? '').trim()
-  const environments = environment ? { environments: environment.split(',').map((name) => name.trim()).filter(Boolean) } : {}
-  if (kind === 'user') return id.includes('@') ? { kind, email: id } : { kind, userId: id }
-  if (kind === 'project') return { kind, project: id, ...environments }
-  if (kind === 'github') return { kind, repository: id, ...(fields.workflow?.trim() ? { workflow: fields.workflow.trim() } : {}), ...(fields.branch?.trim() ? { branch: fields.branch.trim() } : {}) }
-  if (kind === 'app') return { kind, app: id }
-  return { kind }
 }
 
 /** A new grant: who, and what they may do where. The board checks it, and says what's wrong with one it refuses. */

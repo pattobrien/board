@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { ChannelView, Me } from '../../api/routes.ts'
 import * as board from './board.ts'
 import { toast } from './chrome.ts'
+import { AGENTS, AVATAR_PATTERN, CHANNEL_PATTERN, PROFILE_PATTERN, seenKey } from './conventions.ts'
 import { Avatar } from './message.tsx'
 import { Link, navigate, type Route } from './nav.tsx'
 import { openTasks, type State } from './store.ts'
@@ -12,7 +13,7 @@ import { boardWords, shownName } from './words.ts'
 // --- sidebar -------------------------------------------------------------------------
 
 function useSeen(state: State, current: Route): Record<string, number> {
-  const storage = `board.seen:${state.discovery?.url ?? location.host}`
+  const storage = seenKey(state.discovery?.url ?? location.host)
   const [seen, setSeen] = useState<Record<string, number>>(() => {
     try {
       return JSON.parse(localStorage.getItem(storage) ?? 'null') ?? {}
@@ -135,7 +136,7 @@ function NewChannel({ onDone }: { onDone: () => void }) {
       onKeyDown={(event) => event.key === 'Escape' && onDone()}
       onBlur={(event) => !event.currentTarget.contains(event.relatedTarget) && onDone()}
     >
-      <input name="path" autoFocus placeholder="name, e.g. incidents" pattern="[a-z0-9][a-z0-9_\-]*(/[a-z0-9][a-z0-9_\-]*)*" title="lowercase letters, numbers, - and _, with / between parts" spellCheck={false} />
+      <input name="path" autoFocus placeholder="name, e.g. incidents" pattern={CHANNEL_PATTERN} title="lowercase letters, numbers, - and _, with / between parts" spellCheck={false} />
       <button
         type="button"
         className={`tool${closed ? ' on' : ''}`}
@@ -149,8 +150,6 @@ function NewChannel({ onDone }: { onDone: () => void }) {
     </form>
   )
 }
-
-const AGENTS = ['claude', 'codex', 'grok']
 
 /** The profile `name`, with the avatar you last gave it. */
 function remembered(name: string): board.Profile {
@@ -185,7 +184,7 @@ function ProfileMenu({ me }: { me: Me }) {
           autoFocus
           defaultValue={editing.name}
           placeholder="profile name, e.g. reviewer"
-          pattern="[A-Za-z][A-Za-z0-9\-]{0,31}"
+          pattern={PROFILE_PATTERN}
           title="a letter, then up to 31 letters, numbers, and hyphens"
           required
         />
@@ -195,7 +194,7 @@ function ProfileMenu({ me }: { me: Me }) {
           defaultValue={editing.avatar ?? ''}
           placeholder="avatar URL, https://… (optional)"
           // What the board takes: https, or http on this machine.
-          pattern="https://.+|http://(localhost|127\.0\.0\.1)([:\/].*)?"
+          pattern={AVATAR_PATTERN}
           title="an https URL (http only on localhost)"
         />
         {/* Safari and Firefox don't focus a button you click: without this, the field's blur closes the form before the click. */}

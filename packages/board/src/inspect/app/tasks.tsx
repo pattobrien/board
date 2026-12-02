@@ -3,31 +3,17 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { MessageView } from '../../api/routes.ts'
 import * as board from './board.ts'
 import { Composer } from './composer.tsx'
-import { describe } from './filters.tsx'
+import { describe } from './conventions.ts'
 import { Pendings } from './message.tsx'
 import { Ago, here, Link, navigate, useTypeToFocus, type Where } from './nav.tsx'
+import { readFilter, STATES, useLapse } from './queue.ts'
 import { isTask, nameOf, placesUnder, stateNow, tasks, type State, type TaskFilter, type TaskRoot } from './store.ts'
-import { Lease, Needs, StateMark, useLapse } from './task.tsx'
+import { Lease, Needs, StateMark } from './task.tsx'
 import { Header, nativeMenu, Panel, Suggest, type KnownLabels } from './ui.tsx'
 import { firstLine } from './words.ts'
 
 // The board's tasks as a queue: open ones, oldest first, the order they're worked in. Each row is
 // its thread, which is where a task is read and worked.
-
-const STATES = ['open', 'waiting', 'ready', 'claimed', 'blocked', 'completed', 'failed', 'canceled', 'all'] as const
-
-/** The view's filter, from its URL: `/tasks?state=ready&channel=work/&label=step=fix`. */
-function readFilter(params: URLSearchParams): TaskFilter {
-  const state = params.get('state') ?? 'open'
-  const one = (name: 'channel' | 'owner' | 'for') => (params.get(name) ? { [name]: params.get(name)! } : {})
-  return {
-    state: (STATES as readonly string[]).includes(state) ? (state as TaskFilter['state']) : 'open',
-    label: params.getAll('label').filter(Boolean),
-    ...one('channel'),
-    ...one('owner'),
-    ...one('for'),
-  }
-}
 
 const setFilter = (changes: Record<string, string | string[] | null>) => navigate(here({ params: changes }), true)
 

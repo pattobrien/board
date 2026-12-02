@@ -3,8 +3,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ATTACHMENT_BYTES_MAX, ATTACHMENTS_PER_MESSAGE_MAX } from '../../contract/schemas.ts'
 import type { ScheduleTiming } from '../../server/index.default.ts'
 import { toast } from './chrome.ts'
+import { LATER_EVERY, LATER_IN, LIST_ITEM, readDraft, writeDraft } from './conventions.ts'
 import { profilesOf, type State } from './store.ts'
-import { actorFor, taskIds } from './task.tsx'
+import { actorFor, taskIds } from './queue.ts'
 import { fieldMenu, LabelEditor, Panel, Suggest, type KnownLabels } from './ui.tsx'
 import { fileSize, laterFields, timingWords } from './words.ts'
 
@@ -14,21 +15,6 @@ import { fileSize, laterFields, timingWords } from './words.ts'
 
 const MAX_HEIGHT = 160
 
-const draftKey = (scope: string) => `board.draft:${scope}`
-function readDraft(scope: string): string {
-  try {
-    return sessionStorage.getItem(draftKey(scope)) ?? ''
-  } catch {
-    return ''
-  }
-}
-function writeDraft(scope: string, text: string) {
-  try {
-    if (text) sessionStorage.setItem(draftKey(scope), text)
-    else sessionStorage.removeItem(draftKey(scope))
-  } catch {}
-}
-
 /** Replaces the selection through the browser, so ⌘Z undoes it. */
 function insert(el: HTMLTextAreaElement, start: number, end: number, text: string, caret: [number, number]) {
   el.focus()
@@ -37,8 +23,6 @@ function insert(el: HTMLTextAreaElement, start: number, end: number, text: strin
   el.setSelectionRange(caret[0], caret[1])
   el.dispatchEvent(new Event('input', { bubbles: true }))
 }
-
-const LIST_ITEM = /^(\s*)([-*]|\d+\.)\s(.*)$/
 
 export type Send = {
   text: string
@@ -395,14 +379,14 @@ function Later({ value, onSet }: { value: ScheduleTiming | null; onSet: (timing:
       {...fieldMenu}
     >
       <div className="label-add">
-        <Suggest className="grow" prefix="in" value={after} onChange={setAfter} items={['10m', '1h', '3h', '1d']} placeholder="2h" autoFocus onEnter={() => ready && set()} />
+        <Suggest className="grow" prefix="in" value={after} onChange={setAfter} items={LATER_IN} placeholder="2h" autoFocus onEnter={() => ready && set()} />
         <span className="faint">or at</span>
         <label className="suggest grow">
           <input type="datetime-local" value={at} disabled={after.trim() !== ''} onChange={(event) => setAt(event.target.value)} />
         </label>
       </div>
       <div className="label-add">
-        <Suggest className="grow" prefix="every" value={every} onChange={setEvery} items={['1h', '1d', '7d']} placeholder="never" onEnter={() => ready && set()} />
+        <Suggest className="grow" prefix="every" value={every} onChange={setEvery} items={LATER_EVERY} placeholder="never" onEnter={() => ready && set()} />
         <label className="suggest grow" title="stop after this many sends">
           <span className="prefix">times</span>
           <input value={times} disabled={!every.trim()} onChange={(event) => setTimes(event.target.value.replace(/\D/g, ''))} placeholder="no limit" inputMode="numeric" />

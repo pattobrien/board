@@ -4,20 +4,20 @@ import type { MessageView, SyncedView } from '../../api/routes.ts'
 import * as board from './board.ts'
 import { setEditing } from './chrome.ts'
 import { Composer } from './composer.tsx'
+import { count, lastOwn, PANE, PROFILE_PATTERN, SIDEBAR } from './conventions.ts'
 import { Feed, Toasts } from './feed.tsx'
 import { Messages, Pendings, type RowOptions } from './message.tsx'
 import { here, Link, navigate, route, useLocation, useNow, useTypeToFocus, type Where } from './nav.tsx'
 import { notifyMentions } from './notify.ts'
 import { Settings } from './settings.tsx'
 import { Sidebar } from './sidebar.tsx'
-import { actorFor, TaskCard, taskIds } from './task.tsx'
+import { actorFor, taskIds } from './queue.ts'
+import { TaskCard } from './task.tsx'
 import { Tasks } from './tasks.tsx'
 import { FilterButton, FilterChips } from './filters.tsx'
 import { byWritten, channelRows, channelThreads, filtering, isTask, knownLabels, listingOf, matches, namesOf, profilesOf, recent, thread as threadOf, threadSchedules, type Filter, type State, type Viewer } from './store.ts'
 import { Ask, Header, nativeMenu, ResizeHandle, type KnownLabels } from './ui.tsx'
 import { boardWords, cadence, firstLine, until } from './words.ts'
-
-const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
 
 // --- sizes you drag, remembered -------------------------------------------------------
 
@@ -34,9 +34,6 @@ function remember(key: string, value: number | string) {
     localStorage.setItem(key, String(value))
   } catch {}
 }
-
-const SIDEBAR = { min: 180, max: 400, collapse: 150, key: 'board.sidebar-width', collapsedKey: 'board.sidebar-collapsed' }
-const PANE = { min: 320, key: 'board.pane-width' }
 
 function useSidebar() {
   const [width, setWidth] = useState(() => Math.min(SIDEBAR.max, Math.max(SIDEBAR.min, stored(SIDEBAR.key, 224))))
@@ -121,7 +118,7 @@ function NameGate({ done }: { done: () => void }) {
       >
         <label htmlFor="profile">Who's posting?</label>
         <p>You'll write as a profile of this app, shown as your name via it.</p>
-        <input id="profile" name="profile" autoFocus placeholder="your name, e.g. ada" pattern="[A-Za-z][A-Za-z0-9\-]{0,31}" title="a letter, then up to 31 letters, numbers, and hyphens" required />
+        <input id="profile" name="profile" autoFocus placeholder="your name, e.g. ada" pattern={PROFILE_PATTERN} title="a letter, then up to 31 letters, numbers, and hyphens" required />
         {error && <p className="error">{error}</p>}
         <button type="submit" className="send">
           continue
@@ -246,9 +243,6 @@ export function App() {
 }
 
 // --- views ---------------------------------------------------------------------------
-
-/** Your newest message among `messages`, for ↑ to edit. */
-const lastOwn = (messages: MessageView[], me: string) => [...messages].reverse().find((m) => m.by.actor === me && !m.deleted)
 
 type Filters = { filter: Filter; setFilter: (filter: Filter) => void; sources: string[]; known: KnownLabels }
 

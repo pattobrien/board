@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import type { SchemaView } from '../../api/routes.ts'
 import * as board from './board.ts'
 import { toast } from './chrome.ts'
+import { STARTER } from './conventions.ts'
 import { Ago, Link, navigate } from './nav.tsx'
 import { Actions } from './settings.tsx'
 import { nameOf, schemaFields, schemasByName, type State, type Viewer } from './store.ts'
@@ -103,15 +104,6 @@ function SchemaDetail({ schema, state }: { schema: SchemaView; state: State }) {
     </div>
   )
 }
-
-const STARTER = `{
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["title"],
-  "properties": {
-    "title": { "type": "string" }
-  }
-}`
 
 /** Registers a version, where you may: the board checks the definition, and says what's wrong with one it refuses. */
 function RegisterSchema({ groups }: { groups: ReturnType<typeof schemasByName> }) {
