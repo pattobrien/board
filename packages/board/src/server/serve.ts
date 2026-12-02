@@ -58,7 +58,7 @@ import type { ExternalAuthor } from '../contract/external.ts'
 import type { Actor } from '../contract/folds.ts'
 import { ATTACHMENT_BYTES_MAX, MESSAGE_TEXT_MAX, RESERVED_LABEL_PREFIX, TASK_BATCH_MAX, type Attachment, type Labels } from '../contract/schemas.ts'
 import { findBlocks } from '../contract/blocks.ts'
-import type { SchemaDefinition } from '../contract/data-schemas.ts'
+import { schemaId, type SchemaDefinition } from '../contract/data-schemas.ts'
 import { checkValue } from '../contract/data-values.ts'
 import type { SyncEvent } from '../sync/engine.ts'
 import { SYNC, type Caller, type InboxDelivery, type ProtocolMethods, type SelfCaller, type VerifiedCaller } from './backend.ts'
@@ -430,6 +430,28 @@ export async function createServe(context: BoardContext): Promise<Serve> {
       found.catch(() => selves.delete(key))
     }
     return found
+  }
+
+  let declaring: Promise<void> | null = null
+  function declared(): Promise<void> {
+    if (declaring) return declaring
+    declaring = (async () => {
+      for (const schema of options.schemas ?? []) {
+        try {
+          await backend.createSchema(OWN, schema, new AbortController().signal)
+        } catch (error) {
+          if (!(error instanceof HttpError)) throw error
+          const { hint, origin, retryAfter } = error
+          throw new HttpError(error.status, error.code, `board({ schemas }) declares ${schemaId(schema.name, schema.version)}: ${error.message}`, {
+            ...(hint !== undefined ? { hint } : {}),
+            origin,
+            ...(retryAfter !== undefined ? { retryAfter } : {}),
+          })
+        }
+      }
+    })()
+    declaring.catch(() => (declaring = null))
+    return declaring
   }
 
   /** The schemas writes have named, as the backend answered them: a version never changes, so each is read once. */
@@ -1156,6 +1178,7 @@ export async function createServe(context: BoardContext): Promise<Serve> {
 
   async function dispatch(request: Request, injected: Caller | PlatformCaller | null): Promise<Response> {
     try {
+      await declared()
       const url = new URL(request.url)
       const match = route(request.method, url.pathname)
       if (!match) throw notFound(`no route: ${request.method} ${url.pathname}`)

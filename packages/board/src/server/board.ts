@@ -1,4 +1,6 @@
-import type { BoardEventView } from '../api/routes.ts'
+import type { BoardEventView, SchemaInput } from '../api/routes.ts'
+import { checkDefinition, isBuiltInName, SCHEMA_DESCRIPTION_MAX, SCHEMA_NAME, SCHEMA_VERSION_MAX, schemaId } from '../contract/data-schemas.ts'
+import { storable } from '../contract/schemas.ts'
 import { BoardError, createBoardClient, eventsState, type BoardClient, type EventsOptions, type NewTaskOptions, type ProfileOption, type TaskOptions } from '../client/client.ts'
 import { derivedId } from '../client/ids.ts'
 import type { SyncProvider } from '../sync/provider.ts'
@@ -63,6 +65,8 @@ export type BoardOptions = PolicyOptions & (BackendOptions | DefaultOptions) & {
   basePath?: string
   /** SSE streams close after this long, before the platform's limit; clients reconnect. */
   streamMaxMs?: number
+  /** Data schemas the board registers as its own before it serves anything, each as `createSchema` takes it. */
+  schemas?: readonly SchemaInput[]
 }
 
 /**
@@ -248,6 +252,25 @@ const TEAM = /^[^\s/]+$/
 /** Whether `name` is a board's name, such as `security`, counted as Vercel's API counts it: trimmed and NFC-normalized. */
 export const isBoardName = (name: string): boolean => BOARD_NAME.test(name.trim().normalize('NFC'))
 
+function schemaProblem({ name, version, description, schema }: SchemaInput): string | null {
+  if (!SCHEMA_NAME.test(name)) return 'a schema name is up to 80 lowercase letters, numbers, and ._-, starting with a letter'
+  if (isBuiltInName(name)) return `${name} is a built-in schema: declare yours under another name`
+  if (!Number.isInteger(version) || version < 1 || version > SCHEMA_VERSION_MAX) return `a schema version is a whole number from 1 to ${SCHEMA_VERSION_MAX.toLocaleString('en-US')}`
+  if (description !== undefined && (description.length === 0 || description.length > SCHEMA_DESCRIPTION_MAX || !storable(description)))
+    return `a schema description is 1 to ${SCHEMA_DESCRIPTION_MAX.toLocaleString('en-US')} characters, with no NUL character or lone surrogate`
+  return checkDefinition(schema)
+}
+
+function checkSchemas(schemas: readonly SchemaInput[]): void {
+  const seen = new Set<string>()
+  for (const schema of schemas) {
+    const id = schemaId(schema.name, schema.version)
+    const problem = schemaProblem(schema) ?? (seen.has(id) ? 'it is declared twice' : null)
+    if (problem !== null) throw new Error(`board: schemas: ${JSON.stringify(id)}: ${problem}`)
+    seen.add(id)
+  }
+}
+
 /**
  * A board for this project, on `backend`: Vercel's board for the team by default, `local()` in this
  * process, or one of your own. What it returns is the handle: its
@@ -259,6 +282,7 @@ export function createBoard(options: BoardOptions, runtime: Runtime): Board {
     throw new Error(`board: ${JSON.stringify(options.name)} isn't a board's name: one is 1 to 64 characters with no /, and another team's board takes its team apart, board({ team, name })`)
   if (options.team !== undefined && !TEAM.test(options.team)) throw new Error(`board: ${JSON.stringify(options.team)} isn't a team: pass its ID (team_…) or its slug`)
   if (options.ensure && options.name === undefined) throw new Error('board: ensure makes the board `name` names: pass name too')
+  checkSchemas(options.schemas ?? [])
   const backend = options.backend ?? runtime.backend(options.fetch)
   const policy = createPolicy(options, backend.keeps, runtime.serving, backend.trust ?? null)
   const watch = options.watch ?? {}
