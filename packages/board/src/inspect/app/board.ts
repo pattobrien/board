@@ -10,6 +10,7 @@ import { board, BoardError, type Attachment, type Board, type EventsState, type 
 // Everything under that line reads as it would in your app: plain `team.*` calls.
 import { http } from '../../backend-http/index.default.ts'
 import { everyChannel } from '../../client/channels.ts'
+import { randomId } from '../../client/ids.ts'
 import { toast } from './chrome.ts'
 import { listing } from './listing.ts'
 import { base } from './nav.tsx'
@@ -386,7 +387,7 @@ const outgoing = new Map<string, File[]>()
  */
 export async function send(
   post: { channel: string; re: string | null; text: string; noSync: boolean; labels: Record<string, string>; files?: File[]; task?: store.Pending['task']; later?: ScheduleTiming },
-  key: string = crypto.randomUUID(),
+  key: string = randomId(),
 ) {
   open()
   const files = post.files ?? outgoing.get(key) ?? []
@@ -451,7 +452,7 @@ export const discard = (key: string) => {
  */
 async function change(id: string, op: store.Op, run: () => Promise<unknown>) {
   open()
-  const opId = crypto.randomUUID()
+  const opId = randomId()
   set((s) => store.addOp(s, id, opId, op))
   try {
     await run()
@@ -716,9 +717,9 @@ export async function loadSchedules(all = state.everySchedule) {
   set((s) => ({ ...s, everySchedule: all, schedules: s.schedules.is === 'here' ? s.schedules : { is: 'loading' } }))
   try {
     const schedules = await handle().schedules({ all })
-    set((s) => ({ ...s, schedules: { is: 'here', items: schedules } }))
+    set((s) => store.schedulesAnswered(s, all, { is: 'here', items: schedules }))
   } catch (error) {
-    set((s) => ({ ...s, schedules: { is: 'failed', why: said(error) } }))
+    set((s) => store.schedulesAnswered(s, all, { is: 'failed', why: said(error) }))
   }
 }
 
