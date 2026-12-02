@@ -68,6 +68,8 @@ export const boardEvents = {
        * from before channel access have none: everyone read everything then.
        */
       blind: z.literal(true).optional(),
+      /** (server) A sync brought it in, and every block its text carries matched its schema then: its views show them. */
+      matched: z.literal(true).optional(),
       /**
        * (server) How many events right after it, in its own append, are about it: what made a new
        * thread a task. A writer that can't read its channel gets those back with its post on a
@@ -93,6 +95,8 @@ export const boardEvents = {
       text: MessageText,
       by: Author,
       from: From,
+      /** (server) As on `message.posted`: the text a sync brought in carries blocks, and each matched. */
+      matched: z.literal(true).optional(),
     }),
     'message.deleted': z.object({ id: MessageId, thread: ThreadKey, by: Author, from: From }),
     'reaction.added': z.object({ id: MessageId, thread: ThreadKey, emoji: Emoji, by: Author, from: From }),

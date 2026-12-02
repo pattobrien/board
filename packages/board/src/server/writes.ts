@@ -220,6 +220,8 @@ export type PostInput = WriteOrigin & {
   schedule?: { id: number; n: number }
   /** The principal of the sync elsewhere that imports it, whose copy its `origin` is. */
   importedBy?: string | undefined
+  /** An import's text carries blocks, and each matched its schema. */
+  matched?: boolean | undefined
   /** A reply's precondition: the message in its thread that must still be the newest. */
   after?: number | undefined
   /** More to write with a new thread's root, in the same append: what makes it a task. */
@@ -370,6 +372,7 @@ async function commitPost(
         ...(input.schedule ? { schedule: input.schedule } : {}),
         ...(identity.principal.access.readable(channel!) ? {} : { blind: true as const }),
         ...(input.importedBy !== undefined ? { importedBy: input.importedBy } : {}),
+        ...(input.matched ? { matched: true as const } : {}),
       },
     },
     ...synced,
@@ -677,6 +680,8 @@ export type EditInput = WriteOrigin & {
   revision?: number | undefined
   /** As a post's: the platform users an import's text now mentions. */
   introduces?: Actor[] | undefined
+  /** As a post's: an import's text carries blocks, and each matched its schema. */
+  matched?: boolean | undefined
 }
 
 export async function writeEdit(ctx: WriteContext, input: EditInput): Promise<void> {
@@ -702,6 +707,7 @@ async function commitEdit(ctx: WriteContext, input: EditInput, message: Message)
       text: input.text,
       by: input.identity.author,
       from: input.from ?? null,
+      ...(input.matched ? { matched: true as const } : {}),
     },
   }]
   const { revision } = input
