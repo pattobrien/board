@@ -21,6 +21,20 @@ export type R2BlobOptions = {
 
 type Ticket = { key: string; type: string; max: number; expires: number }
 
+export async function r2Put(bucket: R2, key: string, data: Uint8Array, contentType: string): Promise<void> {
+  await bucket.put(key, data, { httpMetadata: { contentType } })
+}
+
+export async function r2Get(bucket: R2, key: string): ReturnType<BlobStore['get']> {
+  const object = await bucket.get(key)
+  return object ? { data: object.body, contentType: object.httpMetadata?.contentType ?? 'application/octet-stream' } : null
+}
+
+export async function r2Head(bucket: R2, key: string): Promise<{ size: number } | null> {
+  const object = await bucket.head(key)
+  return object ? { size: object.size } : null
+}
+
 const UPLOADS = '/attachments/uploads'
 
 const encoded = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
@@ -50,17 +64,9 @@ export function r2Blob(bucket: R2, options: R2BlobOptions): { blob: BlobStore; u
   }
 
   const blob: BlobStore = {
-    async put(key, data, contentType) {
-      await bucket.put(at(key), data, { httpMetadata: { contentType } })
-    },
-    async get(key) {
-      const object = await bucket.get(at(key))
-      return object ? { data: object.body, contentType: object.httpMetadata?.contentType ?? 'application/octet-stream' } : null
-    },
-    async head(key) {
-      const object = await bucket.head(at(key))
-      return object ? { size: object.size } : null
-    },
+    put: (key, data, contentType) => r2Put(bucket, at(key), data, contentType),
+    get: (key) => r2Get(bucket, at(key)),
+    head: (key) => r2Head(bucket, at(key)),
     async uploadUrl(key, { contentType, maxBytes, expiresAt }) {
       const url = options.url()
       if (url === null)
