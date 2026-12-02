@@ -31,6 +31,7 @@ const api = createServer(async (request, response) => {
   if (query.includes('LinearAdapterViewerOrganization')) return send({ data: { viewer: { id: 'owner-user', displayName: 'patt', organization: { id: 'org-1' } } } })
   if (/commentCreate\(/.test(query)) return send({ data: { commentCreate: { success: true, lastSyncId: 1, comment: { id: COMMENT } } } })
   if (/^\s*query comment\(/i.test(query)) return send({ data: { comment: { id: COMMENT, body: 'on it', createdAt: '2026-11-20T10:00:00.000Z', updatedAt: '2026-11-20T10:00:00.000Z', url: 'https://linear.app/acme/issue/ENG-12/x#comment-1', reactions: [] } } })
+  if (/query BoardIssueAttached/.test(query)) return send({ data: { issues: { nodes: [] } } })
   return send({ errors: [{ message: 'unexpected Linear call' }] }, 500)
 })
 
