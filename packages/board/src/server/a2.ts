@@ -7,6 +7,8 @@ import { boardContract, inboxContract, INBOXES_SESSION, inboxSession, SCHEDULES_
 import { BOARD_SESSION, type BoardEvent, type BoardEvents } from '../contract/events.ts'
 import { createTrust } from './trust.ts'
 import { createSchemas } from './schemas.ts'
+import { findBlocks } from '../contract/blocks.ts'
+import { checkValue } from '../contract/data-values.ts'
 import type { ExternalAuthor, Link, Origin } from '../contract/external.ts'
 import { actorsReducer, channelsReducer } from '../contract/reducers.ts'
 import { type Actor, type ExternalCopy, type Message } from '../contract/folds.ts'
@@ -317,6 +319,20 @@ function build(options: A2Options, binding: BoardBinding) {
   })
   // The schema registry, in a session of its own beside the board's.
   const schemaRegistry = createSchemas({ store: log })
+  /** Whether a platform's `text` carries blocks the board would have taken: at least one, and each a match for a schema it has. */
+  const matched = async (from: string | null | undefined, text: string): Promise<boolean> => {
+    if (from === null || from === undefined || !text.includes('json#')) return false
+    const found = findBlocks(text)
+    for (const one of found) {
+      if (one.data === undefined) return false
+      const schema = await schemaRegistry.schema({ id: one.id }).catch((error: unknown) => {
+        if (error instanceof HttpError && error.status === 404) return null
+        throw error
+      })
+      if (schema === null || checkValue(schema.schema.schema, one.data) !== null) return false
+    }
+    return found.length > 0
+  }
   const inboxes = inboxServer.session(INBOXES_SESSION)
   /** The inboxes this instance knows have an `inbox.opened`, so most pushes write nothing more. */
   const opened = new Set<string>()
@@ -957,6 +973,7 @@ function build(options: A2Options, binding: BoardBinding) {
             id,
             origin: body.origin,
             from: body.from,
+            matched: await matched(body.from, asNamed(text)),
             // Its platform message is the copy of the sync that imported it.
             ...(body.origin && !ownSync(caller) ? { importedBy: principal.id } : {}),
             after: afterAt(body.after),
@@ -985,7 +1002,7 @@ function build(options: A2Options, binding: BoardBinding) {
       if (body.op === 'edit') {
         const proof = await authorized('post')
         const commit = async ({ text }: { text: string }) => {
-          await writeEdit(writes, { identity: author, authorized: proof, text: asNamed(text), from: body.from, asAuthor, revision: body.revision, introduces })
+          await writeEdit(writes, { identity: author, authorized: proof, text: asNamed(text), from: body.from, asAuthor, revision: body.revision, introduces, matched: await matched(body.from, asNamed(text)) })
           return ref(found.id)
         }
         const write = { kind: 'edit' as const, id: ref(found.id), channel: found.channel, re: found.re === null ? null : ref(found.re), text: body.text }
