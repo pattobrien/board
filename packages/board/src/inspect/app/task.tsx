@@ -2,6 +2,7 @@ import { Circle, CircleCheck, CircleDashed, CircleDot, CirclePause, CircleSlash,
 import { useEffect, useReducer, useRef, useState, type ReactNode } from 'react'
 import * as board from './board.ts'
 import { here, Link } from './nav.tsx'
+import { actorFor, HOLD_KINDS, useLapse } from './queue.ts'
 import { isTask, moves, nameOf, profilesOf, stateNow, type State, type TaskRoot, type TaskState, type Viewer } from './store.ts'
 import { AskForm, Menu, MenuItem, MenuSeparator, nativeMenu, Panel, type AskProps } from './ui.tsx'
 import { clock, firstLine } from './words.ts'
@@ -28,20 +29,6 @@ export function StateMark({ state }: { state: TaskState }) {
       {state}
     </span>
   )
-}
-
-/** The time now, read again the moment a lease ends, so a claim that lapses shows as over without a reload. */
-export function useLapse(until: string | undefined): number {
-  const [, again] = useReducer((n: number) => n + 1, 0)
-  useEffect(() => {
-    if (until === undefined) return
-    const left = Date.parse(until) - Date.now()
-    if (left <= 0) return
-    // A timer takes at most 2^31 ms; no lease is that long.
-    const timer = setTimeout(again, Math.min(left + 50, 2 ** 31 - 1))
-    return () => clearTimeout(timer)
-  }, [until])
-  return Date.now()
 }
 
 /** What's left of a lease, counted down a second at a time. */
@@ -110,14 +97,6 @@ export function TaskLine({ root, state }: { root: TaskRoot; state: State }) {
     </div>
   )
 }
-
-/** A profile's actor under a principal, as the board writes one: the profile in lowercase. */
-export const actorFor = (principal: string, profile: string) => `${principal}+${profile.trim().toLowerCase()}`
-
-/** `#17 19, 21` as task IDs. */
-export const taskIds = (text: string): string[] => [...new Set(text.split(/[\s,]+/).map((id) => id.replace(/^#/, '')).filter(Boolean))]
-
-const HOLD_KINDS = ['needs_input', 'awaiting_approval']
 
 /** What a task's card asks about before it acts. */
 type Asked = 'complete' | 'fail' | 'block' | 'assign' | 'cancel'

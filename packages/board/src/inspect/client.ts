@@ -5,6 +5,43 @@ export * as store from './app/store.ts'
 export { remarkMentions } from './app/markdown.ts'
 export { base, useNow } from './app/nav.tsx'
 export { notifyMentions } from './app/notify.ts'
+export { actorFor, HOLD_KINDS, readFilter as readTaskFilter, STATES as TASK_STATES, taskIds, useLapse } from './app/queue.ts'
+export {
+  EXPLAIN_KINDS,
+  EXPLAIN_LABELS,
+  FIELDS as PRINCIPAL_FIELDS,
+  GRANT_KINDS,
+  GRANT_LABELS,
+  isKind as isPrincipalKind,
+  KINDS as PRINCIPAL_KINDS,
+  principalOf,
+  whomOf,
+  type Kind as PrincipalKind,
+} from './app/principals.ts'
+export {
+  AGENTS as AGENT_PROFILES,
+  AVATAR_PATTERN,
+  CHANNEL_PATTERN,
+  count as plural,
+  day as dayKey,
+  dayLabel,
+  describe as describeLabel,
+  draftKey,
+  IMAGE as INLINE_IMAGE,
+  LATER_EVERY,
+  LATER_IN,
+  lastOwn,
+  LIST_ITEM,
+  MENU_EMOJI,
+  PANE as PANE_LAYOUT,
+  PROFILE_PATTERN,
+  readDraft,
+  seenKey,
+  SIDEBAR as SIDEBAR_LAYOUT,
+  STARTER as SCHEMA_STARTER,
+  VIDEO as INLINE_VIDEO,
+  writeDraft,
+} from './app/conventions.ts'
 
 export { BoardError } from '../server/index.default.ts'
 export type { Attachment, EventsState, ExplainPrincipal, PostOptions, ScheduleTiming } from '../server/index.default.ts'

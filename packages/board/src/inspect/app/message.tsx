@@ -10,14 +10,13 @@ import type { Attachment } from '../../server/index.default.ts'
 import { BlockCard } from './blocks.tsx'
 import * as board from './board.ts'
 import { setEditing, toast, useEditing } from './chrome.ts'
+import { day, dayLabel, IMAGE, MENU_EMOJI, VIDEO } from './conventions.ts'
 import { remarkMentions } from './markdown.ts'
 import { Ago } from './nav.tsx'
 import { bodyParts, continues, isTask, schemaOf, sourcePlatform, type Groupable, type Pending, type ReplySummary, type State } from './store.ts'
 import { TaskLine } from './task.tsx'
 import { authorName, fileSize, shownName, timingWords } from './words.ts'
 import { ContextMenuArea, EmojiPicker, fieldMenu, LabelEditor, Panel, Menu, MenuEmojiRow, MenuItem, MenuSeparator, nativeMenu, type KnownLabels } from './ui.tsx'
-
-const MENU_EMOJI = ['thumbs_up', 'heart', 'laugh', 'party', 'eyes', 'check']
 
 export type RowOptions = {
   me: string
@@ -117,9 +116,6 @@ export function Links({ items }: { items: MessageView['links'] }) {
   )
 }
 
-const IMAGE = /^image\/(png|jpeg|gif|webp|avif)$/
-const VIDEO = /^video\/(mp4|webm)$/
-
 /**
  * A message's files: images and videos in a fixed-size frame, so one loading
  * never moves what you're reading; anything else as a chip that saves it.
@@ -200,16 +196,6 @@ export function Avatar({ name, url, size = 28 }: { name: string; url: string | n
       {url && !broken ? <img src={url} alt="" referrerPolicy="no-referrer" onError={() => setBroken(true)} /> : name.slice(0, 1).toUpperCase()}
     </span>
   )
-}
-
-const day = (iso: string) => new Date(iso).toDateString()
-
-function dayLabel(iso: string, now: number): string {
-  const date = new Date(iso)
-  const today = new Date(now)
-  if (date.toDateString() === today.toDateString()) return 'today'
-  if (date.toDateString() === new Date(now - 86_400_000).toDateString()) return 'yesterday'
-  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
 export function DayDivider({ iso, now }: { iso: string; now: number }) {

@@ -1,14 +1,11 @@
 import { ListFilter, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { Filter } from './store.ts'
+import { describe } from './conventions.ts'
 import { Panel, Suggest, type KnownLabels } from './ui.tsx'
 
 // A view's filters, the board's own: where messages came from, labels (on the
 // message or its thread's root; `a|b` for either value), and words in the text.
-
-export function describe(label: string): string {
-  return label.includes('=') ? label.replace('|', ' or ') : `has ${label}`
-}
 
 export function FilterButton(props: {
   filter: Filter
