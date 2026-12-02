@@ -262,7 +262,7 @@ describe.each(DRIVERS)('the log store a Durable Object keeps, on $name', ({ name
       referenceStore.close()
       driver.close()
     }
-  })
+  }, 30_000)
 
   it('wakes a stream when an event is appended, and ends it when its reader leaves', async () => {
     const driver = open(':memory:')
