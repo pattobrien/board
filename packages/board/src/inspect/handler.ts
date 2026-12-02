@@ -12,6 +12,9 @@ import { CSP, relative, shell } from './shell.ts'
 /** Answers the inspector's requests under `basePath`: `GET`, `POST`, `PATCH`, `PUT`, and `DELETE` alike. */
 export type InspectorHandler = (request: Request) => Promise<Response>
 
+/** Whom the inspector acts as: one handle for every request, or the handle `visitor` names for each. */
+export type InspectorActing = { board: BoardClient } | { visitor: (request: Request) => BoardClient | null | Promise<BoardClient | null> }
+
 /**
  * The page's credential for its proxy. A server answers it on many instances, so it's the same for
  * every page: it's no secret, it's a header no other site's page can send without asking first.
@@ -27,16 +30,18 @@ const BODY_MAX = 1024 * 1024
  * its token, a browser's says it's from this origin (`Sec-Fetch-Site`), and a write carries this
  * origin. Each request acts as `board`, under the profile the page picks, the way any handle names
  * one (`x-board-profile`). A write that names none is refused: the handle is the deployment, not
- * whoever's visiting, so the page asks who's posting before it loads.
+ * whoever's visiting, so the page asks who's posting before it loads. With `visitor` instead, each
+ * request acts as the handle it returns for that request, and one it returns null for gets a 401.
  */
-export function inspector(options: { board: BoardClient; basePath: string }): InspectorHandler {
-  const { board } = options
+export function inspector(options: InspectorActing & { basePath: string }): InspectorHandler {
+  const board = 'board' in options ? options.board : null
+  const visiting = 'visitor' in options ? options.visitor : () => options.board
   const base = options.basePath.replace(/\/+$/, '')
   // The page and who it starts as, each read once per instance.
   const app = cached(installed)
-  const started = cached(async () => profileOf(await board.me()))
+  const started = cached(async () => (board ? profileOf(await board.me()) : null))
 
-  async function proxy(request: Request, path: string, search: string): Promise<Response> {
+  async function proxy(request: Request, acting: BoardClient, path: string, search: string): Promise<Response> {
     const reading = request.method === 'GET' || request.method === 'HEAD'
     const site = request.headers.get('sec-fetch-site')
     if (request.headers.get('x-inspect-token') !== TOKEN || (site !== null && site !== 'same-origin') || (!reading && !sameOrigin(request)))
@@ -55,7 +60,7 @@ export function inspector(options: { board: BoardClient; basePath: string }): In
     }
     // The handle is the deployment, which is no one visiting: a write names whose it is. Reads are the
     // same whoever asks, and the page's handle reads some (`/`, `/me`) as itself.
-    if (!reading && (as === null || nameOf(as) === nameOf(await started().catch(() => null))))
+    if (board && !reading && (as === null || nameOf(as) === nameOf(await started().catch(() => null))))
       return json(401, { error: { code: 'profile_required', message: "name a profile to write as, other than the app's own: this page doesn't know who you are" } })
     let body: Uint8Array<ArrayBuffer> | undefined
     if (!reading) {
@@ -70,7 +75,7 @@ export function inspector(options: { board: BoardClient; basePath: string }): In
       if (value !== null) forwarded[header] = value
     }
     try {
-      const upstream = await board.request(`${path}${search}`, {
+      const upstream = await acting.request(`${path}${search}`, {
         as,
         method: request.method,
         headers: forwarded,
@@ -90,7 +95,9 @@ export function inspector(options: { board: BoardClient; basePath: string }): In
     const url = new URL(request.url)
     const at = url.pathname === base || url.pathname.startsWith(`${base}/`) ? url.pathname.slice(base.length) || '/' : null
     if (at === null) return text(404, 'not found')
-    if (at === '/board' || at.startsWith('/board/')) return proxy(request, at.slice('/board'.length) || '/', url.search)
+    const acting = await visiting(request)
+    if (acting === null) return json(401, { error: { code: 'unauthorized', message: "nothing in front of this page names who's visiting, so there's no one to act as" } })
+    if (at === '/board' || at.startsWith('/board/')) return proxy(request, acting, at.slice('/board'.length) || '/', url.search)
     if (request.method !== 'GET' && request.method !== 'HEAD') return text(405, 'method not allowed')
     if (at === '/app.js') {
       const script = await app()
@@ -100,7 +107,7 @@ export function inspector(options: { board: BoardClient; basePath: string }): In
     }
     // A board that won't say who the handle is still gets its page, which says why when it asks.
     const profile = await started().catch(() => null)
-    return new Response(shell({ token: TOKEN, profile, base, named: true }), {
+    return new Response(shell({ token: TOKEN, profile, base, named: board !== null }), {
       headers: { ...HEADERS, 'content-type': 'text/html; charset=utf-8', 'content-security-policy': CSP },
     })
   }
