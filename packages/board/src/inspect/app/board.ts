@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 import type { BoardEventView, Explanation, GrantInput, GrantWriteOptions, InboxEntry, Me, MessageView, SchemaInput, SyncedView, TaskView } from '../../api/routes.ts'
 // `@vercel/board/access`, in an app of yours.
 import { compileAccess } from '../../server/access.ts'
-import { board, BoardError, type Attachment, type EventsState, type ExplainPrincipal, type PostOptions, type ScheduleTiming } from '../../server/index.default.ts'
+import { board, BoardError, type Attachment, type Board, type EventsState, type ExplainPrincipal, type PostOptions, type ScheduleTiming } from '../../server/index.default.ts'
 // The one import an app of yours can't make, and doesn't need. There, this file starts with
 // `const team = board()` in server code (a route handler, a server action), which finds the team's
 // board and your credentials itself. This page's server is the CLI on your machine, which keeps
@@ -24,21 +24,13 @@ const meta = (name: string) => document.querySelector<HTMLMetaElement>(`meta[nam
  * Served from an app (`@vercel/board/inspect`), the page acts as the app's handle, which isn't
  * whoever's visiting, so it writes only as a profile you name: never as yourself.
  */
-export const named = meta('inspect-named') === '1'
+export function named(): boolean {
+  open()
+  return inApp
+}
 
 /** A profile you post as: its name, and the avatar you gave it (an https URL), if any. */
 export type Profile = { name: string; avatar?: string }
-
-/** You, as no profile. Its `fetch` sends the page's credential for the proxy: a token only this run's page has. */
-const yourself = board({
-  backend: http(`${location.origin}${base}/board`, {
-    fetch: (input, init) => {
-      const headers = new Headers(init?.headers)
-      headers.set('x-inspect-token', meta('inspect-token'))
-      return fetch(input, { ...init, headers })
-    },
-  }),
-})
 
 // --- who you post as: `team.as(profile)` ------------------------------------------------
 
@@ -54,43 +46,84 @@ const stored = <T>(key: string): T | undefined => {
   }
 }
 
+let inApp: boolean
+/** You, as no profile. Its `fetch` sends the page's credential for the proxy: a token only this run's page has. */
+let yourself: Board
 /** The profile `vb inspect` started as (`--as claude`), which the page is told beside its token. */
-const started: Profile | null = (() => {
-  try {
-    return JSON.parse(meta('inspect-profile') || 'null') as Profile | null
-  } catch {
-    return null
-  }
-})()
-
+let started: Profile | null
 /** `undefined`: as inspect started. `null`: yourself. Else that profile (stored by its name alone, before avatars). */
-let profile: Profile | null | undefined = (() => {
-  const value = stored<string | Profile | null>(PROFILE_KEY)
-  return typeof value === 'string' ? { name: value } : value
-})()
-
+let profile: Profile | null | undefined
 /** The avatar you last gave each profile, so picking it again brings it back. */
-const avatars: Record<string, string> = stored<Record<string, string>>(AVATARS_KEY) ?? {}
+let avatars: Record<string, string>
+/** The handle every call below goes through: you, or you as the profile you picked. */
+let team: Board
+let opened = false
 
-export const getProfile = () => profile
+/**
+ * Reads the page's tags and storage and makes its handle, once, on the first read or write: never on
+ * import, so a server can load this module. Everything below that reaches the board opens it first.
+ */
+function open() {
+  if (opened) return
+  opened = true
+  inApp = meta('inspect-named') === '1'
+  yourself = board({
+    backend: http(`${location.origin}${base()}/board`, {
+      fetch: (input, init) => {
+        const headers = new Headers(init?.headers)
+        headers.set('x-inspect-token', meta('inspect-token'))
+        return fetch(input, { ...init, headers })
+      },
+    }),
+  })
+  started = (() => {
+    try {
+      return JSON.parse(meta('inspect-profile') || 'null') as Profile | null
+    } catch {
+      return null
+    }
+  })()
+  profile = (() => {
+    const value = stored<string | Profile | null>(PROFILE_KEY)
+    return typeof value === 'string' ? { name: value } : value
+  })()
+  avatars = stored<Record<string, string>>(AVATARS_KEY) ?? {}
+  team = handleFor(profile)
+  // A claim's token is only in this tab: leaving the page gives up what it holds, so the browser asks first.
+  addEventListener('beforeunload', (event) => {
+    if (Object.keys(state.claims).length > 0) event.preventDefault()
+  })
+}
+
+/** The handle, opened. */
+const handle = (): Board => {
+  open()
+  return team
+}
+
+export function getProfile() {
+  open()
+  return profile
+}
 
 /**
  * Whether the page waits for a profile before it reads anything: served from an app, with none picked
  * yet. The handle's own profile doesn't count there: it's the app's name, not the visitor's.
  */
-export const needsName = () => named && (profile === undefined || profile === null)
-export const avatarOf = (name: string): string | undefined => avatars[name]
+export const needsName = () => named() && (profile === undefined || profile === null)
+export function avatarOf(name: string): string | undefined {
+  open()
+  return avatars[name]
+}
 
 const handleFor = (choice: Profile | null | undefined) => {
-  const as = choice === undefined && !named ? started : (choice ?? null)
+  const as = choice === undefined && !inApp ? started : (choice ?? null)
   return as === null ? yourself : yourself.as(as)
 }
 
-/** The handle every call below goes through: you, or you as the profile you picked. */
-let team = handleFor(profile)
-
 /** Switches who you post as, then learns the identity that is, and remembers it once the board takes it. */
 export async function setProfile(next: Profile | null | undefined): Promise<boolean> {
+  open()
   const handle = handleFor(next)
   try {
     const me = await handle.me()
@@ -138,6 +171,7 @@ export function useBoard(): store.State {
       return () => listeners.delete(listener)
     },
     () => state,
+    () => store.initialState,
   )
 }
 
@@ -147,6 +181,7 @@ const loaded = new Map<string, Promise<void>>()
 
 /** Loads once per key; a failure can be retried. */
 function once(key: string, load: () => Promise<void>): Promise<void> {
+  open()
   let promise = loaded.get(key)
   if (!promise) {
     promise = load().catch((error) => {
@@ -169,6 +204,7 @@ const RECENT = 100
  * across channels says so: its words show there, and the feed starts from now.
  */
 export async function boot() {
+  open()
   // Settled either way: a refusal is what the view shows, not a failed boot.
   const recent = team.poll({ all: true, last: RECENT }).then(
     (page) => ({ page }),
@@ -179,10 +215,10 @@ export async function boot() {
     team.me(),
     team.discovery().catch(() => null),
     everyChannel(team),
-    named || team === yourself ? null : yourself.me(),
+    inApp || team === yourself ? null : yourself.me(),
   ])
   set((s) => ({ ...s, me, discovery, channels: Object.fromEntries(channels.map((c) => [c.path, c])) }))
-  person = named ? null : (unprofiled ?? me)
+  person = inApp ? null : (unprofiled ?? me)
   const latest = await recent
   // Folded as live events are, oldest first, so an edit or a delete among them leaves its message as it is now.
   if ('page' in latest) {
@@ -273,6 +309,7 @@ const listed = listing(
 export const loadChannel = (channel: string) => once(`channel:${channel}`, () => listed.load(channel))
 
 export async function loadOlder(channel: string): Promise<boolean> {
+  open()
   try {
     return await listed.older(channel)
   } catch (error) {
@@ -287,7 +324,7 @@ export const loadThread = (id: string) =>
     set((s) => store.merge(s, [root, ...replies]))
   })
 
-export const loadInbox = (key: string): Promise<InboxEntry[]> => team.inbox(key, { limit: 100 })
+export const loadInbox = (key: string): Promise<InboxEntry[]> => handle().inbox(key, { limit: 100 })
 
 /** Threads a filtered view asks the board for, and how many of them it reads whole. */
 const FILTERED = 50
@@ -351,6 +388,7 @@ export async function send(
   post: { channel: string; re: string | null; text: string; noSync: boolean; labels: Record<string, string>; files?: File[]; task?: store.Pending['task']; later?: ScheduleTiming },
   key: string = crypto.randomUUID(),
 ) {
+  open()
   const files = post.files ?? outgoing.get(key) ?? []
   outgoing.set(key, files)
   const pending: store.Pending = {
@@ -412,6 +450,7 @@ export const discard = (key: string) => {
  * board's view stands.
  */
 async function change(id: string, op: store.Op, run: () => Promise<unknown>) {
+  open()
   const opId = crypto.randomUUID()
   set((s) => store.addOp(s, id, opId, op))
   try {
@@ -440,7 +479,7 @@ const objectUrls = new Map<string, Promise<string>>()
 export function attachmentUrl(id: string): Promise<string> {
   let url = objectUrls.get(id)
   if (!url) {
-    url = team.download(id).then(async (response) => URL.createObjectURL(await response.blob()))
+    url = handle().download(id).then(async (response) => URL.createObjectURL(await response.blob()))
     url.catch(() => objectUrls.delete(id))
     objectUrls.set(id, url)
   }
@@ -512,6 +551,7 @@ listeners.add(() => {
  * one list reads, as Vercel's board says for a caller who doesn't read every channel.
  */
 export async function loadTasks(filter: store.TaskFilter, after?: string): Promise<{ cursor: string; last: MessageView | undefined; more: boolean } | { refused: string; tooWide: boolean }> {
+  open()
   try {
     const page = await listTasks({
         state: filter.state,
@@ -531,6 +571,7 @@ export async function loadTasks(filter: store.TaskFilter, after?: string): Promi
 
 /** A task write: the root it answers goes in the store, and a refusal is said in the page's words. */
 async function work(id: string, write: () => Promise<MessageView>): Promise<boolean> {
+  open()
   try {
     const root = await write()
     set((s) => store.merge(s, [root]))
@@ -545,6 +586,7 @@ async function work(id: string, write: () => Promise<MessageView>): Promise<bool
 
 /** Claims a task for the board's default lease, and tells the store which claim this tab now holds. */
 export async function claimTask(id: string): Promise<boolean> {
+  open()
   try {
     const root = await claim(id)
     set((s) => store.claimed(s, root, { epoch: claims.get(id)!.epoch }))
@@ -577,17 +619,12 @@ export const cancelTask = (id: string, reason: string) => work(id, () => team.ta
 /** Makes the thread `re` roots a task, as it is. */
 export const makeTask = (re: string, options: { needs: string[]; for: string | null }) => work(re, async () => (await team.tasks.create({ re }, options)).task)
 
-// A claim's token is only in this tab: leaving the page gives up what it holds, so the browser asks first.
-addEventListener('beforeunload', (event) => {
-  if (Object.keys(state.claims).length > 0) event.preventDefault()
-})
-
 // --- schemas: what a message's blocks hold -------------------------------------------------
 
 /** The board's registry: the built-ins, then its own. It says what each block's fields mean. */
 export async function loadSchemas() {
   try {
-    const schemas = await team.schemas()
+    const schemas = await handle().schemas()
     set((s) => ({ ...s, schemas, schemasRefused: null }))
   } catch (error) {
     // Blocks still show, by their data alone; the registry's view says what the board answered.
@@ -601,7 +638,7 @@ export const findSchema = (id: string) => once(`schema:${id}`, loadSchemas)
 /** Registers a schema version, for good. Answers what the board refused it for, in its words, or null once it's kept. */
 export async function registerSchema(input: SchemaInput): Promise<string | null> {
   try {
-    const { schema } = await team.createSchema(input)
+    const { schema } = await handle().createSchema(input)
     set((s) => store.addSchema(s, schema))
     return null
   } catch (error) {
@@ -615,7 +652,7 @@ export async function registerSchema(input: SchemaInput): Promise<string | null>
 export async function loadGrants() {
   set((s) => (s.grants.is === 'here' ? s : { ...s, grants: { is: 'loading' } }))
   try {
-    const grants = await team.grants()
+    const grants = await handle().grants()
     set((s) => ({ ...s, grants: { is: 'here', items: grants } }))
   } catch (error) {
     set((s) => ({ ...s, grants: { is: 'failed', why: said(error) } }))
@@ -641,7 +678,7 @@ async function askingFirst<T>(write: (options: GrantWriteOptions) => Promise<T>)
 /** A new grant. Answers what the board refused it for, in its words, or null once it's made. */
 export async function createGrant(input: GrantInput): Promise<string | null> {
   try {
-    await askingFirst((options) => team.createGrant(input, options))
+    await askingFirst((options) => handle().createGrant(input, options))
     await loadGrants()
     return null
   } catch (error) {
@@ -653,7 +690,7 @@ export async function createGrant(input: GrantInput): Promise<string | null> {
 /** Revokes a grant: its principals' next requests are refused. */
 export async function revokeGrant(id: string) {
   try {
-    await askingFirst((options) => team.revokeGrant(id, options))
+    await askingFirst((options) => handle().revokeGrant(id, options))
   } catch (error) {
     // A lockout they said no to is no failure: nothing was asked of the board again.
     if (!lockout(error)) toast(`couldn't revoke ${id}: ${said(error)}`)
@@ -662,7 +699,7 @@ export async function revokeGrant(id: string) {
 }
 
 /** Which grants decide a channel, and what they give: the board's own answer, for you or for the principal `whom` names. */
-export const explain = (channel: string, whom: ExplainPrincipal = {}): Promise<Explanation> => team.explain(channel, whom)
+export const explain = (channel: string, whom: ExplainPrincipal = {}): Promise<Explanation> => handle().explain(channel, whom)
 
 // --- schedules: messages that post later --------------------------------------------------------
 
@@ -670,7 +707,7 @@ export const explain = (channel: string, whom: ExplainPrincipal = {}): Promise<E
 export async function loadSchedules(all = state.everySchedule) {
   set((s) => ({ ...s, everySchedule: all, schedules: s.schedules.is === 'here' ? s.schedules : { is: 'loading' } }))
   try {
-    const schedules = await team.schedules({ all })
+    const schedules = await handle().schedules({ all })
     set((s) => ({ ...s, schedules: { is: 'here', items: schedules } }))
   } catch (error) {
     set((s) => ({ ...s, schedules: { is: 'failed', why: said(error) } }))
@@ -680,7 +717,7 @@ export async function loadSchedules(all = state.everySchedule) {
 /** Stops a schedule: yours, or any where you have `manage`. */
 export async function cancelSchedule(id: string) {
   try {
-    await team.cancelSchedule(id)
+    await handle().cancelSchedule(id)
   } catch (error) {
     toast(`couldn't cancel ${id}: ${said(error)}`)
   }
@@ -693,7 +730,7 @@ export async function cancelSchedule(id: string) {
 export async function loadWatchers() {
   set((s) => (s.watchers.is === 'here' ? s : { ...s, watchers: { is: 'loading' } }))
   try {
-    const watchers = await team.watchers()
+    const watchers = await handle().watchers()
     set((s) => ({ ...s, watchers: { is: 'here', items: watchers } }))
   } catch (error) {
     set((s) => ({ ...s, watchers: { is: 'failed', why: said(error) } }))
@@ -704,7 +741,7 @@ export async function loadWatchers() {
 export async function loadSynced(id: string): Promise<SyncedView['targets']> {
   if ((state.discovery?.sync ?? []).length === 0) return []
   try {
-    return (await team.sync(id)).targets
+    return (await handle().sync(id)).targets
   } catch {
     return []
   }
@@ -713,7 +750,7 @@ export async function loadSynced(id: string): Promise<SyncedView['targets']> {
 /** Makes a channel before anything posts to it; `private` closes it to everyone but you, with two grants. Answers whether it's there to open. */
 export async function createChannel(path: string, options: { private?: boolean } = {}): Promise<boolean> {
   try {
-    const { channel, created } = await team.createChannel(path, options)
+    const { channel, created } = await handle().createChannel(path, options)
     set((s) => (s.channels[channel.path] ? s : { ...s, channels: { ...s.channels, [channel.path]: channel } }))
     if (!created) toast(`#${path} is there already`)
     return true

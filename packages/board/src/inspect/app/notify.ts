@@ -61,7 +61,7 @@ function mentioned(event: BoardEventView, open: (thread: string, channel: string
  * as whoever's visiting, so it notifies no one.
  */
 export function notifyMentions(open: (thread: string, channel: string, message: string) => void = pointAt): () => void {
-  if (typeof Notification === 'undefined' || board.named) return () => {}
+  if (typeof Notification === 'undefined' || board.named()) return () => {}
   const stopAsking = Notification.permission === 'default' ? askOnGesture() : () => {}
   const stopHearing = board.onLive((event) => mentioned(event, open))
   return () => {
