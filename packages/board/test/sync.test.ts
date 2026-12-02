@@ -880,6 +880,10 @@ describe('sync', () => {
       expect(replies.map((m) => m.text)).toEqual([failed])
       expect(replies[0]!.by.actor).toBe('github:user:41898282')
     })
+    const { body: actors } = await julian('GET', '/actors')
+    expect(actors.actors.find((a: { id: string }) => a.id === 'github:user:41898282')).toMatchObject({
+      avatar: 'https://avatars.githubusercontent.com/in/15368?v=4',
+    })
 
     // Another workflow by the same name passing, or another PR this thread joined passing or moving on, leaves it.
     await julian('POST', `/messages/${root!.id}/sync`, { target: 'github:vercel/board:8' })

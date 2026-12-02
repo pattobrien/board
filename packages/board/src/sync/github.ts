@@ -196,7 +196,12 @@ const ciPrefix = (repo: number, number: number) => `ci.${repo}-${number}.`
 /** Conclusions that mean a workflow failed. `cancelled` usually means a newer push superseded it. */
 const FAILED = ['failure', 'timed_out', 'startup_failure']
 /** Who CI results are posted as: GitHub Actions' bot, so they don't read as the person who pushed. */
-const ACTIONS: User = { login: 'github-actions[bot]', id: 41898282, type: 'Bot' }
+const ACTIONS: User = {
+  login: 'github-actions[bot]',
+  id: 41898282,
+  type: 'Bot',
+  avatar_url: 'https://avatars.githubusercontent.com/in/15368?v=4',
+}
 
 type WorkflowRun = {
   name?: string
