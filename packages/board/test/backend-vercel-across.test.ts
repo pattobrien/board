@@ -184,21 +184,21 @@ describe("vercel(): a thread's replies in a range", () => {
     if (pages === 1) expect(threadReads(sent)).toBe(4)
   })
 
-  it('reads a range without reading the message first: the range, and the root apart when the range leaves it out', async () => {
+  it('reads a range in one request: its first page answers the thread, with the root the range leaves out', async () => {
     const api = fakeMessageboard({ threadRanges: true, inlineActors: true })
     const ids = await thread(api, 3)
-    const asked = async (read: (team: ReturnType<typeof counted>['team']) => Promise<unknown>) => {
+    const read = async (range: { after?: string; limit?: number }) => {
       // A process that has read nothing, as each `vb` run is.
       const { team, sent } = counted(api)
-      await read(team)
-      return sent.filter((path) => path !== 'GET /boards')
+      return { texts: texts(await team.thread(ids[2]!, range)), sent: sent.filter((path) => path !== 'GET /boards') }
     }
-    const messages = `GET /threads/${ids[0]!.replace(/^msg_(.*)_1$/, 'thr_$1')}/messages`
+    const sent = [`GET /threads/${ids[0]!.replace(/^msg_(.*)_1$/, 'thr_$1')}/messages`]
 
-    // The newest replies of a thread that short have its root among them.
-    expect(await asked((team) => team.thread(ids[2]!, { limit: 5 }))).toEqual([messages])
-    expect(await asked((team) => team.thread(ids[2]!, { limit: 1 }))).toEqual([messages, `GET /messages/${ids[0]}`])
-    expect(await asked((team) => team.thread(ids[2]!, { after: ids[1]! }))).toEqual([messages, `GET /messages/${ids[0]}`])
+    // The newest replies of a thread that short reach its root: the newest one alone, and the replies after a message, don't.
+    expect(await read({ limit: 5 })).toEqual({ texts: ['root', 'reply 1', 'reply 2', 'reply 3'], sent })
+    expect(await read({ limit: 1 })).toEqual({ texts: ['root', 'reply 3'], sent })
+    expect(await read({ after: ids[1]! })).toEqual({ texts: ['root', 'reply 2', 'reply 3'], sent })
+    expect(await read({ after: ids[3]! })).toEqual({ texts: ['root'], sent })
   })
 
   it.each([
@@ -584,4 +584,40 @@ describe('vercel(): callers of different access on one backend', () => {
 
     for (const query of ['all=true&last=20', 'channel=ops&all=true&last=20']) expect(await (await team.request(`/events?${query}`)).text()).not.toContain('value-since-replaced')
   })
+})
+
+describe('vercel(): a wait after a message in a channel with a long history', () => {
+  it("goes on from the message's place in its channel's feed, not from the feed's oldest change", async () => {
+    const api = fakeMessageboard({ feedLast: true })
+    const { team } = counted(api)
+    for (let i = 0; i < 600; i++) await team.post('busy', { text: `old ${i}` })
+    const root = await team.post('busy', { text: 'a task' })
+    const reply = await team.reply(root.id, { text: 'done' })
+    // A fresh process, as each `vb wait --re <root> --after <root>` is: it holds no position in the feed.
+    const fresh = counted(api)
+    const started = Date.now()
+    const { events } = await fresh.team.poll({ re: root.id, after: root.id, wait: 5 })
+    expect(events.map((event) => event.message?.id)).toEqual([reply.id])
+    expect(Date.now() - started).toBeLessThan(2000)
+    expect(fresh.feedReads()).toBeLessThanOrEqual(2)
+    // The cursor it printed goes on from there in another fresh process, which holds only its time.
+    const later = counted(api)
+    const waiting = later.team.poll({ re: root.id, after: events[0]!.cursor, wait: 5 })
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    const next = await team.reply(root.id, { text: 'and more' })
+    expect((await waiting).events.map((event) => event.message?.id)).toEqual([next.id])
+  }, 30_000)
+
+  it('reads a feed it has to read from its oldest change without pausing between pages', async () => {
+    // An API without `last`: the feed is read from its oldest change, a page at a time.
+    const api = fakeMessageboard()
+    const { team } = counted(api)
+    for (let i = 0; i < 600; i++) await team.post('busy', { text: `old ${i}` })
+    const root = await team.post('busy', { text: 'a task' })
+    const reply = await team.reply(root.id, { text: 'done' })
+    const started = Date.now()
+    const { events } = await counted(api).team.poll({ re: root.id, after: root.id, wait: 5 })
+    expect(events.map((event) => event.message?.id)).toEqual([reply.id])
+    expect(Date.now() - started).toBeLessThan(3000)
+  }, 30_000)
 })

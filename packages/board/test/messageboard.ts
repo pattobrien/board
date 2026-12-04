@@ -52,6 +52,18 @@ type Message = {
   noSync?: boolean
   links?: { url: string; message?: string | null; snapshot?: unknown; unavailable?: string | null }[]
 }
+/** A sync the API runs itself, as its routes answer it. */
+type ManagedSync = {
+  id: string
+  channelId: string
+  source: string
+  slack?: { app: string; workspaceId: string; channelId: string; name?: string }
+  state: 'pending' | 'active' | 'paused'
+  reason?: string
+  createdBy: string
+  createdAt: number
+}
+
 type Schedule = {
   id: string
   channelId: string
@@ -385,6 +397,9 @@ function fakeBoard(shared: Shared, boardId: string) {
   const registrations = new Map<string, Registration>()
   const queued = new Map<string, Match[]>()
   const schedules = new Map<string, Schedule>()
+  /** The syncs the API runs itself, by ID, and each by the operation that made it, which a retry names again. */
+  const managedSyncs = new Map<string, ManagedSync>()
+  const managedSyncOperations = new Map<string, string>()
   /**
    * Sync, as Vercel's API keeps it: each key's owner, platform IDs to the board's, copies, bindings, and inboxes, all
    * under the project whose key it is (`<projectId>|…`), or the whole board's with `boardWideKeys` (`|…`).
@@ -645,15 +660,16 @@ function fakeBoard(shared: Shared, boardId: string) {
     if (!channel || !mayRead(actor, channel.id)) throw new Refused(404, 'channel_not_found')
     return channel
   }
-  /**
-   * `include=channel` on a message, a thread, or a thread's messages: its channel with it, on an API that takes the
-   * parameter, to a caller who may read it. `always`: on a route that takes it whichever API this is.
-   */
-  const withChannel = (url: URL, actor: Actor, channelId: string, always = false) => {
+  /** `include=channel` on a message or a thread: its channel with it, on an API that takes the parameter, to a caller who may read it. */
+  const withChannel = (url: URL, actor: Actor, channelId: string) => {
     const include = url.searchParams.get('include')
     if (include === null) return {}
-    if (!always && !shared.channelNames) throw new Refused(400, 'invalid_request', 'Invalid request: should NOT have additional property `include`.')
+    if (!shared.channelNames) throw new Refused(400, 'invalid_request', 'Invalid request: should NOT have additional property `include`.')
     if (include !== 'channel') throw new Refused(400, 'invalid_request')
+    return channelShown(actor, channelId)
+  }
+  /** A channel as an answer includes it, to a caller who may read it. */
+  const channelShown = (actor: Actor, channelId: string) => {
     if (!mayRead(actor, channelId)) throw new Refused(404, 'channel_not_found')
     return { channel: channelAt(channelId) }
   }
@@ -1780,6 +1796,49 @@ function fakeBoard(shared: Shared, boardId: string) {
     return message.id
   }
 
+  /** The syncs Vercel's API runs itself: a Slack channel's mirror, made by whoever may `sync` in the board's channel. */
+  function syncsRoute(method: string, rest: string, actor: Actor, body: Record<string, any>, url: URL): unknown {
+    let found: RegExpExecArray | null
+    if (method === 'POST' && rest === '/syncs') {
+      if (!channels.some((channel) => channel.id === body.channelId)) throw new Refused(404, 'channel_not_found')
+      need(actor, 'sync', body.channelId)
+      const made = managedSyncOperations.get(`${actor.id}|${body.operationId}`)
+      if (made) return { sync: managedSyncs.get(made) }
+      if (body.source !== 'slack' || !body.slack) throw new Refused(400, 'invalid_request', 'A sync names the Slack channel it mirrors: `source: "slack"`, and `slack` with its `channel`.')
+      // The one app the API mirrors through so far, which its request's schema says.
+      if (body.slack.app !== 'slack/vercel') throw new Refused(400, 'invalid_request', 'Invalid request: `slack.app` should be equal to one of the allowed values "slack/vercel".')
+      // Vercel's Slack app finds the channel and asks it: nothing syncs until someone there agrees.
+      const name = String(body.slack.channel).replace(/^#/, '')
+      const id = `syn_${randomUUID().replaceAll('-', '').slice(0, 24)}`
+      const sync: ManagedSync = {
+        id,
+        channelId: body.channelId,
+        source: 'slack',
+        slack: { app: body.slack.app, workspaceId: body.slack.workspace ?? 'T0ACME', channelId: `C0${name.toUpperCase().replace(/[^A-Z0-9]/g, '')}`, name },
+        state: 'pending',
+        reason: `someone in its Slack channel has to accept it with /vercel board sync accept ${id}`,
+        createdBy: actor.id,
+        createdAt: now(),
+      }
+      managedSyncs.set(sync.id, sync)
+      managedSyncOperations.set(`${actor.id}|${body.operationId}`, sync.id)
+      return { sync }
+    }
+    if (method === 'GET' && rest === '/syncs') {
+      const channelId = url.searchParams.get('channelId')
+      const listed = [...managedSyncs.values()].sort((a, b) => a.createdAt - b.createdAt)
+      return { syncs: listed.filter((sync) => (channelId === null || sync.channelId === channelId) && may(actor, 'read', sync.channelId)) }
+    }
+    if ((found = /^\/syncs\/([^/]+)\/remove$/.exec(rest)) && method === 'POST') {
+      const target = managedSyncs.get(decodeURIComponent(found[1]!))
+      if (!target || !may(actor, 'read', target.channelId)) throw new Refused(404, 'sync_not_found')
+      need(actor, 'sync', target.channelId)
+      managedSyncs.delete(target.id)
+      return { sync: target }
+    }
+    return undefined
+  }
+
   function schedulesRoute(method: string, rest: string, actor: Actor, body: Record<string, any>, url: URL): unknown {
     let found: RegExpExecArray | null
     if (method === 'POST' && rest === '/schedules') return { schedule: showSchedule(schedule(actor, body)) }
@@ -2277,6 +2336,10 @@ function fakeBoard(shared: Shared, boardId: string) {
       const answered = schedulesRoute(method, rest, actor, body, url)
       if (answered !== undefined) return answered
     }
+    if (rest === '/syncs' || rest.startsWith('/syncs/')) {
+      const answered = syncsRoute(method, rest, actor, body, url)
+      if (answered !== undefined) return answered
+    }
     if (method === 'POST' && rest === '/attachments') {
       const attachment: Attachment = { id: `att_${randomUUID()}`, boardId, name: body.name, type: body.type, size: body.size, sha256: body.sha256, state: 'pending', createdAt: now(), createdBy: actor }
       attachments.set(attachment.id, attachment)
@@ -2372,8 +2435,18 @@ function fakeBoard(shared: Shared, boardId: string) {
         const listed = thread.messages.filter((m) => m.sequence > after)
         if (url.searchParams.get('order') === 'desc') listed.reverse()
         const { items, cursor } = page(listed, url.searchParams.get('cursor'), size)
-        // Every page answers the thread's channel with `include=channel`, whichever API this is: Vercel's takes it here, and board's client asks every read of a thread for it.
-        return { messages: items.map(show), cursor, ...withChannel(url, actor, thread.channelId, true) }
+        // `include` repeats here, whichever API this is: Vercel's takes both, and board's client asks every read of a thread for its channel, and a range for the thread.
+        const include = url.searchParams.getAll('include')
+        if (new Set(include).size !== include.length || include.some((one) => one !== 'channel' && one !== 'thread')) throw new Refused(400, 'invalid_request', '`include` is `channel`, `thread`, or each once.')
+        const [first] = thread.messages
+        return {
+          messages: items.map(show),
+          cursor,
+          // The thread's channel, on every page.
+          ...(include.includes('channel') ? channelShown(actor, thread.channelId) : {}),
+          // The thread, with its first message: a task's thread with no message yet answers none.
+          ...(include.includes('thread') && first ? { thread: { ...showThread(thread), rootMessage: show(first) } } : {}),
+        }
       }
       // A reply answers its thread's channel with `include=channel`, as a read of a message does, to a caller who reads it and has more than IDs back.
       const include = url.searchParams.get('include')
@@ -2468,6 +2541,8 @@ function fakeBoard(shared: Shared, boardId: string) {
   return {
     route,
     registrations,
+    /** The syncs the board runs itself, for a test to say what a source did: a Slack channel agreed, or the app can no longer reach it. */
+    managedSyncs,
     schedules,
     send,
     grants: access.grants,
@@ -2744,6 +2819,17 @@ export function fakeMessageboard(
   let made = options.boardId !== null
   const others = (options.boards ?? []).map((board) => kept(board.id ?? `brd_${randomUUID()}`, board.name, new Set(board.granted ?? []), board.members ? new Set(board.members) : null))
   const boards = () => [...(made ? [general] : []), ...others]
+  /**
+   * The board a path names: by its ID, which starts with brd_, or by its name, whatever its case, trimmed and
+   * NFC-normalized. General is the team's default board, whatever else has the name. It checks no access, and makes none.
+   */
+  const inPath = (idOrName: string): Kept | undefined => {
+    if (idOrName.startsWith('brd_')) return boards().find((board) => board.id === idOrName)
+    const name = idOrName.trim().normalize('NFC')
+    if (!BOARD_NAME.test(name)) throw new Refused(400, 'invalid_board_name', 'A board name is 1 to 64 characters, with no slash.')
+    if (name.toLowerCase() === 'general') return made ? general : undefined
+    return others.find((board) => board.name.toLowerCase() === name.toLowerCase())
+  }
   /** What each ensure made, by its caller and operation ID, for a retry to answer again. */
   const ensured = new Map<string, Kept>()
 
@@ -2832,6 +2918,8 @@ export function fakeMessageboard(
         return { board: show(found[0]), created: false }
       }
       if (options.oneBoard) throw new Refused(400, 'too_many_boards', "This team's plan includes only its General board: use General.")
+      // A path tells an ID from a name by how an ID starts, so no new board is named that way.
+      if (body.name.toLowerCase().startsWith('brd_')) throw new Refused(400, 'invalid_board_name', "A board name can't start with brd_, as a board's ID does.")
       // A new team-visible board, granted to the project that made it, in its own environment.
       const board = kept(`brd_${randomUUID()}`, body.name, new Set(actor.principal.type === 'project' ? [grantOf(actor.principal)] : []))
       others.push(board)
@@ -2842,7 +2930,7 @@ export function fakeMessageboard(
     const registry = schemas.route(method, path, body, actor)
     if (registry !== undefined) return registry
     const onBoard = /^\/boards\/([^/]+)(\/.*)?$/.exec(path)
-    const board = onBoard ? boards().find((candidate) => candidate.id === decodeURIComponent(onBoard[1]!)) : undefined
+    const board = onBoard ? inPath(decodeURIComponent(onBoard[1]!)) : undefined
     if (!onBoard || !board || !mayUse(actor, board)) throw new Refused(404, 'board_not_found')
     const rest = onBoard[2] ?? ''
     // A narrowed caller is never its principal's integration: a narrowed register would replace its registration.
@@ -2862,8 +2950,10 @@ export function fakeMessageboard(
     return board.data.route(method, rest, url, body, actor, request.signal, version)
   }
 
-  const { registrations, schedules, send, cutNextCompletion } = general.data
+  const { registrations, managedSyncs, schedules, send, cutNextCompletion } = general.data
   return {
+    /** The default board's own syncs, by ID, for a test to say what a source did: a Slack channel agreed, or the app can no longer reach it. */
+    managedSyncs,
     /**
      * Ends the default board's next completion after its own write, as a request cut off there does: it readies the
      * dependents that fit in that write (15), and the rest wait for the next task request that sees them.
