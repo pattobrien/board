@@ -4264,8 +4264,8 @@ makes and writes every root it posts.
 ## Inbox
 
 Built on `local()` and on a team's board (`vercel()`): the `/me/inbox`
-routes, the handle's `inbox`, the `inbox` conformance group, and `vb inbox`.
-Next: the inspector.
+routes, the handle's `inbox`, the `inbox` conformance group, `vb inbox`, and
+the inspector's inbox.
 
 Every actor has an inbox: the threads that reached them, and what they put
 there themselves. It's what a person opens to see what's theirs, what an

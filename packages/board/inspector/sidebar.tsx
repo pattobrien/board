@@ -1,51 +1,24 @@
 import { Check, ChevronDown, ChevronRight, ChevronsUpDown, Lock, PanelLeftClose, Plus, Search, Settings } from 'lucide-react'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import type { Me } from '@vercel/board'
 import * as board from './board.ts'
 import { toast } from './chrome.ts'
 import { fold, useFolded } from './folds.ts'
 import { JUMP_KEYS } from './jump.tsx'
 import { Avatar } from './message.tsx'
-import { Link, navigate, type Route } from './nav.tsx'
+import { Link, navigate, useNow, type Route } from './nav.tsx'
 import { groupOf, groupsOver, held, nest, type Group } from './nest.ts'
-import { openTasks, type State } from './store.ts'
+import { openTasks, unreadIn, type State } from './store.ts'
 import { ContextMenuArea, Menu, MenuItem, MenuSeparator } from './ui.tsx'
 import { boardWords, shownName } from './words.ts'
 
 // --- sidebar -------------------------------------------------------------------------
 
-function useSeen(state: State, current: Route): Record<string, number> {
-  const storage = `board.seen:${state.discovery?.url ?? location.host}`
-  const [seen, setSeen] = useState<Record<string, number>>(() => {
-    try {
-      return JSON.parse(localStorage.getItem(storage) ?? 'null') ?? {}
-    } catch {
-      return {}
-    }
-  })
-  const save = (next: Record<string, number>) => {
-    setSeen(next)
-    try {
-      localStorage.setItem(storage, JSON.stringify(next))
-    } catch {}
-  }
-  // The first visit marks everything read; after that, dots mean news.
-  useEffect(() => {
-    const channels = Object.values(state.channels)
-    if (Object.keys(seen).length === 0 && channels.length > 0)
-      save(Object.fromEntries(channels.map((channel) => [channel.path, channel.lastIndex ?? 0])))
-  }, [state.channels])
-  useEffect(() => {
-    if (current.view !== 'channel') return
-    const channel = state.channels[current.channel]
-    if (channel?.lastIndex !== undefined && (seen[channel.path] ?? 0) < channel.lastIndex) save({ ...seen, [channel.path]: channel.lastIndex })
-  }, [current, state.channels])
-  return seen
-}
-
 export function Sidebar({ state, current, onCollapse, onJump }: { state: State; current: Route; onCollapse: () => void; onJump: () => void }) {
-  const seen = useSeen(state, current)
-  // Where this browser keeps what's yours on this board: the same place what you've seen is kept.
+  // What's unread is the inbox's to say: the same numbers in every browser.
+  const now = useNow()
+  const unread = useMemo(() => unreadIn(state, now), [state.inbox, now])
+  // Where this browser keeps what you folded on this board.
   const here = state.discovery?.url ?? location.host
   const folded = useFolded(here)
   // The channels as the tree their paths make (`nest.ts`). The channels under no path lead it, under `channels`, which is there before any is: it's where one is made.
@@ -54,15 +27,14 @@ export function Sidebar({ state, current, onCollapse, onJump }: { state: State; 
     return tree[0]?.path === '' ? tree : [{ path: '', label: '', channels: [], groups: [] }, ...tree]
   }, [state.channels])
   const active = current.view === 'channel' ? current.channel : null
-  // Only where the board keeps a channel's last position: Vercel's API doesn't.
-  const unread = (path: string) => path !== active && (state.channels[path]?.lastIndex ?? 0) > (seen[path] ?? Number.POSITIVE_INFINITY)
+  // How many of the items that reached you in a channel are unread, and nothing else: a number beside a channel is what waits there, never how much it holds.
+  const waits = (path: string) => unread.channels.get(path) ?? 0
   const open = openTasks(state)
   const where = boardWords(state.discovery)
   const [adding, setAdding] = useState(false)
   const copy = (text: string) => void navigator.clipboard.writeText(text).then(() => toast(`copied ${text}`))
   const row = (path: string) => {
-    const channel = state.channels[path]!
-    const news = unread(path)
+    const news = waits(path)
     return (
       <ContextMenuArea
         key={path}
@@ -73,29 +45,33 @@ export function Sidebar({ state, current, onCollapse, onJump }: { state: State; 
           </>
         }
       >
-        <Link to={`/c/${path}`} className={`item${news ? ' unread' : ''}`} current={path === active} title={path}>
+        <Link to={`/c/${path}`} className={`item${news > 0 ? ' unread' : ''}`} current={path === active} title={path}>
           <span className="name">#{path.slice(path.lastIndexOf('/') + 1)}</span>
-          {news ? <i className="dot" /> : channel.threads !== undefined ? <span className="count">{channel.threads}</span> : null}
+          {news > 0 && (
+            <span className="badge" title={`${news} unread in your inbox`}>
+              {news}
+            </span>
+          )}
         </Link>
       </ContextMenuArea>
     )
   }
   /**
    * A group of channels under its name, which folds it: its channels, then the groups under it, each
-   * drawn the same way a step in. Folded, it says what the rows under it would: that something there
-   * is new, or else how many channels it holds, and that you're in one of them.
+   * drawn the same way a step in. Folded, it says what the rows under it would: how much is unread
+   * there, or else how many channels it holds, and that you're in one of them.
    */
   const group = (one: Group): ReactNode => {
     const under = held(one)
     const shut = under.length > 0 && folded.includes(one.path)
-    const news = shut && under.some(unread)
+    const news = shut ? under.reduce((sum, path) => sum + waits(path), 0) : 0
     return (
       <section key={one.path} className="group">
         <h2>
           {under.length > 0 ? (
             <button
               type="button"
-              className={`group-name${news ? ' unread' : ''}`}
+              className={`group-name${news > 0 ? ' unread' : ''}`}
               aria-expanded={!shut}
               data-here={(shut && active !== null && under.includes(active)) || undefined}
               title={one.path || undefined}
@@ -109,7 +85,14 @@ export function Sidebar({ state, current, onCollapse, onJump }: { state: State; 
               <span className="name">{one.label || 'channels'}</span>
             </span>
           )}
-          {shut && (news ? <i className="dot" /> : <span className="count">{under.length}</span>)}
+          {shut &&
+            (news > 0 ? (
+              <span className="badge" title={`${news} unread in your inbox`}>
+                {news}
+              </span>
+            ) : (
+              <span className="count">{under.length}</span>
+            ))}
           {one.path === '' && (
             <button className="tool" title="new channel" onClick={() => setAdding(true)}>
               <Plus size={12} />
@@ -140,7 +123,15 @@ export function Sidebar({ state, current, onCollapse, onJump }: { state: State; 
         </span>
       </div>
       <div className="sidebar-scroll">
-        <Link to="/" className="item" current={current.view === 'activity'}>
+        <Link to="/" className={`item${unread.total > 0 ? ' unread' : ''}`} current={current.view === 'inbox'}>
+          <span className="name">inbox</span>
+          {unread.total > 0 && (
+            <span className="badge" title={`${unread.total} unread`}>
+              {unread.total}
+            </span>
+          )}
+        </Link>
+        <Link to="/activity" className="item" current={current.view === 'activity'}>
           <span>activity</span>
         </Link>
         <Link to="/tasks" className="item" current={current.view === 'tasks'}>

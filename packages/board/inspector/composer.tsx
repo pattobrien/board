@@ -66,6 +66,8 @@ export function Composer(props: {
   channel?: string
   /** Where a new thread can start as a task: the page's state, for who you are and what's open; `always` for a view that only starts tasks. */
   tasks?: { state: State; always?: boolean }
+  /** Leaves focus where it is when it opens, for a view whose keys act while no field has it: typing still lands here. */
+  unfocused?: boolean
   onSend: (send: Send) => void
   onEditLast?: () => void
 }) {
@@ -104,7 +106,7 @@ export function Composer(props: {
 
   useEffect(() => {
     setText(readDraft(props.scope))
-    if (!matchMedia('(max-width: 900px)').matches && !props.channels) area.current?.focus({ preventScroll: true })
+    if (!props.unfocused && !matchMedia('(max-width: 900px)').matches && !props.channels) area.current?.focus({ preventScroll: true })
   }, [props.scope])
 
   useLayoutEffect(() => {

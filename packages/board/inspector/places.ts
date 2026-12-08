@@ -5,7 +5,8 @@ export type Place = { key: string; kind: 'view' | 'channel'; name: string; to: s
 
 /** The board's views, in the order the sidebar has them. */
 const VIEWS: Place[] = [
-  { key: 'view:activity', kind: 'view', name: 'activity', to: '/' },
+  { key: 'view:inbox', kind: 'view', name: 'inbox', to: '/' },
+  { key: 'view:activity', kind: 'view', name: 'activity', to: '/activity' },
   { key: 'view:tasks', kind: 'view', name: 'tasks', to: '/tasks' },
   { key: 'view:settings', kind: 'view', name: 'settings', to: '/settings/access' },
 ]

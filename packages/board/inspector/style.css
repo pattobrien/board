@@ -101,7 +101,7 @@ button.group-name:hover, .group-name.unread, .group-name[data-here] { color: var
 .group-name .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .group-name svg { flex-shrink: 0; }
 /* Folded, it says at its end what its rows would, where they say it. */
-.sidebar h2 .count, .sidebar h2 .dot { flex-shrink: 0; margin-left: 6px; }
+.sidebar h2 .count, .sidebar h2 .badge { flex-shrink: 0; margin-left: 6px; }
 .sidebar .item.settings { gap: 8px; color: var(--faint); font-size: 12px; }
 .sidebar .item.settings:hover, .sidebar .item.settings[aria-current='page'] { color: var(--bright); }
 .new-channel { display: flex; align-items: center; gap: 2px; margin: 2px 0 4px; }
@@ -119,7 +119,8 @@ button.group-name:hover, .group-name.unread, .group-name[data-here] { color: var
 .sidebar .item .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sidebar .item.unread { color: var(--bright); font-weight: 600; }
 .sidebar .count { color: var(--faint); font-size: 11px; font-weight: 400; }
-.sidebar .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+/* The inbox's unread count, beside a channel or a group folded over some. */
+.sidebar .badge { min-width: 18px; height: 18px; margin-right: -6px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--bg); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
 .whoami-wrap { padding-top: 2px; }
 .whoami { width: 100%; display: flex; align-items: center; gap: 6px; padding: 6px 8px; color: var(--muted); font-size: 11px; text-align: left; }
 .whoami:hover, .whoami[data-open] { background: var(--shade); color: var(--bright); }
@@ -451,6 +452,10 @@ button.file:hover { background: var(--shade-hover); color: var(--bright); }
 /* --- a view that isn't a feed: rows under a header --- */
 .page { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 0 16px; }
 .more { display: block; margin: 8px 20px; }
+/* The inbox: what becomes of the item it's at, in the header, and where a pass through what's unread ends. */
+.inbox-acts { display: flex; align-items: center; gap: 6px; margin-right: 10px; }
+.inbox-end { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 20px; color: var(--faint); }
+.inbox-end p { margin: 0; }
 /* A few facts, each a quiet name and what it is. */
 .facts { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 3px 10px; margin: 0; }
 .facts dt { color: var(--faint); font-size: 11px; line-height: 18px; }
@@ -514,6 +519,34 @@ button.file:hover { background: var(--shade-hover); color: var(--bright); }
 .task-now .need + .need { margin-left: 8px; }
 .task-where { color: var(--faint); font-size: 12px; white-space: nowrap; }
 .task-row .time { text-align: right; }
+.inbox { flex: 1; min-height: 0; display: flex; }
+/* Its list, a second sidebar: narrow, and scrolling on its own beside the item the page is at. */
+.inbox-list { flex-shrink: 0; width: 360px; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--hairline); }
+.inbox-list .tabs { padding: 4px 14px 0; }
+.inbox-list .page { padding-top: 4px; }
+.inbox-at { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.inbox-back { display: none; margin-right: 6px; }
+.inbox-items { display: grid; }
+.inbox-item { display: grid; grid-template-columns: 6px 28px minmax(0, 1fr) 24px; align-items: start; gap: 8px; padding: 8px 8px 8px 8px; outline: none; }
+.inbox-item:hover, .inbox-item[aria-current] { background: var(--shade); }
+.inbox-item:focus-visible { outline: 2px dashed var(--accent); outline-offset: -2px; }
+.inbox-item .dot { width: 6px; height: 6px; margin-top: 11px; border-radius: 50%; }
+.inbox-item.unread .dot { background: var(--accent); }
+.inbox-text { display: grid; gap: 1px; min-width: 0; }
+.inbox-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.inbox-head .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); }
+.inbox-item.unread .inbox-head .who { color: var(--bright); font-weight: 600; }
+.inbox-head .time { margin-left: auto; flex-shrink: 0; }
+.inbox-title, .inbox-latest { min-width: 0; overflow: hidden; color: var(--muted); }
+/* What it says, on two lines at most: the column is narrow. */
+.inbox-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.inbox-latest { text-overflow: ellipsis; white-space: nowrap; }
+.inbox-item.unread .inbox-title { color: var(--bright); }
+.inbox-latest { color: var(--faint); }
+.inbox-why, .inbox-where { color: var(--faint); font-size: 12px; white-space: nowrap; }
+.inbox-item.unread .inbox-why { color: var(--muted); }
+.inbox-item .tool { visibility: hidden; margin-top: 1px; }
+.inbox-item:hover .tool, .inbox-item:focus-within .tool, .inbox-item .tool[data-popup-open] { visibility: visible; }
 .task-places { display: grid; padding: 0 12px; }
 .task-place { display: flex; align-items: center; gap: 12px; padding: 5px 8px; color: var(--dim); }
 .task-place:hover { background: var(--shade); color: var(--bright); }
@@ -522,6 +555,7 @@ button.file:hover { background: var(--shade-hover); color: var(--bright); }
 @media (max-width: 700px) {
   .task-row { grid-template-columns: 88px minmax(0, 1fr) 30px; row-gap: 0; }
   .task-where { display: none; }
+
   .task-now { grid-column: 2 / -1; grid-row: 2; max-width: none; }
   .task-now:empty { display: none; }
 }
@@ -633,6 +667,10 @@ button.file:hover { background: var(--shade-hover); color: var(--bright); }
 /* --- a narrow page: the sidebar comes over it when it's asked for --- */
 @media (max-width: 900px) {
   .tool.only-narrow { display: inline-flex; }
+  /* The inbox is its list, until a row is opened: then the item, with a way back. Here, after the inbox's own rules, which these replace. */
+  .inbox-list { width: auto; flex: 1; border-right: 0; }
+  .inbox.at .inbox-list, .inbox:not(.at) .inbox-at { display: none; }
+  .inbox-back { display: inline; }
   .shell.nav .sidebar { display: flex; position: fixed; inset: 0 auto 0 0; z-index: 41; width: min(280px, 84vw) !important; opacity: 1 !important; border-right: 1px solid var(--hairline); background: var(--bg); }
   .shell.nav .scrim { display: block; position: fixed; inset: 0; z-index: 40; background: var(--accent-transparent); }
 }

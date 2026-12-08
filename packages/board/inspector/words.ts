@@ -175,6 +175,10 @@ export function boardWords(discovery: Pick<Discovery, 'url' | 'name'> | null): {
   return { name: url.host, at: path || null }
 }
 
+/** A message's text as it reads where nothing is rendered: each `@[id]` as `@name`, by `names`, or as it's written. */
+export const withNames = (text: string, names: Record<string, string>): string =>
+  replaceMentions(text, (mention) => (mention.kind === 'actor' ? `@${names[mention.actor] ?? mention.actor}` : null))
+
 /** What a notification of a message says: who wrote it and where, its first line, and the author's avatar. */
 export type Notice = { title: string; body: string; icon?: string; tag: string }
 
@@ -184,7 +188,7 @@ export type Notice = { title: string; body: string; icon?: string; tag: string }
  * replaces the one shown with it before (WHATWG Notifications, "show steps").
  */
 export function notice(message: MessageView, names: Record<string, string>, board: string): Notice {
-  const text = replaceMentions(message.text, (mention) => (mention.kind === 'actor' ? `@${names[mention.actor] ?? mention.actor}` : null))
+  const text = withNames(message.text, names)
   const avatar = message.author?.avatar
   return {
     title: `${authorName(message)} in #${message.channel}`,

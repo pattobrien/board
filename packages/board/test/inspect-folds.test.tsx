@@ -1,11 +1,11 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChannelView, Me } from '../src/api/routes.ts'
+import type { ChannelView, InboxItemView, Me } from '../src/api/routes.ts'
 import type { State } from '../inspector/store.ts'
 
 // Folding groups of channels in the inspector's sidebar, rendered as the page renders it, with the
-// browser's storage faked: what a folded group hides and says, and that a fold stays in this
-// browser, for each board.
+// browser's storage faked: what a folded group hides and says, what's unread beside a channel, and
+// that a fold stays in this browser, for each board.
 
 const storage = new Map<string, string>()
 const ONE = 'https://one.example/api/board'
@@ -28,25 +28,36 @@ async function load() {
   const paths = ['general', 'teams/all', 'teams/web/bugs', 'teams/web/deploys', 'ops/alerts']
   /**
    * The sidebar's lines, top to bottom, a step in for each group a line is under: a group by its
-   * name, then what it says at its end (how many channels, or `new`), and a channel with its `#`.
-   * `channels` are the board's, each with where its feed ends when the board keeps that.
+   * name, then what it says at its end (how many channels it holds, or how much in them is unread),
+   * and a channel with its `#`, then how much in it is unread. `inbox` is what reached the reader.
    */
-  const sidebar = (url: string, channels: ChannelView[] = paths.map((path) => ({ path }) as ChannelView)) => {
-    const state: State = { ...initialState, me, discovery: { url } as State['discovery'], channels: Object.fromEntries(channels.map((channel) => [channel.path, channel])) }
+  const sidebar = (url: string, inbox: InboxItemView[] = []) => {
+    const state: State = {
+      ...initialState,
+      me,
+      discovery: { url } as State['discovery'],
+      channels: Object.fromEntries(paths.map((path) => [path, { path } as ChannelView])),
+      inbox: { ...initialState.inbox, reader: me.actor, items: Object.fromEntries(inbox.map((item) => [item.thread, item])) },
+    }
     const html = renderToStaticMarkup(<Sidebar state={state} current={{ view: 'activity' }} onCollapse={() => {}} onJump={() => {}} />)
     const scroll = html.slice(html.indexOf('sidebar-scroll'), html.indexOf('sidebar-foot'))
     const lines: string[] = []
     let depth = -1
-    for (const [, tag, group, channel, count, dot] of scroll.matchAll(/<(\/?)section|<h2>.*?<span class="name">([^<]+)|<span class="name">(#[^<]+)|<span class="count">(\d+)<\/span>(?=.*?<\/h2>)|(<i class="dot">)(?=<\/i>(?:<button[^>]*>.*?<\/button>)?<\/h2>)/g)) {
-      if (tag !== undefined && group === undefined && channel === undefined && count === undefined && dot === undefined) depth += tag === '/' ? -1 : 1
+    for (const [, tag, group, channel, count, unread] of scroll.matchAll(/<(\/?)section|<h2>.*?<span class="name">([^<]+)|<span class="name">(#[^<]+)|<span class="count">(\d+)<\/span>(?=.*?<\/h2>)|<span class="badge" title="(\d+) unread in your inbox">/g)) {
+      if (tag !== undefined && group === undefined && channel === undefined && count === undefined && unread === undefined) depth += tag === '/' ? -1 : 1
       else if (group !== undefined) lines.push(`${'  '.repeat(depth)}${group}`)
       else if (channel !== undefined) lines.push(`${'  '.repeat(depth + 1)}${channel}`)
       else if (count !== undefined && !lines.at(-1)!.trim().startsWith('#')) lines[lines.length - 1] += ` ${count}`
-      else if (dot !== undefined) lines[lines.length - 1] += ' new'
+      else if (unread !== undefined) lines[lines.length - 1] += ` ${unread} unread`
     }
     return lines
   }
-  return { sidebar, fold }
+  /** An item of the reader's inbox: a thread in `channel`, unread unless it says otherwise. */
+  const item = (thread: string, channel: string, unread = 1): InboxItemView => {
+    const first = { id: thread, channel } as InboxItemView['first']
+    return { thread, message: null, reader: me.actor, first, last: first, unread, reasons: ['channel'], snoozed: null, at: '2026-10-01T00:00:00.000Z', version: 1 }
+  }
+  return { sidebar, fold, item }
 }
 
 beforeEach(() => storage.clear())
@@ -76,13 +87,15 @@ describe('folding groups of channels', () => {
     expect(sidebar(ONE)).toEqual(['channels', '  #general', 'ops 1', 'teams', '  #all', '  web', '    #bugs', '    #deploys'])
   })
 
-  it('says on a folded group that a channel under it has something new', async () => {
-    const { sidebar, fold } = await load()
-    // What an earlier visit left in this browser: how far each channel was read.
-    storage.set(`board.seen:${ONE}`, JSON.stringify({ 'teams/web/bugs': 4, 'ops/alerts': 9 }))
-    const channels = [{ path: 'teams/web/bugs', lastIndex: 7 }, { path: 'teams/all' }, { path: 'ops/alerts', lastIndex: 9 }] as ChannelView[]
+  it('counts beside a channel the unread items of your inbox that are in it, and on a folded group those of every channel under it', async () => {
+    const { sidebar, fold, item } = await load()
+    // What reached the reader: two unread threads in one channel, one in another, and one they read.
+    const inbox = [item('1', 'teams/web/bugs'), item('2', 'teams/web/bugs'), item('3', 'teams/all'), item('4', 'ops/alerts', 0)]
+    expect(sidebar(ONE, inbox)).toEqual(['channels', '  #general', 'ops', '  #alerts', 'teams', '  #all 1 unread', '  web', '    #bugs 2 unread', '    #deploys'])
+    fold(ONE, ['teams/web'], true)
+    expect(sidebar(ONE, inbox)).toEqual(['channels', '  #general', 'ops', '  #alerts', 'teams', '  #all 1 unread', '  web 2 unread'])
     fold(ONE, ['teams', 'ops'], true)
-    expect(sidebar(ONE, channels)).toEqual(['channels', 'ops 1', 'teams new'])
+    expect(sidebar(ONE, inbox)).toEqual(['channels', '  #general', 'ops 1', 'teams 3 unread'])
   })
 
   it('keeps what you folded across a reload, and each board’s apart', async () => {

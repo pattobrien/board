@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { route } from '../inspector/nav.tsx'
 import { find, places } from '../inspector/places.ts'
 
 // Going somewhere by name in the inspector: what's listed with nothing typed, and what a few typed
@@ -10,16 +11,17 @@ const found = (typed: string) => find(places(CHANNELS), typed).map((place) => (p
 
 describe('going somewhere by name', () => {
   it('lists the views, then every channel by name, with nothing typed', () => {
-    expect(found('')).toEqual(['activity', 'tasks', 'settings', '#deploys', '#general', '#incidents', '#ops/deploys', '#redeploys', '#teams/web/bugs', '#teams/web/deploys'])
+    expect(found('')).toEqual(['inbox', 'activity', 'tasks', 'settings', '#deploys', '#general', '#incidents', '#ops/deploys', '#redeploys', '#teams/web/bugs', '#teams/web/deploys'])
     expect(found('   ')).toEqual(found(''))
   })
 
-  it('goes to the place a name is for', () => {
-    const to = (name: string) => places(CHANNELS).find((place) => place.name === name)?.to
-    expect(to('teams/web/deploys')).toBe('/c/teams/web/deploys')
-    expect(to('activity')).toBe('/')
-    expect(to('tasks')).toBe('/tasks')
-    expect(to('settings')).toBe('/settings/access')
+  it('goes to the view a name is for: the page opens it at the path the name goes to', () => {
+    const opens = (name: string) => route(places(CHANNELS).find((place) => place.name === name)!.to)
+    expect(opens('teams/web/deploys')).toEqual({ view: 'channel', channel: 'teams/web/deploys' })
+    expect(opens('inbox')).toEqual({ view: 'inbox' })
+    expect(opens('activity')).toEqual({ view: 'activity' })
+    expect(opens('tasks')).toEqual({ view: 'tasks' })
+    expect(opens('settings')).toEqual({ view: 'settings', section: 'access', open: null })
   })
 
   it('puts a name that starts with what was typed first, then a part that does, then a name that holds it', () => {

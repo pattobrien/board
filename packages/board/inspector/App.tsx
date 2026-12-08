@@ -14,7 +14,8 @@ import { Sidebar } from './sidebar.tsx'
 import { actorFor, TaskCard, taskIds } from './task.tsx'
 import { Tasks } from './tasks.tsx'
 import { FilterButton, FilterChips } from './filters.tsx'
-import { byWritten, channelRows, channelThreads, filtering, isTask, knownLabels, listingOf, matches, namesOf, profilesOf, recent, thread as threadOf, threadSchedules, type Filter, type State, type Viewer } from './store.ts'
+import { FollowToggle, Inbox } from './inbox.tsx'
+import { byWritten, channelRows, channelThreads, filtering, isTask, knownLabels, listingOf, matches, namesOf, profilesOf, recent, thread as threadOf, threadItem, threadSchedules, type Filter, type State, type Viewer } from './store.ts'
 import { Ask, Header, nativeMenu, ResizeHandle, type KnownLabels } from './ui.tsx'
 import { boardWords, cadence, firstLine, until } from './words.ts'
 
@@ -168,7 +169,7 @@ export function App({ team, base = '', shared = false }: { team: Board; base?: s
   // Old links: /t/12 is the thread pane over the activity view, and a sync entry's inbox is in settings.
   useEffect(() => {
     const old = /^\/t\/(\d+)$/.exec(where.path)
-    if (old) navigate(`/?thread=${old[1]}`, true)
+    if (old) navigate(`/activity?thread=${old[1]}`, true)
     const inbox = /^\/inbox\/(.+)$/.exec(where.path)
     if (inbox) navigate(`/settings/sync/${inbox[1]}`, true)
     if (where.path === '/settings') navigate('/settings/access', true)
@@ -238,6 +239,17 @@ export function App({ team, base = '', shared = false }: { team: Board; base?: s
         </nav>
       )}
       <main className="main">
+        {current.view === 'inbox' && (
+          <Inbox
+            state={state}
+            now={now}
+            lead={expand}
+            where={where}
+            thread={(item, why) => (
+              <ThreadPane key={item.thread} id={item.thread} target={item.message === null ? null : { id: item.message, time: 0 }} state={state} viewer={viewer} now={now} known={known} one={why} />
+            )}
+          />
+        )}
         {current.view === 'activity' && <Activity state={state} options={options} known={known} lead={expand} filters={filters} />}
         {current.view === 'channel' && (
           <Channel key={current.channel} channel={current.channel} state={state} options={options} known={known} lead={expand} filters={filters} />
@@ -367,6 +379,7 @@ function Channel(props: { channel: string; state: State; options: RowOptions; kn
         live={state.live}
         lead={props.lead}
       >
+        <FollowToggle what={{ channel }} state={state} />
         <FilterControls filters={props.filters} />
       </Header>
       <FilterChips filter={filter} onChange={props.filters.setFilter} />
@@ -393,13 +406,29 @@ function Channel(props: { channel: string; state: State; options: RowOptions; kn
   )
 }
 
-function ThreadPane(props: { id: string; target: Where['target']; state: State; viewer: Viewer; now: number; known: KnownLabels }) {
+/**
+ * A thread: beside a view, where opening it reads it, or with `one`, the item the inbox is at,
+ * which is read when its reader says. `one` is why the item is there, and how much is new.
+ */
+function ThreadPane(props: { id: string; target: Where['target']; state: State; viewer: Viewer; now: number; known: KnownLabels; one?: string }) {
   const { id, state, viewer } = props
   const [missing, setMissing] = useState(false)
   useEffect(() => {
     void board.loadThread(id).then(() => setMissing(!board.getState().messages[id]))
   }, [id])
   const t = useMemo(() => threadOf(state, id), [state.messages, state.ops, state.pending, state.actors, id])
+  // Opening a thread reads its item, and so does what arrives while it's open and looked at: in a tab
+  // nobody is looking at, once they come back to it. Your own item: as a profile, it's read when you say.
+  const unread = threadItem(state, id)?.unread ?? 0
+  useEffect(() => {
+    if (unread === 0 || props.one !== undefined) return
+    const read = () => {
+      if (document.visibilityState === 'visible') void board.readOpened(id)
+    }
+    read()
+    document.addEventListener('visibilitychange', read)
+    return () => document.removeEventListener('visibilitychange', read)
+  }, [id, unread, props.one !== undefined])
   // Where the thread's copies are, on the platforms it syncs with.
   const [synced, setSynced] = useState<SyncedView['targets']>([])
   useEffect(() => {
@@ -411,7 +440,7 @@ function ThreadPane(props: { id: string; target: Where['target']; state: State; 
   const options: RowOptions = { me: state.me!.actor, now: props.now, known: props.known, platforms, schemas: state.schemas, names }
   return (
     <>
-      <Header title={isTask(t?.root) ? 'task' : 'thread'} meta={t ? `in #${t.root.channel}` : undefined}>
+      <Header title={isTask(t?.root) ? 'task' : 'thread'} meta={t ? `in #${t.root.channel}${props.one ? ` · ${props.one}` : ''}` : undefined}>
         {t && !isTask(t.root) && !t.root.deleted && viewer.may('label', t.root.channel) && (
           <Ask
             label={<ListTodo size={15} strokeWidth={1.75} />}
@@ -426,9 +455,12 @@ function ThreadPane(props: { id: string; target: Where['target']; state: State; 
             onSubmit={(values) => void board.makeTask(id, { needs: taskIds(values.needs ?? ''), for: values.for ? actorFor(viewer.principal, values.for) : null })}
           />
         )}
-        <button className="tool" title="close (esc)" onClick={() => navigate(here({ thread: null }))}>
-          <X size={15} strokeWidth={1.75} />
-        </button>
+        {t && <FollowToggle what={{ thread: id }} state={state} />}
+        {props.one === undefined && (
+          <button className="tool" title="close (esc)" onClick={() => navigate(here({ thread: null }))}>
+            <X size={15} strokeWidth={1.75} />
+          </button>
+        )}
       </Header>
       {t && isTask(t.root) && <TaskCard root={t.root} state={state} viewer={viewer} />}
       {(synced.length > 0 || scheduled.length > 0) && (
@@ -487,6 +519,8 @@ function ThreadPane(props: { id: string; target: Where['target']; state: State; 
           role="thread"
           placeholder="reply to thread…"
           known={props.known}
+          // The inbox's item is acted on by keys, which a field with focus would take: typing starts the reply.
+          unfocused={props.one !== undefined}
           onSend={({ text, noSync, labels, files, later }) => void board.send({ channel: t.root.channel, re: id, text, noSync, labels, files, ...(later ? { later } : {}) })}
           onEditLast={() => {
             const mine = lastOwn([t.root, ...t.replies], state.me!.actor)
