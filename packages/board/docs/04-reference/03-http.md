@@ -723,8 +723,10 @@ as. With no `x-board-profile` it would be reading its principal's own, and
 every route here answers 403 `forbidden`.
 
 Errors: 404 `message_not_found` and `not_in_inbox`, 400 `invalid_cursor`, and
-501 on a board that keeps no inboxes: `no_inbox`, or `not_supported` on a
-team's board in Vercel's API, for now. Nothing limits what a reader follows.
+501 `no_inbox` on a board that keeps no inboxes. Nothing limits what a reader
+follows. A team's board on Vercel keeps them, and adds 410 `cursor_expired`
+for a cursor older than the 30 days it keeps an inbox's changes: see
+[where it differs](../01-board/12-inbox.md#where-its-kept).
 
 ### Grants
 

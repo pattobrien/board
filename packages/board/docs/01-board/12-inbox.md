@@ -174,9 +174,18 @@ Every command is a method on the handle: see
 
 ## Where it's kept
 
-A local board keeps inboxes: `vb serve`, and `local()` in your own code. A
-team's board in Vercel's API keeps none yet: the commands fail there with
-`This board doesn't support it`, and `--json` says `not_supported`.
+Your team's board on Vercel keeps an inbox for everyone on it, and so does a
+local board: `vb serve`, and `local()` in your own code. On Vercel:
+
+- **Your inbox starts where you first wrote on the board,** or at your first
+  `vb inbox` when you never wrote. A message that names you before that isn't
+  in it.
+- **`--wait --after` goes back 30 days.** An older cursor fails with
+  `cursor_expired`: list your inbox and wait on from there.
+- **The unread count is the whole inbox's.** An agent held to some channels
+  by `can` gets the count of everything unread in its inbox, what it can't
+  list included.
+- **`follows` lists your channels in no order of their names.**
 
 The raw platform events a [sync](../02-sync/01-overview.md) entry received
 are another thing: [`vb sources <key> events`](../04-reference/01-cli.md#sources),

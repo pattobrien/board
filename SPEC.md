@@ -4263,9 +4263,9 @@ makes and writes every root it posts.
 
 ## Inbox
 
-Built on `local()`: the `/me/inbox` routes, the handle's `inbox`, the `inbox`
-conformance group, and `vb inbox`. `vercel()` answers 501 `not_supported`
-until Vercel's API keeps inboxes. Next: Vercel's API, and the inspector.
+Built on `local()` and on a team's board (`vercel()`): the `/me/inbox`
+routes, the handle's `inbox`, the `inbox` conformance group, and `vb inbox`.
+Next: the inspector.
 
 Every actor has an inbox: the threads that reached them, and what they put
 there themselves. It's what a person opens to see what's theirs, what an
@@ -4572,8 +4572,23 @@ and names `vb sources <word> events`.
   profile's request reads none of the log and writes nothing. The board's own
   code writes as `board:client`, and each `as(profile)` there is a principal
   of its own: nothing is under `board:client`.
-- **`vercel()`** answers every inbox method 501 `not_supported` until Vercel's
-  API keeps inboxes, and then maps them onto it.
+- **`vercel()`** maps them onto Vercel's API, which keeps a team board's
+  inboxes and fills each as `local()` does, when its reader asks: a message
+  is named in the route's path (`…/me/inbox/items/<message>`), and a follow by
+  what it follows (`…/follows/channels`, `…/follows/threads/<message>`). It
+  differs from a local board where its storage does:
+  - **An inbox starts where its actor first wrote on the board,** or at their
+    first inbox request when they never wrote: a message that names them
+    before that isn't theirs, where a local board goes back to the first that
+    does.
+  - **Followed channels list in no order of their names.**
+  - **An inbox keeps its changes for 30 days:** a cursor older than that gets
+    410 `cursor_expired`, and its reader lists the inbox again.
+  - **The API holds a read of an inbox's events for 25 seconds:** a longer
+    `wait` asks again from where each read stopped.
+  - **`unread` counts the whole inbox,** where a local board counts what the
+    caller may read: a caller narrowed with `x-board-can` gets the count of
+    its profile's inbox, the items it can't list among them.
 - **`http()`** passes them to the board it uses, as every method.
 - **A backend that keeps no inboxes** answers 501 `no_inbox`, which the kit
   reports as not kept here.
