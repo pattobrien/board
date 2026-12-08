@@ -1,11 +1,10 @@
 // `@vercel/board/sync-jira`: a Jira connector's events, as Vercel Connect forwards them, onto a board, each issue a thread.
 import { z } from 'zod'
 import type { ExternalAuthor, ExternalEvent } from '../contract/external.ts'
-import { HttpError } from '../server/errors.ts'
-import { forwardedBy, hashOf } from './connect.ts'
+import { ConnectDelivery, ConnectProvider } from './connect.ts'
 import { envelope, eventSchema } from './events.ts'
 import type { SyncFn } from './fn.ts'
-import { SyncProvider, type Receive, type ResolvedTarget, type SyncContext } from './provider.ts'
+import type { SyncContext } from './provider.ts'
 import { slug, tagOf } from './tags.ts'
 
 /**
@@ -16,10 +15,6 @@ import { slug, tagOf } from './tags.ts'
 export const JiraEvent = eventSchema('jira', 'comment')
 export type JiraEvent = z.infer<typeof JiraEvent>
 
-/** Jira's own ID for a delivery, the same each time it sends one again. Connect forwards it. */
-const DELIVERY_ID = 'x-atlassian-webhook-identifier'
-/** An ID the board can key an event by: Jira's own when it is short, or a hash of it. */
-const ID_MAX = 128
 /** A connector's name is its platform channel's, and a board keeps a channel's ID of up to 300 characters with its threads'. */
 const CONNECTOR_MAX = 128
 /** How much of a field's value a change says: a title fits, and a long text is cut. */
@@ -151,71 +146,38 @@ export function jira(app: string | JiraOptions, sync: SyncFn<JiraEvent>): JiraPr
   return new JiraProvider(typeof app === 'string' ? { connector: app } : app, sync)
 }
 
-export class JiraProvider extends SyncProvider<JiraEvent> {
-  readonly connector: string
+/** Jira's webhook, as an event's delivery kept it: nothing for a body that isn't one. */
+function payloadOf(body: string): Payload {
+  try {
+    const payload: unknown = JSON.parse(body)
+    return payload !== null && typeof payload === 'object' ? (payload as Payload) : {}
+  } catch {
+    return {}
+  }
+}
 
+/**
+ * What a Jira event is on the board, for `connector()`'s `read`: each issue a thread, opened by
+ * whichever of its events comes first, with its comments and its changes as replies, by whoever
+ * did them in Jira. It is what `jira()` reads with. An event about no issue (a sprint, a version)
+ * is none.
+ */
+export function jiraEvents(delivery: ConnectDelivery, channel: string): ExternalEvent[] {
+  return eventsOf(payloadOf(delivery.body), channel)
+}
+
+export class JiraProvider extends ConnectProvider<JiraEvent> {
   constructor({ connector }: JiraOptions, sync: SyncFn<JiraEvent>) {
     if (typeof connector !== 'string' || connector === '') throw new Error("jira() needs a Vercel Connect connector's name, like jira/acme")
     if (connector.length > CONNECTOR_MAX) throw new Error(`jira() takes a connector's name of up to ${CONNECTOR_MAX} characters: this one has ${connector.length}`)
-    super({ platform: 'jira' }, sync)
-    this.connector = connector
+    // Its users are Jira's, whatever name its project knows the connector by.
+    super(connector, sync, { read: jiraEvents, platform: 'jira' })
   }
-
-  async receive(key: string, request: Request, emit: Receive): Promise<Response> {
-    // Nothing of the body is read before Connect's token is verified.
-    try {
-      await this.forwarded(request)
-    } catch (error) {
-      if (error instanceof HttpError && error.status === 401) return new Response(error.message, { status: 401 })
-      throw error
-    }
-    const body = await request.text()
-    let payload: Payload
-    try {
-      payload = JSON.parse(body) as Payload
-    } catch {
-      return new Response('a Jira event is JSON', { status: 400 })
-    }
-    const given = request.headers.get(DELIVERY_ID)?.trim() || null
-    const delivery = given !== null && given.length <= ID_MAX ? given : await hashOf(given ?? body)
-    const channel = `${key}:${this.connector}`
-    // One delivery can be two events, the issue and its comment: each is kept once, under the delivery's ID.
-    const events = eventsOf(payload ?? {}, channel)
-    for (const [part, event] of events.entries()) await emit({ dedupe: part === 0 ? delivery : `${delivery}:${part}`, raw: payload, event })
-    // An event about no issue (a sprint, a version) is taken and dropped: Jira has nothing to send again.
-    return new Response(null, { status: 200 })
-  }
-
-  /**
-   * Who vouches for a request. Here it is Connect, by its destination project's token. A host
-   * that takes Connect's events another way, and checked them before they got here, says so in
-   * its place.
-   */
-  protected async forwarded(request: Request): Promise<void> {
-    await forwardedBy(request, this.connector)
-  }
-
-  override inboxChannel(key: string): string {
-    return `${key}:${this.connector}`
-  }
-
-  async resolveChannel(name: string): Promise<string> {
-    return name
-  }
-
-  async resolveTarget(): Promise<ResolvedTarget> {
-    throw new Error("Jira's events only come in: a board thread syncs to none")
-  }
-
-  async post(): Promise<never> {
-    throw new Error("Jira's events only come in: nothing is sent back")
-  }
-
-  /** Nobody's told what a middleware responded to an import it dropped: Jira's events only come in. */
-  override async respond(): Promise<void> {}
 
   override event(context: SyncContext): JiraEvent {
-    const base = envelope(this.platform, context.key, context.event, context.raw ?? {}, context.id)
+    // An inbox may keep an event without a delivery too big for it.
+    const kept = ConnectDelivery.safeParse(context.raw)
+    const base = envelope(this.platform, context.key, context.event, kept.success ? payloadOf(kept.data.body) : {}, context.id)
     return JiraEvent.parse({ ...base, type: context.event.kind === 'message' ? 'comment' : base.type })
   }
 }

@@ -115,6 +115,10 @@ const team = board({
 export const GET = team.fetch, POST = team.fetch
 ```
 
+`jira()` is [`connector()`](./09-connect.md#one-thread-for-one-thing) with
+Jira's reader, `jiraEvents`. A deployment that runs `connector()` itself passes
+it the same reader as `read`, and lands the same threads.
+
 ## Who may send
 
 The board takes an event only with the token Connect forwards a trigger with:

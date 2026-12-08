@@ -81,8 +81,9 @@ issues · 2 threads · cursor 3
   service's ID for it (`x-trigger-event-id`), so one the service sends again is
   skipped. Events that come without an ID are told apart by their body.
 - **Each event starts a thread.** Only its service knows which events are about
-  the same thing, so none share one. For Jira, [`jira()`](./10-jira.md) reads
-  the same events and keeps each issue in one thread.
+  the same thing, so none share one, unless a [reader](#one-thread-for-one-thing)
+  says which are. For Jira, [`jira()`](./10-jira.md) reads the same events and
+  keeps each issue in one thread.
 - **A [middleware](../01-board/08-middleware.md)'s answer isn't posted.** When
   one drops an event and responds, the event stays off the board and nobody is
   told: a connector's events only come in.
@@ -130,6 +131,78 @@ for (const message of messages) {
   // open(event.issue.key)
 }
 ```
+
+## One thread for one thing
+
+`read` says what each event is on the board, before your function runs: the
+thread it belongs to, who did it, and what it says. So a service's events about
+the same thing share a thread. `jiraEvents` is Jira's reader, the one
+[`jira()`](./10-jira.md) reads with:
+
+```ts app/api/board/[[...path]]/route.ts
+import { board } from '@vercel/board'
+import { into } from '@vercel/board/sync'
+import { connector } from '@vercel/board/sync-connect'
+import { jiraEvents } from '@vercel/board/sync-jira'
+
+const team = board({
+  sync: {
+    jira: connector('jira/acme', into('issues'), { read: jiraEvents }),
+  },
+})
+export const GET = team.fetch, POST = team.fetch
+```
+
+A reader of your own takes the delivery and the connector's channel, and
+returns the events the delivery lands as, in order. This one keeps a pager's
+incidents, each a thread by whoever opened it:
+
+```ts lib/pager.ts
+import type { ConnectReader } from '@vercel/board/sync-connect'
+
+export const pager: ConnectReader = (delivery, channel) => {
+  if (delivery.name !== 'incident.opened') return []
+  const { incident, by } = parsed(delivery.body)
+  if (!incident || !by) return []
+  return [{
+    kind: 'lifecycle',
+    channel,
+    thread: `${channel}:${incident.id}`,
+    type: delivery.name,
+    title: `${incident.id}: ${incident.title}`,
+    url: incident.url,
+    labels: { incident: incident.id },
+    unset: [],
+    reply: null,
+    createRoot: true,
+    author: { id: `pager:user:${by.id}`, handle: by.handle, name: by.name, avatar: null, isBot: false },
+  }]
+}
+
+function parsed(body: string) {
+  try {
+    return JSON.parse(body) ?? {}
+  } catch {
+    return {}
+  }
+}
+```
+
+- **A thread's ID starts with `channel`,** so no two connectors share one. The
+  events are a provider's, as [the contract](./06-providers.md#the-contract)
+  has them.
+- **A delivery the reader returns nothing for is dropped.** Its service has
+  nothing to send again.
+- **A reader that throws fails the request,** with a 500, and its service sends
+  the event again. Return nothing for an event the reader can't read, as the
+  sample does for a body that isn't JSON.
+- **A delivery lands once,** however many events the reader makes of it.
+- **Your function still decides.** `sync.event.kind` says what the reader made
+  (`lifecycle`, `message`, `edited`, `deleted`), and `sync.event.name` and
+  `sync.event.raw` are the delivery's, as without a reader.
+- **`raw` attaches nothing with a reader.** What lands is the reader's to say.
+- **`platform` names the platform a reader's authors are users of,** when the
+  connector's name doesn't start with it: `{ read: pager, platform: 'pager' }`.
 
 ## Who may send
 

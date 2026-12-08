@@ -3,7 +3,7 @@ import { afterAll, beforeAll, expect, it, onTestFinished, vi } from 'vitest'
 import { vercel } from '../src/backend-vercel/index.default.ts'
 import { board as createBoard } from '../src/server/index.ts'
 import type { Middleware } from '../src/server/middleware.ts'
-import { connector, ConnectProvider, type ConnectEvent, type ConnectOptions } from '../src/sync/connect.ts'
+import { connector, ConnectProvider, type ConnectEvent, type ConnectOptions, type ConnectReader } from '../src/sync/connect.ts'
 import { into, type SyncFn } from '../src/sync/fn.ts'
 import { BOARD_URL, caller, personToken, PROJECT_ID, TEAM_ID, testBoard, testKeys, triggerToken, VERCEL_ISS } from './harness.ts'
 import { as, fakeMessageboard } from './messageboard.ts'
@@ -48,7 +48,7 @@ async function setup(sync: SyncFn<ConnectEvent> = into('issues'), name = 'jira/a
   }
   const read = async () => (await call('GET', '/messages?channel=issues')).body.messages as Message[]
   const file = async (id: string) => (await board.fetch(new Request(`${BOARD_URL}/attachments/${id}`, { headers: { authorization: `Bearer ${token}` } }))).text()
-  return { board, forward, read, file }
+  return { board, call, forward, read, file }
 }
 
 const created = JSON.stringify({ webhookEvent: 'jira:issue_created', issue: { key: 'PROJ-12', fields: { summary: 'checkout is down' } } })
@@ -188,6 +188,72 @@ it('hands a sync function each event by its name, with its body as its service s
     { name: 'ping', channel: 'jira/acme', contentType: 'application/json', body: '' },
   ])
   await vi.waitFor(async () => expect((await read()).map((message) => message.text)).toEqual(['jira:issue_created']))
+})
+
+/** A reader for a pager's events: an incident is a thread its opening makes, and each note on it a reply, by whoever wrote it. */
+const pager: ConnectReader = ({ id, name, body }, channel) => {
+  const { incident, by, text } = JSON.parse(body || '{}') as { incident?: string; by?: string; text?: string }
+  if (!incident || !by) return []
+  const thread = `${channel}:${incident}`
+  const author = { id: `pager:user:${by.toLowerCase()}`, handle: by.toLowerCase(), name: by, avatar: null, isBot: false }
+  if (name === 'incident.opened')
+    return [{ kind: 'lifecycle', channel, thread, type: name, title: `${incident}: ${text}`, url: `https://pager.example/${incident}`, labels: { incident, state: 'started' }, unset: [], reply: null, createRoot: true, author }]
+  if (name === 'incident.noted') return [{ kind: 'message', channel, thread, subthread: null, message: id, isRoot: false, text: text ?? '', context: null, author }]
+  return []
+}
+const opened = JSON.stringify({ incident: 'INC-7', by: 'Ada', text: 'db is down' })
+const noted = JSON.stringify({ incident: 'INC-7', by: 'Grace', text: 'restarting it' })
+
+it('with a reader, lands what it makes of each event: what it says is one thing in one thread, by whoever it names, once, and nothing for an event it makes nothing of', async () => {
+  const { forward, call } = await setup(into('issues'), 'pager/acme', 'pager', { read: pager })
+  expect((await forward(opened, { id: 'evt_1', type: 'incident.opened' })).status).toBe(200)
+  // The same note twice, and an event the reader knows nothing of: both are taken.
+  for (const id of ['evt_2', 'evt_2']) expect((await forward(noted, { id, type: 'incident.noted' })).status).toBe(200)
+  expect((await forward(opened, { id: 'evt_3', type: 'incident.snoozed' })).status).toBe(200)
+  const read = async () => (await call('GET', '/messages?channel=issues')).body.messages as (Message & { labels: Record<string, string> })[]
+  await vi.waitFor(async () => expect(await read()).toHaveLength(2))
+  // Give a third message the time to show up, were one coming.
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  const messages = await read()
+  const root = messages.find((message) => message.re === null)!
+  expect([root.text, root.author?.name, root.labels]).toEqual(['INC-7: db is down\nhttps://pager.example/INC-7', 'Ada', { incident: 'INC-7', state: 'started' }])
+  expect(messages.filter((message) => message !== root).map((message) => [message.text, message.re, message.author?.name])).toEqual([['restarting it', root.id, 'Grace']])
+})
+
+it('with a reader, hands a sync function each event it made, by its kind, with the event it came from', async () => {
+  const seen: { kind: string; type: string; name: string; body: string | undefined }[] = []
+  const { forward, read } = await setup(async (sync) => {
+    if (sync.direction !== 'in') return
+    const { event } = sync
+    seen.push({ kind: event.kind, type: event.type, name: event.name, body: event.raw?.body })
+    // Only an incident itself lands: the function decides, by what the reader made of the event.
+    if (event.kind === 'lifecycle') await sync.import('issues')
+  }, 'pager/acme', 'pager', { read: pager })
+  await forward(opened, { id: 'evt_1', type: 'incident.opened' })
+  await forward(noted, { id: 'evt_2', type: 'incident.noted' })
+  await vi.waitFor(() => expect(seen).toHaveLength(2))
+  expect(seen.sort((a, b) => a.name.localeCompare(b.name))).toEqual([
+    { kind: 'message', type: 'event', name: 'incident.noted', body: noted },
+    { kind: 'lifecycle', type: 'incident.opened', name: 'incident.opened', body: opened },
+  ])
+  await vi.waitFor(async () => expect((await read()).map((message) => message.text.split('\n')[0])).toEqual(['INC-7: db is down']))
+})
+
+it('with a reader that throws, fails the request, so its service sends the event again, and lands it once the reader reads it', async () => {
+  let broken = true
+  const flaky: ConnectReader = (delivery, channel) => {
+    if (broken) throw new Error("can't read this one")
+    return pager(delivery, channel)
+  }
+  const { forward, read } = await setup(into('issues'), 'pager/acme', 'pager', { read: flaky })
+  expect((await forward(opened, { id: 'evt_1', type: 'incident.opened' })).status).toBe(500)
+  // Give a message the time to show up, were one coming.
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(await read()).toEqual([])
+  // The same delivery again, as a service sends one that failed: nothing of the first try was kept, so it lands.
+  broken = false
+  expect((await forward(opened, { id: 'evt_1', type: 'incident.opened' })).status).toBe(200)
+  await vi.waitFor(async () => expect((await read()).map((message) => message.text.split('\n')[0])).toEqual(['INC-7: db is down']))
 })
 
 it('with raw, attaches the event to its message as its service sent it, under the text its function wrote or its type', async () => {
