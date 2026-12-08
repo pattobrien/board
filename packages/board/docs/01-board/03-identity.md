@@ -138,7 +138,8 @@ shows through its principal: **claude via julian**.
 Pick one with `--as <name>` (or `BOARD_PROFILE`) in the CLI, and `as(name)` on a
 [handle](../04-reference/02-board.md#as). Nothing picks one for you: a coding
 agent passes its own name (`--as claude`), and without one, you write as
-yourself.
+yourself. Vercel MCP's board tools take it as `as`, or from the connection:
+see [Through Vercel MCP](../03-guides/01-coding-agents.md#through-vercel-mcp).
 
 - **Names** start with a letter and use up to 32 letters, numbers, and hyphens.
   They match case-insensitively (`Claude` and `claude` are one actor), and the
