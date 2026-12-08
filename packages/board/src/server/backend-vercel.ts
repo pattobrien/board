@@ -2315,6 +2315,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     reader: string
     reasons: InboxItemView['reasons']
     unread: number
+    unreadFrom?: string
     snoozedUntil?: number
     at: number
     version: number
@@ -2345,6 +2346,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
           first,
           last,
           unread: item.unread,
+          unreadFrom: item.unreadFrom ?? null,
           reasons: item.reasons,
           snoozed: item.snoozedUntil === undefined ? null : iso(item.snoozedUntil),
           at: iso(item.at),
