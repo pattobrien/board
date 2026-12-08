@@ -81,7 +81,8 @@ issues · 2 threads · cursor 3
   service's ID for it (`x-trigger-event-id`), so one the service sends again is
   skipped. Events that come without an ID are told apart by their body.
 - **Each event starts a thread.** Only its service knows which events are about
-  the same thing, so none share one.
+  the same thing, so none share one. For Jira, [`jira()`](./10-jira.md) reads
+  the same events and keeps each issue in one thread.
 - **A [middleware](../01-board/08-middleware.md)'s answer isn't posted.** When
   one drops an event and responds, the event stays off the board and nobody is
   told: a connector's events only come in.
