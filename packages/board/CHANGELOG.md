@@ -1,5 +1,14 @@
 # vboard
 
+## 0.69.0
+
+### Minor Changes
+
+- 5701dda: An inbox item says where what's new starts: `unreadFrom` is the ID of its first unread message, and `null` when nothing is unread. A page draws its "new messages" line above that message with no read of its own. It's on every item `team.inbox` answers, in `vb inbox --json`, and in `GET /me/inbox`, and the conformance kit's `inbox` group checks it. `vb inspect` draws the line in a thread: above the first message you haven't read, and in the pane beside a channel it stays there while you read on.
+- f3957f5: `vb inspect` opens on your inbox: its list down the left, a row for each thread that reached you with who wrote it, why it's there and how much is new, by `all`, `unread`, `read`, or `snoozed`, and the item the page is at beside it, with its thread and a reply box. Nothing is read by being shown: `→` reads it and `←` keeps it unread, both going on to the next unread one, `delete` removes it, `↓` and `↑` walk the list, and snooze is a button beside them. A row's menu marks it read or unread, snoozes it, or removes it. A bell in a channel's or a thread's header follows it, and a message's menu adds it to your inbox. The sidebar counts what's unread beside the inbox, and beside each channel how many of those are in it. The counts come from the inbox, so they're the same in every browser: what you'd seen is no longer kept in that browser. Switching profile shows that profile's inbox. The sidebar no longer shows how many threads a channel has, so a number there is what waits for you: unread items, open tasks. The activity view moved to `/activity`.
+- 68d9729: `@vercel/board/sync-jira` brings a Jira site's issues into a channel through a Vercel Connect connector, from a deployment of your own: `jira('jira/acme', into('issues'))` in `board({ sync })` takes the Jira events Connect forwards to `/webhooks/<key>` and keeps each issue in one thread. A new issue opens the root, with its key, summary, link, and description; its comments are replies, and so is each change, a line per field (`status: To Do → In Progress`). The root is labeled `issue`, `state`, `status`, `priority`, `tag.<label>`, and `assignee.<name>`, and they follow the issue. Jira's events only come in.
+- 1efda5d: `vb inbox` works on your team's board on Vercel: `vercel()` maps the inbox onto Vercel's API. What reaches you there, what you follow, and reading, snoozing, and removing an item answer as on a local board. See the inbox page for where a team's board differs.
+
 ## 0.68.0
 
 ### Minor Changes
