@@ -348,6 +348,7 @@ type Shared = {
   inlineTaskMessages: boolean
   channelNames: boolean
   inlineActors: boolean
+  mentionNames: boolean
   threadsLimit: boolean
   /** How many reads of a channel's feed it took: one it refused for a parameter isn't one. */
   feedReads: number
@@ -2766,6 +2767,17 @@ function fakeBoard(shared: Shared, boardId: string) {
     }
   }
 
+  /**
+   * The actors a read's answer mentions by ID, in the messages Vercel's API reads for them: the first and latest of each
+   * thread in a list, a thread's messages and its first, a message alone, and each change's. As board reads a mention:
+   * outside code, and no email.
+   */
+  const mentionedIn = (read: { threads?: any[]; thread?: any; messages?: any[]; message?: any; events?: any[] }): string[] =>
+    [
+      ...(read.threads ?? []).flatMap((t) => [t.rootMessage, t.latestMessage]),
+      ...(read.messages ? [...read.messages, read.thread?.rootMessage] : read.message ? [read.message] : []),
+      ...(read.events ?? []).map((change) => change.currentMessage),
+    ].flatMap((m) => (m ? mentionedActors(m.text) : []))
   /** A request to this board, at `rest` under `/boards/:id`, from a caller who may use it. */
   async function route(method: string, rest: string, url: URL, body: Record<string, any>, actor: Actor, signal?: AbortSignal, version: 1 | 2 = 1): Promise<unknown> {
     let found: RegExpExecArray | null
@@ -2782,7 +2794,9 @@ function fakeBoard(shared: Shared, boardId: string) {
       // An answer of IDs alone names nobody.
       if (reply && !('text' in (read.message as object))) return read
       // Each one once, as the actors route answers them by ID: one it has no view of is left out.
-      return { ...read, actors: [...new Set(namedIn(read).map(({ id }) => id))].flatMap((id) => actors.get(id) ?? []) }
+      // An API that names who the messages mention names them after the ones the answer names.
+      const named = [...namedIn(read).map(({ id }) => id), ...(shared.mentionNames ? mentionedIn(read) : [])]
+      return { ...read, actors: [...new Set(named)].flatMap((id) => actors.get(id) ?? []) }
     }
 
     if (method === 'GET' && rest === '/channels') {
@@ -3298,6 +3312,8 @@ export function fakeMessageboard(
     channelNames?: boolean
     /** True for an API that answers a read's actors with it (`with=actors`), as `GET /actors?id=` names them. Vercel's doesn't yet: `with` is 400 there. */
     inlineActors?: boolean
+    /** True for an API whose `with=actors` also names the actors a read's messages mention by ID, after the ones it names. Vercel's doesn't yet: it names who wrote. */
+    mentionNames?: boolean
     /** True for an API that pages its channel list by `limit` and lists it by a name's `prefix`. Vercel's doesn't yet: each is 400 there, and it lists every channel. */
     channelPages?: boolean
     /** True for an API that reads a thread's messages in a range (`after`, `limit`, `order`). Vercel's doesn't yet: each is 400 there. */
@@ -3377,6 +3393,7 @@ export function fakeMessageboard(
     inlineTaskMessages: options.inlineTaskMessages ?? false,
     channelNames: options.channelNames ?? false,
     inlineActors: options.inlineActors ?? false,
+    mentionNames: options.mentionNames ?? false,
     boardFeed: options.boardFeed ?? false,
     feedLast: options.feedLast ?? false,
     feedStretch: options.feedStretch ?? 48,
