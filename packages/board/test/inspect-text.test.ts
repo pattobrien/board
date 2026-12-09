@@ -7,14 +7,14 @@ import { MESSAGE_TEXT_MAX } from '../src/contract/schemas.ts'
 
 // A message's text as the inspector renders it: markdown, with each mention as who it names.
 
-let message: typeof import('../src/inspect/app/message.tsx')
+let message: typeof import('../inspector/message.tsx')
 
 beforeAll(async () => {
   // The page's modules read their meta tags, the address bar, and the window when they load.
   vi.stubGlobal('document', { querySelector: () => null })
   vi.stubGlobal('location', { pathname: '/', search: '', origin: 'http://127.0.0.1' })
   vi.stubGlobal('addEventListener', () => {})
-  message = await import('../src/inspect/app/message.tsx')
+  message = await import('../inspector/message.tsx')
 })
 
 const NAMES = {

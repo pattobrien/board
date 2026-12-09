@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createBoardClient } from '../src/client/client.ts'
 import { memoryBlob, type BlobStore } from '../src/server/blob.ts'
 import { BOARD_URL, caller, personToken, testBoard } from './harness.ts'
@@ -262,6 +262,172 @@ describe('attachments', () => {
       expect((await call('POST', '/attachments/uploads', { name: 'huge.mov', size: 100 * 1024 * 1024 + 1 })).status).toBe(400)
       await expect(client.upload({ data: new Uint8Array(100 * 1024 * 1024 + 1), name: 'huge.mov' })).rejects.toMatchObject({ status: 413, code: 'too_large' })
       expect(puts).toHaveLength(0)
+    })
+
+    describe('followed and stopped', () => {
+      const MB = 1024 * 1024
+      afterEach(() => {
+        vi.unstubAllGlobals()
+      })
+
+      /** A board that takes direct uploads, and a client on it with a page's own way to the store: none passed. What the board was asked is counted, and `log` says when it has finished an upload. */
+      async function pageSetup() {
+        const { blob, put } = signingBlob()
+        const board = testBoard({ blob })
+        const token = await personToken()
+        const log: unknown[] = []
+        const asked = { requests: 0 }
+        const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+          asked.requests++
+          const request = new Request(input, init)
+          request.headers.set('authorization', `Bearer ${token}`)
+          const response = await board.fetch(request)
+          if (/\/attachments\/uploads\/[^/]+$/.test(new URL(request.url).pathname)) log.push('the board has it')
+          return response
+        }) as typeof globalThis.fetch
+        return { put, log, asked, fetch, client: createBoardClient({ url: BOARD_URL, fetch }) }
+      }
+
+      /**
+       * A page's `XMLHttpRequest`, as much of it as an upload uses. Each request says how much of its
+       * body has left, at `steps`, then waits for `held` and hands the store what it was sent.
+       */
+      function pageRequests(store: (request: Request) => Promise<Response>, steps: number[], held: Promise<void> = Promise.resolve()) {
+        const made: { method: string; url: string; headers: Record<string, string>; aborted: boolean }[] = []
+        class PageRequest {
+          upload: { onprogress: ((event: { loaded: number }) => void) | null } = { onprogress: null }
+          onload: (() => void) | null = null
+          onerror: (() => void) | null = null
+          onabort: (() => void) | null = null
+          onloadend: (() => void) | null = null
+          status = 0
+          statusText = ''
+          responseText = ''
+          sent = { method: '', url: '', headers: {} as Record<string, string>, aborted: false }
+          open(method: string, url: string) {
+            Object.assign(this.sent, { method, url })
+            made.push(this.sent)
+          }
+          setRequestHeader(name: string, value: string) {
+            this.sent.headers[name.toLowerCase()] = value
+          }
+          abort() {
+            if (this.sent.aborted || this.status) return
+            this.sent.aborted = true
+            this.onabort?.()
+            this.onloadend?.()
+          }
+          send(body: Blob | Uint8Array<ArrayBuffer>) {
+            void (async () => {
+              for (const loaded of steps) {
+                await new Promise((resolve) => setTimeout(resolve, 0))
+                if (this.sent.aborted) return
+                this.upload.onprogress?.({ loaded })
+              }
+              await held
+              if (this.sent.aborted) return
+              const response = await store(new Request(this.sent.url, { method: this.sent.method, headers: this.sent.headers, body }))
+              this.responseText = await response.text()
+              this.status = response.status
+              this.onload?.()
+              this.onloadend?.()
+            })()
+          }
+        }
+        vi.stubGlobal('XMLHttpRequest', PageRequest)
+        return made
+      }
+
+      it('says how far a file over 4 MB is while it leaves a page, and that it is whole once the board has it', async () => {
+        const { put, log, client } = await pageSetup()
+        // The last the page's request says is all 8 MB sent, before the store has answered.
+        const made = pageRequests(put, [2 * MB, 6 * MB, 8 * MB])
+        const video = new Uint8Array(8 * MB).fill(7)
+        const demo = await client.upload({ data: video, name: 'demo.mp4' }, { onProgress: (progress) => log.push(progress) })
+        expect(log).toEqual([{ loaded: 2 * MB, total: 8 * MB }, { loaded: 6 * MB, total: 8 * MB }, 'the board has it', { loaded: 8 * MB, total: 8 * MB }])
+        // One request to the store, as the board signed it, and the file is the one sent.
+        expect(made).toEqual([{ method: 'PUT', url: expect.stringMatching(/^https:\/\/blob\.test\/put\//), headers: { 'x-signed': 'yes', 'content-type': 'video/mp4' }, aborted: false }])
+        expect(Buffer.from(await (await client.download(demo.id)).arrayBuffer()).equals(Buffer.from(video))).toBe(true)
+      })
+
+      it('says once that a file is whole where nothing says how far it is, and nothing for one the board refused', async () => {
+        const heard: unknown[] = []
+        const onProgress = (progress: unknown) => heard.push(progress)
+        // Outside a page, and with a way to the store of your own.
+        const { client } = await directSetup()
+        await client.upload({ data: new Uint8Array(5 * MB), name: 'demo.mp4' }, { onProgress })
+        // A file that fits in one request.
+        await client.upload({ data: PNG, name: 'shot.png', type: 'image/png' }, { onProgress })
+        expect(heard).toEqual([
+          { loaded: 5 * MB, total: 5 * MB },
+          { loaded: PNG.byteLength, total: PNG.byteLength },
+        ])
+        const { client: plain } = await setup()
+        await expect(plain.upload({ data: new Uint8Array(5 * MB), name: 'demo.mp4' }, { onProgress })).rejects.toMatchObject({ code: 'no_direct_uploads' })
+        expect(heard).toHaveLength(2)
+      })
+
+      it('asks the board nothing for an upload stopped before it starts', async () => {
+        const { client, asked } = await pageSetup()
+        const stopped = AbortSignal.abort(new Error('never mind'))
+        await expect(client.upload({ data: PNG, name: 'shot.png' }, { signal: stopped })).rejects.toThrow('never mind')
+        await expect(client.upload({ data: new Uint8Array(5 * MB), name: 'demo.mp4' }, { signal: stopped })).rejects.toThrow('never mind')
+        expect(asked.requests).toBe(0)
+      })
+
+      it("stops with the signal's reason while the store holds the file, though the store never answers, and never finishes it", async () => {
+        const { log, fetch } = await pageSetup()
+        // A store that heeds nothing: it never answers, stopped or not.
+        const puts: (AbortSignal | null | undefined)[] = []
+        const storeFetch = ((_input: RequestInfo | URL, init?: RequestInit) => {
+          puts.push(init?.signal)
+          return new Promise<Response>(() => {})
+        }) as typeof globalThis.fetch
+        const client = createBoardClient({ url: BOARD_URL, fetch, storeFetch })
+        const stop = new AbortController()
+        const upload = client.upload({ data: new Uint8Array(5 * MB), name: 'demo.mp4' }, { signal: stop.signal, onProgress: (progress) => log.push(progress) })
+        await vi.waitFor(() => expect(puts).toHaveLength(1))
+        stop.abort(new Error('changed my mind'))
+        await expect(upload).rejects.toThrow('changed my mind')
+        // The store's request was told to stop, and the board heard of no file.
+        expect(puts[0]?.aborted).toBe(true)
+        expect(log).toEqual([])
+      })
+
+      it('says nothing once it is stopped, though the board answers after', async () => {
+        const { fetch } = await pageSetup()
+        // A board that heeds no signal, and answers late.
+        let answer = () => {}
+        const held = new Promise<void>((resolve) => (answer = resolve))
+        let asked = 0
+        const slow = (async (input: RequestInfo | URL, init?: RequestInit) => {
+          asked++
+          await held
+          return fetch(input, { ...init, signal: null })
+        }) as typeof globalThis.fetch
+        const client = createBoardClient({ url: BOARD_URL, fetch: slow })
+        const heard: unknown[] = []
+        const stop = new AbortController()
+        const upload = client.upload({ data: PNG, name: 'shot.png', type: 'image/png' }, { signal: stop.signal, onProgress: (progress) => heard.push(progress) })
+        await vi.waitFor(() => expect(asked).toBe(1))
+        stop.abort(new Error('changed my mind'))
+        await expect(upload).rejects.toThrow('changed my mind')
+        answer()
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        expect(heard).toEqual([])
+      })
+
+      it("aborts a page's request to the store when the signal fires", async () => {
+        const { put, log, client } = await pageSetup()
+        const made = pageRequests(put, [2 * MB], new Promise(() => {}))
+        const stop = new AbortController()
+        const upload = client.upload({ data: new Uint8Array(8 * MB), name: 'demo.mp4' }, { signal: stop.signal, onProgress: (progress) => log.push(progress) })
+        await vi.waitFor(() => expect(log).toHaveLength(1))
+        stop.abort(new Error('changed my mind'))
+        await expect(upload).rejects.toThrow('changed my mind')
+        expect(made).toMatchObject([{ method: 'PUT', aborted: true }])
+        expect(log).toEqual([{ loaded: 2 * MB, total: 8 * MB }])
+      })
     })
   })
 })

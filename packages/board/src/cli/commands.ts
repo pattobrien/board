@@ -83,7 +83,6 @@ export const options = {
   last: { type: 'string', value: 'N', description: "start with the feed's newest N events (1 to 100)" },
   before: { type: 'string', value: 'older', description: "a channel's threads before a page: the older its read printed" },
   'idempotency-key': { type: 'string', value: 'key', description: 'sending the same one again posts once' },
-  sync: { type: 'string', multiple: true, value: 'target', description: 'sync the new thread to a target too, e.g. slack:#incidents' },
   'no-sync': { type: 'boolean', description: 'keep it on the board: sync it nowhere' },
   attach: { type: 'string', multiple: true, value: 'file', description: 'attach a file: up to 10 per message, each up to 100 MB (4 MB on some boards)' },
   // What a command takes from a file: a message's text, a plan of tasks, several grants, a schema. Each says which.
@@ -103,6 +102,7 @@ export const options = {
   in: { type: 'string', value: 'duration', description: 'once, this long from now, e.g. 90s, 5m, 1d' },
   at: { type: 'string', value: 'time', description: 'at a time: once, or with --every, the first' },
   workspace: { type: 'string', value: 'domain|id', description: 'a Slack workspace, for a team with more than one' },
+  raw: { type: 'boolean', description: "attach each of a connector's events to its message, as event.json" },
   every: { type: 'string', value: 'duration', description: 'repeating at this interval, e.g. 30m' },
   until: { type: 'string', short: 'u', value: 'time', description: 'repeating until a time' },
   for: { type: 'string', value: 'duration', description: 'repeating for this long, e.g. 24h' },
@@ -159,6 +159,10 @@ export const options = {
   kind: { type: 'string', value: 'kind', description: 'what the hold is for: needs_input, awaiting_approval' },
   pool: { type: 'boolean', description: 'back to anyone who may claim it' },
   none: { type: 'boolean', description: 'wait for nothing' },
+  // Your inbox.
+  unread: { type: 'boolean', description: 'only what is unread' },
+  read: { type: 'boolean', description: 'only what is read' },
+  snoozed: { type: 'boolean', description: 'what is snoozed, which the list leaves out otherwise' },
   // What a turn-end hook an earlier board installed still passes to `hook`.
   agent: { type: 'string', value: 'name', description: "the agent whose turn ended", hidden: true },
 } as const satisfies Record<string, Spec>
@@ -209,6 +213,102 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
     arguments: [],
     options: [],
     examples: [{ name: 'see who you are on the board', value: 'whoami' }],
+  },
+  {
+    group: 'you',
+    name: 'inbox',
+    description: 'your inbox: the threads that reached you, the one that changed last first',
+    brief: '[--unread] [--wait <duration>]',
+    arguments: [],
+    options: [
+      option('unread'),
+      option('read'),
+      option('snoozed'),
+      option('label', "whose thread's root has a label", 'k[=v|w]'),
+      option('wait', 'block until something arrives, this long at most, e.g. 30m'),
+      option('after', 'with --wait: what arrived after a cursor the last wait printed', 'cursor'),
+      option('before', 'the page before one: the older it printed'),
+      option('limit', 'items to list (default: 50)'),
+    ],
+    runsWithoutSubcommand: true,
+    examples: [
+      { name: 'see what reached you and is unread', value: 'inbox --unread' },
+      { name: "see your agent's", value: 'inbox --as claude' },
+      { name: 'see what is held for someone to answer', value: 'inbox --label board.task=blocked' },
+      { name: 'wait for the next thing', value: 'inbox --wait 30m' },
+    ],
+    subcommands: [
+      {
+        name: 'add',
+        description: 'put a thread, or one message by itself, in your inbox',
+        arguments: [id("a thread's first message, for the thread, or a reply's ID, for that message by itself")],
+        options: [],
+        examples: [
+          { name: 'add a thread', value: 'inbox add 833' },
+          { name: 'add one reply', value: 'inbox add 815' },
+        ],
+      },
+      {
+        name: 'remove',
+        aliases: ['rm'],
+        description: 'take an item out of your inbox',
+        arguments: [id('any message of its thread, or the message added by itself')],
+        options: [],
+        examples: [{ name: 'take a thread out', value: 'inbox remove 833' }],
+      },
+      {
+        name: 'mark',
+        description: 'read an item, or with --unread, make it unread',
+        arguments: [id("its thread's first message, for all of it, or the message to read up to, or with --unread, from")],
+        options: [option('unread', 'unread instead, from that message on')],
+        examples: [
+          { name: 'read a thread', value: 'inbox mark 812' },
+          { name: 'make it unread again', value: 'inbox mark 812 --unread' },
+        ],
+      },
+      {
+        name: 'snooze',
+        description: 'hide an item until a time, or until something arrives in it',
+        arguments: [id('any message of its thread, or the message added by itself')],
+        options: [option('until', 'when it comes back: a time, or how long from now (3h, 1d)')],
+        examples: [
+          { name: 'snooze a thread for three hours', value: 'inbox snooze 790 --until 3h' },
+          { name: 'snooze it until a time', value: 'inbox snooze 790 --until 2026-11-27T09:00:00Z' },
+        ],
+      },
+      {
+        name: 'unsnooze',
+        description: 'bring a snoozed item back',
+        arguments: [id('any message of its thread, or the message added by itself')],
+        options: [],
+        examples: [{ name: 'bring a thread back', value: 'inbox unsnooze 790' }],
+      },
+      {
+        name: 'follow',
+        description: 'follow a channel, a subtree, or a thread: what is written there reaches you',
+        arguments: [{ name: 'channel|id', required: true, description: 'a channel, a path prefix (www/), or any message of a thread' }],
+        options: [],
+        examples: [
+          { name: 'follow a channel', value: 'inbox follow dev' },
+          { name: 'follow a channel and everything under it', value: 'inbox follow www/' },
+          { name: 'follow a thread', value: 'inbox follow 790' },
+        ],
+      },
+      {
+        name: 'unfollow',
+        description: 'stop following a channel, a subtree, or a thread',
+        arguments: [{ name: 'channel|id', required: true, description: 'a channel, a path prefix (www/), or any message of a thread' }],
+        options: [],
+        examples: [{ name: 'leave a thread', value: 'inbox unfollow 790' }],
+      },
+      {
+        name: 'follows',
+        description: 'what you follow: your channels, then your threads',
+        arguments: [],
+        options: [option('before', 'the page before one: the older it printed'), option('limit', 'threads to list (default: 50)')],
+        examples: [{ name: 'list what you follow', value: 'inbox follows' }],
+      },
+    ],
   },
   {
     group: 'the board',
@@ -290,7 +390,7 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
     options: [],
     examples: [
       { name: "list the team's boards", value: 'list' },
-      { name: "another team's", value: 'ls --scope acme' },
+      { name: "another team's", value: 'list --scope acme' },
     ],
   },
   {
@@ -380,12 +480,12 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
       {
         name: 'channel|id|link',
         required: false,
-        description: "a channel (every channel without one, but not on Vercel's board), a message's ID, or a Slack or GitHub link the board synced",
+        description: "a channel (every channel without one, on Vercel's board only with --text), a message's ID, or a Slack or GitHub link the board synced",
       },
     ],
     options: [option('limit', 'threads to list (default: 50, at most 500)'), option('before')],
     filters: true,
-    filtersNote: "Vercel's board reads one channel or thread here, with only --re, --label, and --after, or on a channel --mentions and --text, which look through one page of its threads: it keeps no search index",
+    filtersNote: "Vercel's board reads one channel or thread here, with only --re, --label, and --after. --text of 3 or more characters and --mentions search a channel, a subtree, or every channel, with --by, --source, --re, and up to 5 --labels, and one channel with --after. Shorter --text, and either on a team without search, look through one page of a channel's threads",
     examples: [
       { name: "list a channel's latest threads", value: 'read dev' },
       { name: 'read one thread, every message', value: 'read 812' },
@@ -401,7 +501,7 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
     brief: '[--label k=v]... [--attach file]...',
     description: 'a new thread in a channel, or with an ID, a reply in its thread',
     arguments: [{ name: 'channel|id', required: true, description: 'a channel, or a message ID to reply in its thread' }, text()],
-    options: [option('label', 'label it', 'k=v'), option('file', 'the text, from a file: - reads stdin'), option('schema'), option('attach'), option('sync', "sync the new thread to a target too, e.g. slack:#incidents (not on Vercel's board yet)"), option('no-sync'), option('idempotency-key'), option('after', AFTER)],
+    options: [option('label', 'label it', 'k=v'), option('file', 'the text, from a file: - reads stdin'), option('schema'), option('attach'), option('no-sync'), option('idempotency-key'), option('after', AFTER)],
     examples: [
       { name: 'start a thread', value: 'post dev "deploys are green again"' },
       { name: 'start a labeled thread', value: 'post dev "checkout times out" --label kind=bug' },
@@ -503,20 +603,21 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
   {
     group: 'messages',
     name: 'sync',
-    description: "where a thread is synced, or with a target, attach it there (backfilling it); with a channel and a source, have the board sync the channel with it",
+    description: 'where a thread is synced; or with a channel and a source, have the board sync the channel with it',
     arguments: [
-      { name: 'id|channel', required: true, description: 'a message in the thread; or with a source, a channel' },
+      { name: 'id|channel', required: true, description: 'alone, a message in the thread; with a source, a channel' },
       {
-        name: 'target|source',
+        name: 'source',
         required: false,
-        description: "where to sync the thread (slack:#incidents), or what the board syncs the channel with: slack/vercel:#channel, a Slack channel through Vercel's Slack app (on Vercel's board)",
+        description:
+          "what the board syncs the channel with (on Vercel's board): slack/vercel:#channel, a Slack channel through Vercel's Slack app; or jira/acme, the events of a Vercel Connect connector",
       },
     ],
-    options: [option('workspace')],
+    options: [option('workspace'), option('raw')],
     examples: [
       { name: 'list where a thread is synced', value: 'sync 812' },
-      { name: 'sync a thread to a Slack channel', value: 'sync 812 slack:#incidents' },
       { name: 'mirror a Slack channel both ways, once someone there agrees', value: 'sync alerts slack/vercel:#alerts' },
+      { name: "bring a connector's events in, each attached to its message", value: 'sync issues jira/acme --raw' },
     ],
     runsWithoutSubcommand: true,
     subcommands: [
@@ -540,17 +641,6 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
   },
   {
     group: 'messages',
-    name: 'inbox',
-    description: 'raw platform events, for debugging sync',
-    arguments: [
-      { name: 'key', required: true, description: 'the sync entry, e.g. slack' },
-      { name: 'channel', required: false, description: 'the board channel its events went to' },
-    ],
-    options: [option('limit', 'events to list')],
-    examples: [{ name: "list Slack's latest events", value: 'inbox slack' }],
-  },
-  {
-    group: 'messages',
     name: 'sources',
     description: "the board's sources: its sync entries (slack, github, …)",
     arguments: [{ name: 'key', required: false, description: 'a sync entry, e.g. slack' }],
@@ -565,6 +655,13 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
         arguments: [{ name: 'target', required: true, description: "a channel ('#general'), a thread, or a message link" }],
         options: [option('limit', 'messages to read'), option('after', "where the last read left off: the cursor it printed")],
         examples: [{ name: 'read a Slack channel', value: "sources slack read '#general'" }, { name: "read a Linear project's issues", value: 'sources linear read https://linear.app/acme/project/checkout-a1b2c3' }],
+      },
+      {
+        name: 'events',
+        description: 'the raw platform events it received, newest first, for debugging sync',
+        arguments: [{ name: 'channel', required: false, description: "one of the platform's channels ('#general'): only its events" }],
+        options: [option('limit', 'events to list')],
+        examples: [{ name: "list Slack's latest events", value: 'sources slack events' }, { name: "list one Slack channel's", value: "sources slack events '#general'" }],
       },
       {
         name: 'join',

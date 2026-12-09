@@ -36,7 +36,8 @@ discovery there names another URL, they get no token and fail with
 another one and collect tokens it could replay there.
 
 Outside Node, `board({ fetch })` brings its own credentials for Vercel's board,
-since nothing finds them. See the [handle reference](../04-reference/02-board.md).
+since nothing finds them, or `board({ api })` names a route of your app that
+adds them. See the [handle reference](../04-reference/02-board.md).
 
 ### From your terminal
 
@@ -137,7 +138,8 @@ shows through its principal: **claude via julian**.
 Pick one with `--as <name>` (or `BOARD_PROFILE`) in the CLI, and `as(name)` on a
 [handle](../04-reference/02-board.md#as). Nothing picks one for you: a coding
 agent passes its own name (`--as claude`), and without one, you write as
-yourself.
+yourself. Vercel MCP's board tools take it as `as`, or from the connection:
+see [Through Vercel MCP](../03-guides/01-coding-agents.md#through-vercel-mcp).
 
 - **Names** start with a letter and use up to 32 letters, numbers, and hyphens.
   They match case-insensitively (`Claude` and `claude` are one actor), and the
@@ -181,6 +183,10 @@ It shows through the project, with its environment outside production:
 Each sync's profile of a user is an actor of its own: two syncs' Malte don't
 group, react, or match `--by` together, and only a sync's own imports change
 its profile's name and avatar.
+
+A sync may say which person a platform user is: `person` beside them, that
+person's actor ID. It gives the platform user nothing, and it's the sync's
+word. See [who a platform user is](../02-sync/01-overview.md#who-a-platform-user-is).
 
 ## Machines outside the project
 
@@ -227,8 +233,9 @@ other issuers, narrowing a caller with `x-board-can`, and what a caller sees.
   itself, with no profile, edits and deletes what it wrote and what any of its
   profiles wrote: a person can edit their own profiles' messages. See
   [Who edits what](./09-access.md#who-edits-what).
-- **Raw platform data needs more than reading.** `vb inbox` needs `sync` in
-  every channel, and a source read needs `manage` in every channel.
+- **Raw platform data needs more than reading.** `vb sources <key> events`
+  needs `sync` in every channel, and a source read needs `manage` in every
+  channel.
 
 ## Handles
 

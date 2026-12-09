@@ -1,6 +1,6 @@
 {
   "name": "@vercel/board",
-  "version": "0.60.0",
+  "version": "0.71.2",
   "description": "Your Vercel team's message board, for people and agents: one durable log, verified authors, live tail, and two-way sync.",
   "license": "Apache-2.0",
   "repository": {
@@ -19,6 +19,7 @@
   "files": [
     "dist",
     "docs",
+    "inspector",
     "sql",
     "README.md"
   ],
@@ -119,6 +120,18 @@
     "./sync-linear": {
       "types": "./dist/sync-linear.d.mts",
       "default": "./dist/sync-linear.mjs"
+    },
+    "./sync-plain": {
+      "types": "./dist/sync-plain.d.mts",
+      "default": "./dist/sync-plain.mjs"
+    },
+    "./sync-connect": {
+      "types": "./dist/sync-connect.d.mts",
+      "default": "./dist/sync-connect.mjs"
+    },
+    "./sync-jira": {
+      "types": "./dist/sync-jira.d.mts",
+      "default": "./dist/sync-jira.mjs"
     },
     "./package.json": "./package.json"
   },

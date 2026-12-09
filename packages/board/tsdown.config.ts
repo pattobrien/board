@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { build, defineConfig, type InlineConfig, type Rolldown } from 'tsdown'
@@ -9,7 +10,10 @@ const here = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 const page = {
   config: false,
   cwd: here('.'),
-  entry: { app: 'src/inspect/app/main.tsx' },
+  entry: { app: 'src/inspect/main.tsx' },
+  // Its source is `inspector/`, an app's own code: it imports board by its name, which the tsconfig's
+  // `paths` say is this source.
+  tsconfig: here('tsconfig.json'),
   outDir: 'dist/inspect',
   format: 'esm',
   platform: 'browser',
@@ -21,7 +25,8 @@ const page = {
   fixedExtension: false,
   outExtensions: () => ({ js: '.js' }),
   deps: { alwaysBundle: [/.*/], onlyBundle: false },
-  define: { 'process.env.NODE_ENV': '"production"' },
+  // The page's stylesheet goes in its one file too: its entry puts it in the document.
+  define: { 'process.env.NODE_ENV': '"production"', INSPECTOR_STYLE: JSON.stringify(readFileSync(here('inspector/style.css'), 'utf8')) },
   logLevel: 'warn',
 } satisfies InlineConfig
 
@@ -51,6 +56,9 @@ export default defineConfig([
       'sync-slack': 'src/sync/slack.ts',
       'sync-github': 'src/sync/github.ts',
       'sync-linear': 'src/sync/linear.ts',
+      'sync-plain': 'src/sync/plain.ts',
+      'sync-connect': 'src/sync/connect.ts',
+      'sync-jira': 'src/sync/jira.ts',
       cli: 'src/cli/bin.ts',
       // `@vercel/board/cli`: the CLI for another one to embed, as `vercel board`, without `inspect`
       // or `serve`.
@@ -80,6 +88,7 @@ export default defineConfig([
   },
   {
     entry: { 'inspect-client': 'src/inspect/client.ts' },
+    tsconfig: here('tsconfig.json'),
     format: 'esm',
     platform: 'browser',
     target: 'es2022',

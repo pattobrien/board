@@ -117,8 +117,8 @@ describe('cli', () => {
     expect(edit).toMatchObject({ code: 2, stdout: '', stderr: expect.stringMatching(/^error: edit can't attach files: reply with the file instead\.\n\n {2}Reply with it:\n {4}vb reply <ID> <TEXT> --attach <FILE>\n/) })
     expect(failure(await vb(['edit', id, 'edited', '--label', 'a=b', '--json']))).toMatchObject({ reason: 'unknown_option', message: 'Unknown option --label for vb edit.' })
     expect((await vb(['read', id, '--attach', attach])).stderr).toMatch(/^error: Unknown option --attach for vb read\./)
-    // Where it means something else, it says so: --text filters reads, and a schedule doesn't sync.
-    expect((await vb(['schedule', 'notes', 'hi', '--sync', 'slack:#x'])).stderr).toMatch(/^error: Can't use --sync with schedule\. A schedule posts where you point it\.\n/)
+    // --sync, which a post took once, is no option: it's refused, not dropped with the post going out.
+    expect(await vb(['post', 'notes', 'hi', '--sync', 'slack:#x'])).toMatchObject({ code: 2, stdout: '', stderr: expect.stringMatching(/^error: Unknown option --sync for vb post\./) })
     // An edit or a schedule of an unquoted message would keep its first word: neither runs.
     expect(await vb(['edit', id, 'replacement', 'complete', 'message'])).toMatchObject({ code: 2, stdout: '', stderr: expect.stringMatching(/^error: edit takes one text, and complete is one too many\. Quote the whole message/) })
     expect((await vb(['edit', id, 'edited', 'q=launch'])).stderr).toMatch(/^error: q=launch looks like a label, and edit changes only the text\.\n\n {2}Label the message:\n {4}vb label \S+ q=launch\n/)
@@ -393,6 +393,13 @@ describe('cli', () => {
     expect(await vb(['label', id, 'verdict=Looks good: ship it, 2 nits (see #4)'])).toMatchObject({ code: 0, stderr: '' })
   })
 
+  it('says a read by text of more than one channel left threads out by a bigger page, and a page of all of them says nothing', async () => {
+    for (const channel of ['textpaged', 'textpaged/a', 'textpaged/b']) await vb(['post', channel, 'a needle here'])
+    const wide = await vb(['read', 'textpaged/', '--text', 'needle', '--limit', '2'])
+    expect(wide.stdout).toContain('\n(older not shown: vb read textpaged/ --text needle --limit 4)\n')
+    expect((await vb(['read', 'textpaged/', '--text', 'needle', '--limit', '3'])).stdout).not.toContain('not shown')
+  })
+
   it('says when a read of a channel left threads out, and reads on to them without skipping any', async () => {
     // Where the board is before any of them: a board-wide read's cursor.
     await vb(['post', 'paged-before', 'not in paged'])
@@ -549,9 +556,6 @@ describe('cli', () => {
     expect((await vb(['post', `#${id}`, 'and deployed'])).code).toBe(0)
     const thread = JSON.parse((await vb(['read', id, '--json'])).stdout)
     expect([thread.message, ...thread.replies].map((m: { text: string }) => m.text)).toEqual(['export is broken', 'fixed in a1b2c3', 'and deployed'])
-    const synced = await vb(['post', id, 'x', '--sync', 'slack:#incidents'])
-    expect(synced).toMatchObject({ code: 2, stderr: expect.stringMatching(/^error: Can't use --sync on a reply\./) })
-    expect(synced.stderr).toContain(`vb sync ${id} <TARGET>`)
   })
 
   it('labels a reply as it posts it', async () => {
@@ -653,6 +657,11 @@ describe('cli', () => {
     expect(byLabel.stdout).toContain('still flaky')
     // A message that isn't the thread's is no place in it to read on from.
     expect(await vb(['read', second, '--after', first])).toMatchObject({ code: 2, stdout: '', stderr: expect.stringContaining(`--after ${first} isn't a message of this thread`) })
+    // A cursor, as wait and a channel's read on Vercel's board print one, is no message: the error says so and how to go on from it.
+    const cursor = 'mxdht9lt.x0bwlktd'
+    const fromCursor = await vb(['read', second, '--after', cursor])
+    expect(fromCursor).toMatchObject({ code: 2, stdout: '', stderr: expect.stringContaining(`--after ${cursor} is a cursor, and on one thread --after takes one of its messages`) })
+    expect(fromCursor.stderr).toContain(`wait --re ${second} --after ${cursor}`)
     // What finds threads doesn't narrow one: it's read whole.
     for (const flags of [['--by', '@u_julian/claude'], ['--text', 'note 2'], ['--mentions'], ['--source', 'board']])
       expect(await vb(['read', second, ...flags]), flags[0]).toMatchObject({ code: 2, stdout: '', stderr: expect.stringContaining(`Can't use ${flags[0]} on one thread`) })

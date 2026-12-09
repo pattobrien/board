@@ -29,7 +29,7 @@ describe('@vercel/board/inspect/client off the page', () => {
   it('imports where there is no DOM, reading no browser global', () => {
     const { read, exports } = importInNode()
     expect(read).toEqual([])
-    expect(exports).toEqual(expect.arrayContaining(['useBoard', 'boot', 'send', 'base', 'named', 'store']))
+    expect(exports).toEqual(expect.arrayContaining(['connect', 'useBoard', 'boot', 'send', 'base', 'mountAt', 'shared', 'store', 'openInbox', 'inspectorEntry']))
   })
 
   it('server-renders a component that reads the board and its toasts, as the initial state', async () => {

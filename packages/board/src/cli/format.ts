@@ -1,9 +1,10 @@
-import type { BoardEventView, GrantView, ManagedSyncView, Me, MessageView, PrincipalView, ScheduleView, SourceRead, SyncedView, TaskView, ThreadSummaryView } from '../api/routes.ts'
+import type { BoardEventView, FollowView, GrantView, InboxItemView, ManagedSyncView, Me, MessageView, PrincipalView, ScheduleView, SourceRead, SyncedView, TaskView, ThreadSummaryView } from '../api/routes.ts'
 import { displayEmoji } from '../contract/emoji.ts'
 import { fileSize } from '../contract/files.ts'
 import { byVercelBot, displayText } from '../contract/bots.ts'
 import { extractMentions, isEmail, replaceMentions } from '../contract/mentions.ts'
 import { findBlocks } from '../contract/blocks.ts'
+import { PREVIEW_REMOVED } from '../contract/external.ts'
 import { shownName, type Via } from '../contract/profiles.ts'
 import type { CheckResult, ConformanceReport } from '../conformance/index.ts'
 
@@ -109,8 +110,12 @@ function shownText(message: Pick<MessageView, 'text' | 'by' | 'blocks' | 'from' 
 /** Lines of a linked message an embed shows before it trails off. */
 const EMBED_LINES = 12
 
-/** A linked platform message, quoted under the message that links it, or why the board couldn't read it. */
+/**
+ * A linked platform message, quoted under the message that links it, or why the board couldn't read it.
+ * One whose preview was removed where it was posted shows nothing, as there: the link is in the text.
+ */
 function embed(link: NonNullable<MessageView['links']>[number], pad: string): string[] {
+  if (!link.snapshot && link.unavailable === PREVIEW_REMOVED) return []
   if (!link.snapshot) return [`${pad}↪ ${link.url} (couldn't read it: ${link.unavailable ?? 'unknown'})`]
   const { author, text, files } = link.snapshot
   const lines = text.trim() ? text.trim().split('\n') : []
@@ -118,7 +123,10 @@ function embed(link: NonNullable<MessageView['links']>[number], pad: string): st
   return [
     `${pad}↪ ${author}${link.message !== null ? ` · #${link.message}` : ''} · ${link.url}`,
     ...shown.map((line) => `${pad}> ${line}`),
-    ...files.map((file) => `${pad}> file ${file.name}${file.url ? ` ${file.url}` : ''}`),
+    // A file the board copied reads as a message's own does, by its ID (`vb download`); another, by where it lives.
+    ...files.map((file) => file.attachment
+      ? `${pad}> file ${file.attachment.name} · ${file.attachment.type} · ${fileSize(file.attachment.size)} · ${file.attachment.id}`
+      : `${pad}> file ${file.name}${file.url ? ` ${file.url}` : ''}`),
   ]
 }
 
@@ -207,6 +215,41 @@ export function formatTasks(tasks: ThreadSummaryView[]): string {
   const rows = tasks.map(({ message }) => [`#${message.id}`, (message.task?.state ?? '').padEnd(STATE_WIDTH), firstLine(message, TASK_TEXT_MAX).padEnd(TASK_TEXT_MIN)])
   const room = Math.max(TASK_NOTE_MIN, 80 - rows.reduce((widest, row) => Math.max(widest, row.join('  ').length), 0) - 2)
   return table(rows.map((row, at) => [...row, tasks[at]!.message.task ? taskNote(tasks[at]!.message, tasks[at]!.message.task!, room) : '']))
+}
+
+/** The fewest columns an inbox row's text gets, however wide the rest of its row. */
+const INBOX_TEXT_MIN = 24
+
+/**
+ * An inbox's items, one a row: the ID that names it, its channel, who wrote its thread's first
+ * message and that message's first line (for a message added by itself, its own), then why it's
+ * there, how much of it is unread, and for a snoozed one, how long until it's back. The text is cut
+ * so a row fits 80 columns.
+ */
+export function formatInbox(items: InboxItemView[], options: { handles?: Map<string, string> } = {}): string {
+  const handles = handlesOf(items.flatMap((item) => [item.first, item.last]), options.handles)
+  const cells = items.map((item) => {
+    const shown = inboxShown(item)
+    const note = [item.reasons.join(', '), ...(item.unread > 0 ? [`${item.unread} new`] : []), ...(item.snoozed ? [`back in ${leaseLeft(item.snoozed)}`] : [])].join(' · ')
+    return { id: `#${item.message ?? item.thread}`, channel: item.first.channel, shown, note }
+  })
+  const widest = (of: (cell: (typeof cells)[number]) => string) => cells.reduce((most, cell) => Math.max(most, of(cell).length), 0)
+  const taken = widest((cell) => cell.id) + 2 + widest((cell) => cell.channel) + 2 + 2 + widest((cell) => cell.note)
+  const room = Math.max(INBOX_TEXT_MIN, 80 - taken)
+  return table(
+    cells.map((cell) => {
+      const text = `${authorName(cell.shown)}: ${firstLine(cell.shown, room, handles)}`
+      return [cell.id, cell.channel, text.length > room ? `${text.slice(0, room - 1)}…` : text, cell.note]
+    }),
+  )
+}
+
+/** The message an inbox item's row shows: its thread's first, or for a message added by itself, that message. */
+export const inboxShown = (item: InboxItemView): MessageView => (item.message === null ? item.first : item.last)
+
+/** What a reader follows, one a row: the channel, or the thread by its ID, and whether they asked, posted in it, or were mentioned in it. */
+export function formatFollows(follows: FollowView[]): string {
+  return table(follows.map((follow) => [follow.channel !== undefined ? follow.channel : `#${follow.thread}`, follow.by]))
 }
 
 /** Threads in order, each root followed by its replies. */
@@ -363,7 +406,11 @@ const until = (iso: string, now: number) => {
  * made it says it. One that isn't running says so last, and why.
  */
 export function formatManagedSync(sync: ManagedSyncView): string {
-  const what = sync.slack ? `${sync.slack.app}:${sync.slack.name ? `#${sync.slack.name}` : sync.slack.channel}` : sync.source
+  const what = sync.slack
+    ? `${sync.slack.app}:${sync.slack.name ? `#${sync.slack.name}` : sync.slack.channel}`
+    : sync.connect
+      ? `${sync.connect.connector}${sync.connect.raw ? ' --raw' : ''}`
+      : sync.source
   const held = sync.state === 'active' ? [] : [sync.reason ? `${sync.state}: ${sync.reason}` : sync.state]
   return [sync.id, sync.channel, what, ...held].join('  ')
 }

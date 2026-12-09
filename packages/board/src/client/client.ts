@@ -5,8 +5,14 @@ import type {
   Discovery,
   EventsPage,
   FiltersInput,
-  InboxEntry,
-  InboxItem,
+  FollowInput,
+  FollowView,
+  SourceEvent,
+  InboxEventsPage,
+  InboxEventView,
+  InboxItemView,
+  InboxPage,
+  LeasedSourceEvent,
   SyncCopiesView,
   SyncFindInput,
   SyncFindView,
@@ -129,15 +135,13 @@ export type PostOptions = {
   labels?: Record<string, string>
   /** Keep this message on the board: no configured sync targets. */
   noSync?: boolean
-  /** External targets the new thread starts with: `slack:#incidents` starts one, `github:owner/repo:12` joins one. */
-  sync?: string[]
   /** Makes retries idempotent: the same id never posts twice. */
   id?: string
   /** Files from `upload`, or their IDs. */
   attachments?: (Attachment | string)[]
 }
 
-export type ReplyOptions = Omit<PostOptions, 'sync'> & {
+export type ReplyOptions = PostOptions & {
   /**
    * Posts only while this is the thread's newest message: the ID of the last one you read. If
    * another has come after it, nothing is posted, and it throws a 409 `newer_message`.
@@ -160,7 +164,7 @@ export type ScheduleTiming = {
   times?: number
 }
 
-export type ScheduleOptions = Omit<PostOptions, 'sync' | 'id'> & ScheduleTiming
+export type ScheduleOptions = Omit<PostOptions, 'id'> & ScheduleTiming
 
 const scheduleBody = (input: ScheduleOptions) => {
   const { at, until, ...rest } = messageBody(input) as ScheduleOptions
@@ -226,6 +230,21 @@ export type UploadInput = {
   name: string
   /** A MIME type; a `Blob`'s own type, or one from the name's extension, otherwise. */
   type?: string
+}
+
+/** How much of a file has left for the board, of the `total` bytes it is. */
+export type UploadProgress = { loaded: number; total: number }
+
+/** What `upload` takes beside the file. */
+export type UploadOptions = {
+  /** Stops the upload, which throws the signal's reason as soon as it fires. */
+  signal?: AbortSignal
+  /**
+   * Says how far the upload is. Its last call has `loaded` at `total`, once the board has the
+   * file, and `loaded` never goes down. In a browser it's also called while a file over 4 MB
+   * leaves for the board's blob store: nowhere else can a request say how much of it has left.
+   */
+  onProgress?: (progress: UploadProgress) => void
 }
 
 const messageBody = (input: string | PostOptions | ReplyOptions) => {
@@ -302,6 +321,21 @@ export type Filters = Omit<FiltersInput, 'label'> & {
   label?: Record<string, string> | string[]
 }
 
+/** Which of an inbox's items to list. */
+export type InboxQuery = {
+  /** Only the unread ones. */
+  unread?: boolean
+  /** Only the read ones. */
+  read?: boolean
+  /** The snoozed ones, which a list leaves out otherwise. */
+  snoozed?: boolean
+  /** Those whose thread's root has each label: `{ 'board.task': 'blocked' }` or `['board.task=blocked']`. */
+  label?: Record<string, string> | string[]
+  /** A page's `older`: the page before it. */
+  before?: string
+  limit?: number
+}
+
 export type BoardClient = ReturnType<typeof createBoardClient>
 
 /** A `can` as the wire takes it: `'none'` at a pattern is `[]`. */
@@ -370,6 +404,36 @@ export function createBoardClient(options: ClientOptions) {
   const doFetch = options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init))
   const storeFetch = options.storeFetch ?? ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init))
 
+  /**
+   * A direct upload's bytes, to the URL the store signed. A page that asked how far they are sends
+   * them by `XMLHttpRequest`, the one request there that says: a `fetch` says nothing until it has
+   * answered, and one that streams its body is refused by a store that signs the file's length.
+   * A `storeFetch` you passed carries them itself.
+   */
+  function toStore(
+    url: string,
+    headers: Record<string, string>,
+    body: Blob | Uint8Array<ArrayBuffer>,
+    { signal, onSent }: { signal?: AbortSignal | undefined; onSent?: ((bytes: number) => void) | undefined },
+  ): Promise<{ ok: boolean; status: number; statusText: string; text: () => Promise<string> }> {
+    if (!onSent || options.storeFetch || typeof XMLHttpRequest === 'undefined') return storeFetch(url, { method: 'PUT', headers, body, ...(signal ? { signal } : {}) })
+    return new Promise((done, fail) => {
+      if (signal?.aborted) return fail(signal.reason)
+      const request = new XMLHttpRequest()
+      const stop = () => request.abort()
+      request.open('PUT', url)
+      // A browser says the length itself, and refuses a script that sets it.
+      for (const [name, value] of Object.entries(headers)) if (name.toLowerCase() !== 'content-length') request.setRequestHeader(name, value)
+      request.upload.onprogress = (event) => onSent(event.loaded)
+      request.onload = () => done({ ok: request.status >= 200 && request.status < 300, status: request.status, statusText: request.statusText, text: async () => request.responseText })
+      request.onerror = () => fail(new TypeError("Couldn't reach the board's blob store."))
+      request.onabort = () => fail(signal?.reason ?? new DOMException('The upload was stopped.', 'AbortError'))
+      request.onloadend = () => signal?.removeEventListener('abort', stop)
+      signal?.addEventListener('abort', stop, { once: true })
+      request.send(body)
+    })
+  }
+
   async function headers(auth: boolean, as?: ProfileOption): Promise<Record<string, string>> {
     const out: Record<string, string> = { ...(options.headers ? await resolve(options.headers) : {}) }
     if (!auth) return out
@@ -406,6 +470,46 @@ export function createBoardClient(options: ClientOptions) {
     return (await (await raw(method, path, init)).json()) as T
   }
 
+  /** An upload's steps. Each takes the signal, and none starts once it has fired. */
+  async function send(input: UploadInput, { signal, onProgress }: UploadOptions): Promise<Attachment> {
+    const within = signal ? { signal } : {}
+    const type = input.type || (input.data instanceof Blob ? input.data.type : '') || typeOf(input.name)
+    const size = input.data instanceof Blob ? input.data.size : input.data.byteLength
+    let attachment: Attachment
+    if (size > ATTACHMENT_BYTES_MAX) {
+      if (size > DIRECT_UPLOAD_BYTES_MAX) throw new BoardError('too_large', `Attachments are at most ${DIRECT_UPLOAD_BYTES_MAX / 1024 / 1024} MB.`, 413)
+      const bytes = input.data instanceof Blob ? await input.data.arrayBuffer() : input.data
+      const sha256 = btoa(String.fromCharCode(...(await digest(bytes))))
+      signal?.throwIfAborted()
+      const ticket = await call<{ id: string; url: string; headers: Record<string, string> }>('POST', '/attachments/uploads', { body: { name: input.name, type, size, sha256 }, ...within }).catch((error: unknown) => {
+        // A board from before direct uploads has no such route.
+        if (error instanceof BoardError && error.status === 404 && error.code === 'not_found')
+          throw new BoardError('too_large', `This board takes files of at most ${ATTACHMENT_BYTES_MAX / 1024 / 1024} MB.`, 413)
+        throw error
+      })
+      signal?.throwIfAborted()
+      // The store's URL carries its own signature: the board's token stays with the board.
+      // All of it sent isn't the file stored yet: that's said below, once the board has it.
+      const put = await toStore(ticket.url, ticket.headers, input.data, { signal, onSent: onProgress && ((sent) => void (sent < size && onProgress({ loaded: sent, total: size }))) })
+      if (!put.ok) throw new BoardError('upload_failed', `The blob store refused the file: ${put.status} ${(await put.text().catch(() => '')).slice(0, 300) || put.statusText}`, put.status)
+      signal?.throwIfAborted()
+      attachment = (await call<{ attachment: Attachment }>('POST', `/attachments/uploads/${encodeURIComponent(ticket.id)}`, { body: {}, ...within })).attachment
+    } else {
+      const response = await doFetch(`${base}/attachments`, {
+        method: 'POST',
+        headers: { ...(await headers(true)), 'content-type': type, 'x-board-filename': encodeURIComponent(input.name) },
+        body: input.data,
+        ...within,
+      })
+      if (!response.ok) throw await toError(response)
+      attachment = ((await response.json()) as { attachment: Attachment }).attachment
+    }
+    // Stopped by now, its caller has heard so: nothing more is said.
+    signal?.throwIfAborted()
+    onProgress?.({ loaded: size, total: size })
+    return attachment
+  }
+
   const filtersQuery = (filters: Filters = {}) => filters
 
   async function poll(
@@ -413,6 +517,20 @@ export function createBoardClient(options: ClientOptions) {
     signal?: AbortSignal,
   ): Promise<EventsPage> {
     return call<EventsPage>('GET', `/events${queryString(query)}`, signal ? { signal } : {})
+  }
+
+  /**
+   * What a board that keeps no inboxes is said to be, when it answered an inbox read with something
+   * else: one from before inboxes, mounted with no base path, answers any GET it doesn't know with
+   * its discovery document. Read as an inbox, that's a page with no cursor, which a wait would ask
+   * for again without end.
+   */
+  const noInbox = () => new BoardError('not_supported', `the board at ${base} keeps no inboxes: it answered an inbox read with something else`, 501, { hint: "A board serves inboxes from the @vercel/board release that has them: upgrade the board's." })
+
+  async function inboxPoll(query: { after?: string; wait?: number } = {}, signal?: AbortSignal): Promise<InboxEventsPage> {
+    const page = await call<InboxEventsPage>('GET', `/me/inbox/events${queryString(query)}`, signal ? { signal } : {})
+    if (typeof page?.cursor !== 'string' || !Array.isArray(page.events)) throw noInbox()
+    return page
   }
 
   /** One write to task `id`, which answers its root. */
@@ -793,33 +911,24 @@ export function createBoardClient(options: ClientOptions) {
     /**
      * Stores a file on the board, for a post or reply's `attachments`. Up to 4 MB goes in one
      * request; bigger, up to 100 MB, goes straight to the board's blob store on a URL the board
-     * signs, where its store can (`no_direct_uploads` where it can't).
+     * signs, where its store can (`no_direct_uploads` where it can't). `signal` stops it, and
+     * `onProgress` hears how far it is.
      */
-    async upload(input: UploadInput): Promise<Attachment> {
-      const type = input.type || (input.data instanceof Blob ? input.data.type : '') || typeOf(input.name)
-      const size = input.data instanceof Blob ? input.data.size : input.data.byteLength
-      if (size > ATTACHMENT_BYTES_MAX) {
-        if (size > DIRECT_UPLOAD_BYTES_MAX) throw new BoardError('too_large', `Attachments are at most ${DIRECT_UPLOAD_BYTES_MAX / 1024 / 1024} MB.`, 413)
-        const bytes = input.data instanceof Blob ? await input.data.arrayBuffer() : input.data
-        const sha256 = btoa(String.fromCharCode(...(await digest(bytes))))
-        const ticket = await call<{ id: string; url: string; headers: Record<string, string> }>('POST', '/attachments/uploads', { body: { name: input.name, type, size, sha256 } }).catch((error: unknown) => {
-          // A board from before direct uploads has no such route.
-          if (error instanceof BoardError && error.status === 404 && error.code === 'not_found')
-            throw new BoardError('too_large', `This board takes files of at most ${ATTACHMENT_BYTES_MAX / 1024 / 1024} MB.`, 413)
-          throw error
-        })
-        // The store's URL carries its own signature: the board's token stays with the board.
-        const put = await storeFetch(ticket.url, { method: 'PUT', headers: ticket.headers, body: input.data })
-        if (!put.ok) throw new BoardError('upload_failed', `The blob store refused the file: ${put.status} ${(await put.text().catch(() => '')).slice(0, 300) || put.statusText}`, put.status)
-        return (await call<{ attachment: Attachment }>('POST', `/attachments/uploads/${encodeURIComponent(ticket.id)}`, { body: {} })).attachment
-      }
-      const response = await doFetch(`${base}/attachments`, {
-        method: 'POST',
-        headers: { ...(await headers(true)), 'content-type': type, 'x-board-filename': encodeURIComponent(input.name) },
-        body: input.data,
+    async upload(input: UploadInput, opts: UploadOptions = {}): Promise<Attachment> {
+      const { signal } = opts
+      if (!signal) return send(input, opts)
+      signal.throwIfAborted()
+      // The caller hears the moment the signal fires, whether or not what carries the file heeds it.
+      let stop = () => {}
+      const stopped = new Promise<never>((_, fail) => {
+        stop = () => fail(signal.reason)
+        signal.addEventListener('abort', stop, { once: true })
       })
-      if (!response.ok) throw await toError(response)
-      return ((await response.json()) as { attachment: Attachment }).attachment
+      try {
+        return await Promise.race([send(input, opts), stopped])
+      } finally {
+        signal.removeEventListener('abort', stop)
+      }
     },
     /** An attachment's bytes, as the board serves them: `content-type` is the file's type. */
     download: (id: string, opts: { signal?: AbortSignal } = {}) =>
@@ -849,25 +958,114 @@ export function createBoardClient(options: ClientOptions) {
      */
     typing: async (id: string, status?: string) =>
       (await call<TypingResult>('POST', `/messages/${path(id)}/typing`, { body: status ? { status } : {} })).targets,
-    /**
-     * With a target, attaches the message's thread to it, backfilling it: attaching twice is a no-op.
-     * Without one, where the thread is synced, and this message's copy on each target, with its link.
-     */
-    sync: ((id: string, target?: string) =>
-      target === undefined
-        ? call<SyncedView>('GET', `/messages/${path(id)}/sync`)
-        : call<{ target: string; attached: boolean }>('POST', `/messages/${path(id)}/sync`, { body: { target } })) as {
-      (id: string): Promise<SyncedView>
-      (id: string, target: string): Promise<{ target: string; attached: boolean }>
-    },
+    /** Where the message's thread is synced, and this message's copy on each target, with its link. */
+    sync: (id: string) => call<SyncedView>('GET', `/messages/${path(id)}/sync`),
     /**
      * The thread of the board message a platform link names (a Slack permalink, a GitHub comment's
      * URL), from what the board synced: the platform is never asked. 404 for one it didn't sync.
      */
     linked: (url: string) => call<ThreadView>('GET', `/links${queryString({ url })}`),
-    /** Raw platform events for a sync entry, newest first. */
-    inbox: async (key: string, opts: { channel?: string; limit?: number } = {}) =>
-      (await call<{ events: InboxEntry[] }>('GET', `/inbox/${key}${queryString(opts)}`)).events,
+    /** Your inbox: the threads that reached you and what you put there, what you follow, and what changed. */
+    inbox: {
+      /**
+       * A page of your inbox, the item that changed last first: the threads that reached you (a
+       * mention, a thread or a channel you follow) and what you added. `unread` keeps the unread
+       * ones, and `read` the read ones; `label`, those whose thread's root has each label;
+       * `snoozed`, the snoozed ones instead. It's your own: an agent's is `team.as('claude').inbox`.
+       * `older` reads the page before, as `before`.
+       */
+      items: async (query: InboxQuery = {}) => {
+        const page = await call<InboxPage>('GET', `/me/inbox${queryString(query)}`)
+        if (!Array.isArray(page?.items)) throw noInbox()
+        return page
+      },
+      /** Puts a thread in your inbox, by its first message, or a reply as an item of its own. Adding follows nothing. */
+      add: async (id: string) => (await call<{ item: InboxItemView }>('POST', '/me/inbox', { body: { id } })).item,
+      /** Takes an item out: false when there was none. Its thread stays followed, so what arrives next brings it back. */
+      remove: async (id: string) => (await call<{ removed: boolean }>('POST', '/me/inbox/remove', { body: { id } })).removed,
+      /** Reads an item up to message `id`, all of it for its thread's root, or with `unread`, makes it unread from that message on. It stays either way. */
+      mark: async (id: string, opts: { unread?: boolean } = {}) => (await call<{ item: InboxItemView }>('POST', '/me/inbox/read', { body: { id, ...opts } })).item,
+      /** Hides an item until `until`, or until something arrives in it: null ends a snooze. */
+      snooze: async (id: string, until: string | Date | null) =>
+        (await call<{ item: InboxItemView }>('POST', '/me/inbox/snooze', { body: { id, until: until instanceof Date ? until.toISOString() : until } })).item,
+      /** Follows a channel, a subtree (`www/`), or a thread, by any message in it: what's written there from now on reaches your inbox. */
+      follow: async (target: FollowInput) => (await call<{ follow: FollowView }>('POST', '/me/inbox/follow', { body: target })).follow,
+      /** Stops following it: false when you didn't. A mention there still arrives, and posting in a thread follows it again. */
+      unfollow: async (target: FollowInput) => (await call<{ unfollowed: boolean }>('POST', '/me/inbox/unfollow', { body: target })).unfollowed,
+      /** What you follow: every channel, then your threads a page at a time, the one followed last first. */
+      follows: (query: { before?: string; limit?: number } = {}) => call<{ follows: FollowView[]; older: string | null }>('GET', `/me/inbox/follows${queryString(query)}`),
+      /** One read of what changed in your inbox after `after`: `wait` holds it, in seconds, for the first change. */
+      poll: inboxPoll,
+      /** Changes to your inbox as they happen, from `after` or from now: it reconnects from the last one seen, and tells `onState` whether it's live or retrying. */
+      async *events(query: { after?: string } = {}, opts: EventsOptions = {}): AsyncGenerator<InboxEventView> {
+        let after = query.after
+        let failures = 0
+        const state = eventsState(opts.onState)
+        while (!opts.signal?.aborted) {
+          let response: Response
+          try {
+            response = await raw('GET', `/me/inbox/events${queryString({ ...query, after })}`, { headers: { accept: 'text/event-stream' }, ...(opts.signal ? { signal: opts.signal } : {}) })
+          } catch (error) {
+            if (opts.signal?.aborted) return
+            // A refusal isn't an outage: what the board doesn't keep (501) is said, as what the caller got wrong is, and not retried.
+            if (error instanceof BoardError && (error.status === 501 || (error.status >= 400 && error.status < 500))) throw error
+            state.failed()
+            await pause(Math.min(30_000, 500 * 2 ** failures++), opts.signal)
+            continue
+          }
+          // Not a stream: a board with no inboxes, which a reconnect would ask again at once, for as long as it's followed.
+          if (!(response.headers.get('content-type') ?? '').includes('text/event-stream')) throw noInbox()
+          failures = 0
+          state.answered()
+          try {
+            for await (const message of parseSse(response.body!, opts.signal)) {
+              if (message.id !== undefined) after = message.id
+              if (message.event === 'inbox' && message.data) yield JSON.parse(message.data) as InboxEventView
+            }
+          } catch (error) {
+            if (opts.signal?.aborted) return
+            state.failed()
+            await pause(Math.min(30_000, 500 * 2 ** failures++), opts.signal)
+          }
+        }
+      },
+      /** The next change to your inbox after `after` (default: now), or null on timeout. */
+      async wait(query: { after?: string } = {}, opts: WaitOptions = {}): Promise<InboxEventView | null> {
+        const deadline = Date.now() + duration(opts.timeout ?? '30m')
+        let failures = 0
+        // An outage isn't an answer: a poll that failed for it goes again after a backoff, until the deadline.
+        const again = async (error: unknown) => {
+          if (opts.signal?.aborted) return
+          if (error instanceof BoardError && (error.status === 501 || (error.status >= 400 && error.status < 500))) throw error
+          if (error instanceof Error && error.name === 'AbortError') throw error
+          const backoff = Math.min(30_000, 500 * 2 ** failures++)
+          if (Date.now() + backoff >= deadline) throw error
+          await pause(backoff, opts.signal)
+        }
+        let after = query.after
+        while (after === undefined && !opts.signal?.aborted) {
+          try {
+            after = (await inboxPoll({ ...query, wait: 0 }, opts.signal)).cursor
+          } catch (error) {
+            await again(error)
+          }
+        }
+        while (Date.now() < deadline && !opts.signal?.aborted) {
+          const wait = Math.max(0, Math.min(25, Math.ceil((deadline - Date.now()) / 1000)))
+          let page: InboxEventsPage
+          try {
+            page = await inboxPoll({ ...query, after, wait }, opts.signal)
+          } catch (error) {
+            await again(error)
+            continue
+          }
+          failures = 0
+          if (page.events.length > 0) return page.events[0]!
+          after = page.cursor
+        }
+        return null
+      },
+    },
     /** Registers the caller's watchers, replacing its last registration: what a board on `http()` does. */
     register: (input: RegisterInput) =>
       call<RegistrationView>('POST', '/watchers', { body: input }),
@@ -885,6 +1083,9 @@ export function createBoardClient(options: ClientOptions) {
      * Reads a platform channel (`#name`, an ID), thread (`C0123:1727000000.123456`),
      * or message permalink on demand, without syncing or storing it. Full access only.
      */
+    /** The raw platform events a sync entry received, newest first: what its source sent, before the board made anything of it. */
+    sourceEvents: async (key: string, opts: { channel?: string; limit?: number } = {}) =>
+      (await call<{ events: SourceEvent[] }>('GET', `/inbox/${path(key)}${queryString(opts)}`)).events,
     readSource: (key: string, target: string, opts: { limit?: number; after?: string } = {}) =>
       call<SourceRead>('GET', `/sources/${key}/read${queryString({ target, ...opts })}`),
     /** Adds the app to a public channel so `readSource` can read it, where the sync opted in with `join`. Full access only. */
@@ -909,11 +1110,11 @@ export function createBoardClient(options: ClientOptions) {
     syncCopies: async (messages: string[]) =>
       (await call<SyncCopiesView>('GET', `/sync/copies?${messages.map((id) => `message=${encodeURIComponent(id)}`).join('&')}`)).copies,
     /** Pushes platform events into your inbox for sync key `key`; each platform ID lands once. */
-    inboxPush: (key: string, events: { id: string; event: InboxItem['event']; raw: unknown }[]) =>
+    inboxPush: (key: string, events: { id: string; event: LeasedSourceEvent['event']; raw: unknown }[]) =>
       call<{ ok: true }>('POST', `/inbox/${path(key)}`, { body: { events } }),
     /** Your next inbox events for `key`, leased to you until you ack them, one platform thread at a time. */
     inboxNext: async (key: string, opts: { limit?: number } = {}) =>
-      (await call<{ items: InboxItem[] }>('GET', `/inbox/${path(key)}/next${queryString(opts)}`)).items,
+      (await call<{ items: LeasedSourceEvent[] }>('GET', `/inbox/${path(key)}/next${queryString(opts)}`)).items,
     /** How an inbox event went: done, or an error to try it again. */
     inboxAck: (key: string, id: string, body: { lease: string; error?: string }) =>
       call<{ ok: true }>('POST', `/inbox/${path(key)}/${path(id)}/ack`, { body }),

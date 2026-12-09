@@ -3,10 +3,10 @@ import type { Adapter, Message as ChatMessage } from 'chat'
 import { markdownOf } from './chat.ts'
 import { z } from 'zod'
 import { envelope, eventSchema } from './events.ts'
-import { opensBlock, UnreadableError, type ResolvedTarget, type ProviderPost, type ProviderDelivery, type ProviderFile, type ProviderSender, type SyncContext, type ReceivedEvent, type FetchedLink } from './provider.ts'
+import { opensBlock, UnreadableError, type ResolvedTarget, type ProviderPost, type ProviderDelivery, type ProviderFile, type ProviderSender, type SyncContext, type ReceivedEvent, type FetchedLink, type PersonOf } from './provider.ts'
 import type { SourceJoin, SourceMessage, SourceRead } from '../api/routes.ts'
 import { stringifyMarkdown } from 'chat'
-import { LINKS_PER_MESSAGE_MAX, MENTIONED_PER_MESSAGE_MAX, type ExternalLink } from '../contract/external.ts'
+import { LINKS_PER_MESSAGE_MAX, MENTIONED_PER_MESSAGE_MAX, type ExternalLink, type ExternalSnapshot } from '../contract/external.ts'
 import { extractMentions } from '../contract/mentions.ts'
 import { MESSAGE_TEXT_MAX } from '../contract/schemas.ts'
 import { createSlackAdapter } from '@chat-adapter/slack'
@@ -296,12 +296,14 @@ type SlackUser = {
   profile?: { display_name?: string; real_name?: string; image_72?: string; image_48?: string }
 }
 
-type SlackFile = { name?: string; title?: string; permalink?: string }
+type SlackFile = { name?: string; title?: string; permalink?: string; mimetype?: string; size?: number; url_private?: string }
 /** A bot as Slack describes it: in `bots.info`, and in a message's `bot_profile`. */
 type SlackBot = { name?: string; icons?: { image_72?: string; image_48?: string } }
 type SlackMessage = {
   ts?: string
   text?: string
+  /** The workspace it was posted in. */
+  team?: string
   user?: string
   username?: string
   bot_id?: string
@@ -344,6 +346,29 @@ const tsTime = (ts: string | undefined) => {
 const filesOf = (files: SlackFile[] | undefined) =>
   (files ?? []).slice(0, 20).map((file) => ({ name: (file.name || file.title || 'file').slice(0, 1000), url: file.permalink?.slice(0, 4000) ?? null }))
 
+/**
+ * A linked message's files: each as `filesOf` names it, with how the app fetches it (its
+ * `url_private`, and its workspace for an app in several), as the adapter describes a message's own.
+ */
+const linkFiles = (files: SlackFile[] | undefined, team?: string): ExternalSnapshot['files'] =>
+  (files ?? []).slice(0, 20).map((file) => {
+    const [named] = filesOf([file])
+    const url = file.url_private
+    if (!url || url.length > 4000) return named!
+    const kind = (['image', 'video', 'audio'] as const).find((type) => file.mimetype?.startsWith(`${type}/`)) ?? 'file'
+    return {
+      ...named!,
+      source: {
+        type: kind,
+        name: named!.name,
+        ...(file.mimetype ? { mimeType: file.mimetype.slice(0, 255) } : {}),
+        ...(typeof file.size === 'number' && Number.isInteger(file.size) && file.size >= 0 ? { size: file.size } : {}),
+        url,
+        fetchMetadata: { url, ...(team ? { teamId: team } : {}) },
+      },
+    }
+  })
+
 /** A permalink's channel, ts and thread, or null when `url` isn't a Slack message's. */
 function permalinkOf(url: string) {
   const match = new RegExp(PERMALINK.source).exec(url)
@@ -354,28 +379,28 @@ function permalinkOf(url: string) {
 }
 
 /** A Slack attachment as a link's snapshot. */
-const snapshotOf = (att: SlackAttachment, ts: string, markdown: (mrkdwn: string) => string) => ({
+const snapshotOf = (att: SlackAttachment, ts: string, markdown: (mrkdwn: string) => string, team?: string) => ({
   author: (att.author_subname || att.author_name || att.author_id || 'someone').slice(0, 256),
   text: markdown(att.text ?? '').slice(0, MESSAGE_TEXT_MAX),
   createdAt: tsTime(att.ts ?? ts),
-  files: filesOf(att.files),
+  files: linkFiles(att.files, team),
 })
 
 /**
  * Every Slack message a message's mrkdwn links to, in order, with the unfurls Slack attached for them,
  * then the messages it forwards: a forward's shared message is only in its `is_share` attachments.
  */
-export function slackLinks(key: string, text: string, attachments: SlackAttachment[] = [], markdown: (mrkdwn: string) => string = (t) => t): ExternalLink[] {
+export function slackLinks(key: string, text: string, attachments: SlackAttachment[] = [], markdown: (mrkdwn: string) => string = (t) => t, team?: string): ExternalLink[] {
   const links: ExternalLink[] = []
   // A message linked twice (its text and a forward's share) is one link, with whichever snapshot came.
   const add = (found: NonNullable<ReturnType<typeof permalinkOf>>, att: SlackAttachment | undefined) => {
     const known = links.find((link) => link.url === found.url || (link.thread === `${key}:${found.channel}:${found.thread}` && link.message === found.ts))
     if (known) {
-      if (!known.snapshot && att) known.snapshot = snapshotOf(att, found.ts, markdown)
+      if (!known.snapshot && att) known.snapshot = snapshotOf(att, found.ts, markdown, team)
       return
     }
     if (found.url.length > 4000 || links.length === LINKS_PER_MESSAGE_MAX) return
-    links.push({ url: found.url, thread: `${key}:${found.channel}:${found.thread}`, message: found.ts, snapshot: att ? snapshotOf(att, found.ts, markdown) : null })
+    links.push({ url: found.url, thread: `${key}:${found.channel}:${found.thread}`, message: found.ts, snapshot: att ? snapshotOf(att, found.ts, markdown, team) : null })
   }
   for (const match of text.matchAll(PERMALINK)) {
     const found = permalinkOf(match[0])!
@@ -451,6 +476,12 @@ export type SlackOptions = {
    * without syncing it. Off by default; the app needs `channels:join`.
    */
   join?: boolean
+  /**
+   * Which person on the board a Slack user is: their actor ID (`vercel:user:u_abc123`), or null
+   * for no one. It shows beside them as this sync's word (`person` on their author view), and they
+   * stay the Slack user. The board asks about the author of every event, so keep what you look up.
+   */
+  person?: PersonOf
 }
 
 /**
@@ -658,6 +689,7 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
     const internals = options.adapter as Adapter & { defaultBotTokenProvider?: unknown; installationProvider?: unknown; clientId?: unknown }
     const singleWorkspace = !!internals.defaultBotTokenProvider && !internals.installationProvider && !internals.clientId
     super({
+      person: given.person,
       fileIds,
       fileToFetch(file) {
         if (!singleWorkspace || !file.fetchMetadata) return file
@@ -724,8 +756,8 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
         )
       },
       links(key, message) {
-        const raw = message.raw as { text?: unknown; attachments?: SlackAttachment[] } | null
-        return slackLinks(key, typeof raw?.text === 'string' ? raw.text : message.text, Array.isArray(raw?.attachments) ? raw.attachments : [], mrkdwn)
+        const raw = message.raw as { text?: unknown; attachments?: SlackAttachment[]; team?: unknown } | null
+        return slackLinks(key, typeof raw?.text === 'string' ? raw.text : message.text, Array.isArray(raw?.attachments) ? raw.attachments : [], mrkdwn, typeof raw?.team === 'string' ? raw.team : undefined)
       },
       // A permalink names its channel and ts, and a reply's thread in `thread_ts`.
       locate(url) {
@@ -790,13 +822,13 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
           // nothing yet to edit. By now it's on the message that links it, which the app can
           // read: that message came from a channel the app is in.
           const linking = await linkingMessage
-          const unfurled = linking ? slackLinks('', linking.text ?? '', linking.attachments, mrkdwn).find((known) => known.url === link.url)?.snapshot : null
+          const unfurled = linking ? slackLinks('', linking.text ?? '', linking.attachments, mrkdwn, linking.team).find((known) => known.url === link.url)?.snapshot : null
           return unfurled ? { snapshot: unfurled, unavailable: null } : { snapshot: null, unavailable }
         }
         const author = found.user ? await nameOf(found.user) : found.username || found.bot_profile?.name || 'someone'
         return { unavailable: null, snapshot: {
           author: author.slice(0, 256), text: mrkdwn(found.text ?? '').slice(0, MESSAGE_TEXT_MAX),
-          createdAt: tsTime(found.ts), files: filesOf(found.files),
+          createdAt: tsTime(found.ts), files: linkFiles(found.files, found.team),
         } }
       },
       // A channel or thread read on demand (`vb sources <key> read`), with the same limits as a link:
@@ -887,26 +919,36 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
           throw new UnreadableError(code, `Slack refused to join ${target}: ${slackError(error)}`)
         }
       },
-      // Slack unfurls a message link a moment later, as a `message_changed` that keeps the text.
+      // Slack unfurls a message link a moment later, as a `message_changed` that keeps the text, and
+      // sends another when whoever posted the link takes its preview away.
       // Chat SDK drops those (nothing it shows changed), so they come here.
       intercept(key, _headers, body): ReceivedEvent[] {
-        let event: { type?: string; subtype?: string; channel?: string; message?: SlackMessage & { thread_ts?: string; attachments?: SlackAttachment[] }; previous_message?: { text?: string } } | undefined
+        let event: { type?: string; subtype?: string; channel?: string; event_ts?: string; message?: SlackMessage & { thread_ts?: string; attachments?: SlackAttachment[] }; previous_message?: { text?: string; attachments?: SlackAttachment[] } } | undefined
+        let team: string | undefined
         try {
-          event = (JSON.parse(body) as { event?: typeof event }).event
+          const envelope = JSON.parse(body) as { event?: typeof event; team_id?: unknown }
+          event = envelope.event
+          if (typeof envelope.team_id === 'string') team = envelope.team_id
         } catch {
           return []
         }
         const inner = event?.message
         if (event?.type !== 'message' || event.subtype !== 'message_changed' || !event.channel || !inner?.ts) return []
-        if (!inner.attachments?.some((att) => att.is_msg_unfurl) || inner.text !== event.previous_message?.text) return []
+        if (inner.text !== event.previous_message?.text) return []
         // Every link, unfurled or not: the event replaces the message's links, and the board
         // keeps what it already knew about the ones Slack didn't unfurl.
-        const links = slackLinks(key, inner.text ?? '', inner.attachments, mrkdwn)
-        const unfurled = links.filter((link) => link.snapshot)
-        if (unfurled.length === 0) return []
+        const links = slackLinks(key, inner.text ?? '', inner.attachments, mrkdwn, team)
+        const unfurled = inner.attachments?.some((att) => att.is_msg_unfurl) ? links.filter((link) => link.snapshot) : []
+        // A preview the message had and has no more was taken away: the board drops its copy of it.
+        const removed = slackLinks(key, inner.text ?? '', event.previous_message?.attachments, mrkdwn)
+          .filter((before) => before.snapshot && !links.some((link) => link.url === before.url && link.snapshot))
+        if (unfurled.length === 0 && removed.length === 0) return []
+        for (const link of links) if (removed.some((before) => before.url === link.url)) link.previewRemoved = true
         const thread = `${key}:${event.channel}:${inner.thread_ts ?? inner.ts}`
         return [{
-          dedupe: `unfurl:${thread}|${inner.ts}|${unfurled.map((link) => link.message).join(',')}`,
+          // Each change is its own event, by Slack's stamp for it, the same on its retries: a preview
+          // can go and come back, and the one that comes back says what the first did.
+          dedupe: `unfurl:${thread}|${inner.ts}|${event.event_ts ?? `${unfurled.map((link) => link.message).join(',')}|${removed.map((link) => link.message).join(',')}`}`,
           raw: event,
           event: {
             kind: 'edited', channel: `${key}:${event.channel}`, thread, subthread: null, message: inner.ts,

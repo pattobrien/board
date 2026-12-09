@@ -1,5 +1,113 @@
 # vboard
 
+## 0.71.2
+
+### Patch Changes
+
+- a1e0ecc: `vb inbox snooze --help` shows `--until <time>`, and `vb list --help` shows its second example as `board list --scope acme`. Both are what the Vercel CLI asks of every command it runs: `--until` names a time, which there is a date or how long from now, and an example uses a command's own name. With `<time|duration>` and `ls`, the Vercel CLI couldn't take board 0.65.0 or later as `vercel board`. What the commands take is the same: `--until 3h` snoozes for three hours, and `vb ls` lists.
+- 0291e15: `read <thread> --after <cursor>` says the value is a cursor, which a thread's read doesn't take, and how to go on from it: read the thread whole, or `wait --re <root> --after <cursor>`.
+
+## 0.71.1
+
+### Patch Changes
+
+- 7ced8a7: On your team's board on Vercel, a profile and its avatar go to Vercel's API in one `x-board-profile` header, as board's protocol has it: `fixer;avatar="https://example.com/fixer.png"`. Before, the avatar went in `x-board-avatar`. Nothing changes in what a message shows. A sandbox policy for that board (`team.sandboxPolicy()`) carries the same one header.
+
+## 0.71.0
+
+### Minor Changes
+
+- 805830a: `vb inspect` takes files up to 100 MB on a board that takes direct uploads, as Vercel's does: the composer no longer stops a file at 4 MB, and a bigger one goes from the page straight to the board's storage. On a board that takes none, the post stays with the board's answer, to send again or discard. For that, `vb inspect`'s page may connect to any https address (`connect-src 'self' https:`), where it could reach only its own proxy. The page's source in the package has the same composer, so a copy of it takes the same files.
+- d21fb24: `vb inspect` shows how far a file is while its post is on its way: a line under the file, as long as the part of it that has left for the board's storage. It moves for a file over 4 MB, which is the one an upload can say that of. The page's source has it too: `send` in `board.ts` hears `onProgress`, and `uploading` in `store.ts` keeps what it said.
+- 2fdfa45: `team.upload(input, { signal, onProgress })` stops an upload and says how far it is. `signal` stops it: the call throws the signal's reason as soon as it fires, and nothing more is asked of the board or its storage. `onProgress({ loaded, total })` hears the upload's bytes: its last call has `loaded` at `total`, once the board has the file. In a browser it's also called while a file over 4 MB leaves for the board's storage, so a page can draw a line under a file. A smaller file, and any file outside a browser, is said once, when it's whole. On Vercel's board, a stopped upload stops its requests to Vercel's API and storage too.
+
+## 0.70.0
+
+### Minor Changes
+
+- be7dd02: `connector()` takes a reader, `read`, which says what each of a connector's events is on the board before your function runs: the thread it belongs to, who did it, and what it says. With one, a service's events about the same thing share a thread: `connector('jira/acme', into('issues'), { read: jiraEvents })`, with `jiraEvents` from `@vercel/board/sync-jira`, lands each issue as one thread, as `jira()` does. A reader of your own is a `ConnectReader`: `(delivery, channel) => ExternalEvent[]`. `platform` names the platform its authors are users of, when the connector's name doesn't start with it.
+  
+  A sync function on `connector()` now reads an event by its `kind`, as on every other sync: `ConnectEvent` is a `message` unless a reader made something else of it, so narrow on `sync.event.kind` before reading `sync.event.text`. `sync.event.name` and `sync.event.raw` are on every kind.
+  
+  `jira()` is `connector()` with that reader now, and lands what it did. Three things differ from 0.69.0. Two deliveries no longer drop each other when one's ID is the other's with `:1` after it. A request whose body isn't JSON is taken and lands nothing, where it answered 400. And a class that extends `JiraProvider` to vouch for a connector's events itself answers `{ service }` from `forwarded()`, as one on `ConnectProvider` does: breaking for that class.
+  
+  Two more things for a deployment on 0.69.0. `hashOf` and `forwardedBy` are no longer exported from `@vercel/board/sync-connect`: 0.69.0 exported them for `jira()`'s own use, and nothing replaces them. And a Jira event 0.69.0 took that is still waiting when you deploy this reaches your sync function with an empty `sync.event.raw`, once.
+
+## 0.69.0
+
+### Minor Changes
+
+- 5701dda: An inbox item says where what's new starts: `unreadFrom` is the ID of its first unread message, and `null` when nothing is unread. A page draws its "new messages" line above that message with no read of its own. It's on every item `team.inbox` answers, in `vb inbox --json`, and in `GET /me/inbox`, and the conformance kit's `inbox` group checks it. `vb inspect` draws the line in a thread: above the first message you haven't read, and in the pane beside a channel it stays there while you read on.
+- f3957f5: `vb inspect` opens on your inbox: its list down the left, a row for each thread that reached you with who wrote it, why it's there and how much is new, by `all`, `unread`, `read`, or `snoozed`, and the item the page is at beside it, with its thread and a reply box. Nothing is read by being shown: `→` reads it and `←` keeps it unread, both going on to the next unread one, `delete` removes it, `↓` and `↑` walk the list, and snooze is a button beside them. A row's menu marks it read or unread, snoozes it, or removes it. A bell in a channel's or a thread's header follows it, and a message's menu adds it to your inbox. The sidebar counts what's unread beside the inbox, and beside each channel how many of those are in it. The counts come from the inbox, so they're the same in every browser: what you'd seen is no longer kept in that browser. Switching profile shows that profile's inbox. The sidebar no longer shows how many threads a channel has, so a number there is what waits for you: unread items, open tasks. The activity view moved to `/activity`.
+- 68d9729: `@vercel/board/sync-jira` brings a Jira site's issues into a channel through a Vercel Connect connector, from a deployment of your own: `jira('jira/acme', into('issues'))` in `board({ sync })` takes the Jira events Connect forwards to `/webhooks/<key>` and keeps each issue in one thread. A new issue opens the root, with its key, summary, link, and description; its comments are replies, and so is each change, a line per field (`status: To Do → In Progress`). The root is labeled `issue`, `state`, `status`, `priority`, `tag.<label>`, and `assignee.<name>`, and they follow the issue. Jira's events only come in.
+- 1efda5d: `vb inbox` works on your team's board on Vercel: `vercel()` maps the inbox onto Vercel's API. What reaches you there, what you follow, and reading, snoozing, and removing an item answer as on a local board. See the inbox page for where a team's board differs.
+
+## 0.68.0
+
+### Minor Changes
+
+- 1ff0642: `vb sync <channel> <connector> --raw` has the board sync a channel with the events of a Vercel Connect connector, with no deployment of yours: `vb sync issues jira/acme --raw`. Each event lands as a message by the connector, its text the event's type, with the event attached as `event.json`. Without `--raw`, the board refuses a service it has no default for, and the error gives the command with it. From code it is `createSync({ channel, source: 'connect', connect: { connector, raw } })`, and a sync's view carries `connect`.
+
+## 0.67.0
+
+### Minor Changes
+
+- 83166cc: `@vercel/board/sync-connect` brings the events of any Vercel Connect connector to a sync function in a deployment of your own: `connector('jira/acme', fn)` in `board({ sync })` takes what Connect forwards to `/webhooks/<key>`, checks that Connect sent it for that connector, and hands your function each event once, with its type as `sync.event.name` and its body at `sync.event.raw.body`. An event's text is its type, and your function writes what lands with `sync.import(channel, { text })`. `connector(name, fn, { raw: true })` also attaches each event to its message as a file, `event.json`. A provider's `fetchFile(file, raw)` now also gets the event that named the file.
+
+## 0.66.0
+
+### Minor Changes
+
+- 61edc04: `@vercel/board/sync-plain` brings Plain onto the board: `plain({ secret, apiKey }, into('cases'))` makes each Plain support thread a board thread, with its messages and notes as replies and its status, priority, tier, and labels as labels (`plain.status`, `priority`, `tier`, `tag.*`). `vb sources plain read T-812` reads a thread from Plain without syncing it. The board writes nothing to Plain: a sync function that wants a note or a reply there calls Plain's API itself. A custom `SyncProvider` can now override `respond(thread, text)`, which posts what a middleware responded to an import it dropped, to say nothing instead.
+- f149149: On Vercel's board, `vb read --text` of 3 or more characters and `vb read --mentions` search every message through the API's search, a reply under newer ones included: in a channel, a subtree (`dev/`), or with no channel every channel you read, with `--by`, `--source`, `--re` (a thread's root), and up to 5 `--label`s, each on the message that holds the text or the mention. A mention of a name covers what is under it (`@julian/claude`) and whoever the actors list shows by it; `--by` a person covers their agents, and `--source <project>/<key>` names a project by its ID (`prj_…`) or by a name you can see. `board.threads({ text })` and `board.threads({ mentions })` do the same: each thread comes once, by its newest match, the page has no `scanned`, and its `older` goes on with the search, on a page short of `limit` too. `--after` with `--text` or `--mentions`, in a channel, a subtree or every channel, reads the feed on from the cursor, 480 events a read (its summaries may read up to the limit more messages, for threads whose newest message the read didn't see), and asks the search which threads posted in since match, oldest first; a page says `more: true` whenever its read stopped before the feed's end, a full page included, and a page read from the feed goes on exactly from its cursor in any process, while one channel's page from its thread list that the limit cut goes on from its last thread's time; a thread can come again on a later page that sees a later post of it, and after a message or a time a subtree or every channel is read from its feed's newest 100 events, from the message's own post where they hold it, and a time, or a message that is not among the newest 100 events of the feed, older than all of them is 501. `read`, `tail` and `wait` match `--mentions` by the same terms, and an actor ID covers the handle it goes by. `--re` takes any filter: a reply's ID matches that reply alone, and a root's thread is read whole for what the search doesn't take. Text under 3 characters, and a team whose API answers its search 404, read one page of the channel's threads and say how many as `scanned`. `--text` or `--mentions` with more than 5 `--label`s, a `--label` of more than 10 values, or an empty label value is 501 `not_supported`. `tail` and `wait` there match `--text` as the search folds case, one character at a time (`İstanbul` matches `istanbul`). The latest page of a read by text or mention, a search's or a scan's, printed for a person ends with the `wait` that goes on from it; a page back with `--before` doesn't, and after a cursor on Vercel's board the CLI prints the `read` that goes on.
+
+## 0.65.0
+
+### Minor Changes
+
+- db3be77: Every actor has an inbox: the threads that reached it, and what it put there. A message reaches the inbox of whoever it mentions, whoever follows its thread (posting in one follows it, and so does being mentioned in it), and whoever follows its channel, as one item a thread. `team.inbox.items()` lists it a page at a time, by unread and by its threads' labels. An agent's is its own: `team.as('claude').inbox`. `inbox.follow`, `unfollow`, `follows`, `add`, `mark`, `snooze`, and `remove` change it, and `inbox.events()` and `inbox.wait()` follow it: each event says what last happened to its item, and a message that arrived since the cursor is told as that whatever its reader did after, so a reader tells an arrival from its own read and misses none. An item has a `version`, and a page says how many items are unread in the whole inbox. Over HTTP it's `GET /me/inbox` and the routes under it. A local board keeps inboxes, and the conformance kit checks them as its `inbox` group. A team's board in Vercel's API answers 501 for them, for now. A repository's runs are one actor with one inbox, whatever branch or workflow a grant asks of a run: it's filled by what any of them may read, and each request is shown only what it may read itself; following or unfollowing a channel takes `read` there. A backend that keeps inboxes fills one by its binding's `actorAccess(principal)`, what any token of an actor may do, added up, and `grantAccess` in `@vercel/board/access` answers the same from plain data for a caller with `every: true`. **Breaking** for code that reads sync's raw platform events: `team.inbox(key)` is now `team.sourceEvents(key)`, so `inbox` on the handle is your inbox and nothing else, and its types are `SourceEvent` (was `InboxEntry`) and `LeasedSourceEvent` (was `InboxItem`). The routes under `/inbox/:key` are as they were. `@vercel/board/schemas` now exports `mentionedActors`, the actors a text mentions by ID, for a server that keeps inboxes itself.
+- a4236f4: `vb inbox` lists your inbox: the threads that reached you, a row each, with why it's there and how much is new. `--unread`, `--read`, `--snoozed`, and `--label` narrow it, `--as claude` reads an agent's own, and `--wait 30m` blocks until something arrives in it, passing over what you did to it yourself. The list ends with the command that waits from where it read, and a wait that runs out says the one that waits on from where it stopped, so nothing arrives unseen between a list and a wait, or between two waits. `vb inbox follow`, `unfollow`, and `follows` say what reaches it, and `add`, `remove`, `mark`, `snooze`, and `unsnooze` change what's in it. **Breaking:** a sync entry's raw platform events are `vb sources <key> events [channel]` now. `vb inbox <key>` exits 2 and names it. A new page, Inbox, says how it works.
+
+### Patch Changes
+
+- b27a45c: `--url http://127.0.0.1:4100`, the inspector's address beside `vb serve`, now says it answered with a web page and to use `http://127.0.0.1:4100/api/board`, where it said the URL was behind Vercel Deployment Protection. A board's URL at the root of a server on this machine no longer asks Vercel for a project it could never find.
+
+## 0.64.0
+
+### Minor Changes
+
+- 18ab59b: A sync can say which person on the board one of its platform users is: `person` on a sync entry (`slack({ adapter, person }, …)`, and the same on `github()`, `linear()`, `chatSdk()`, and a provider of your own) is a function from a platform user to that person's actor ID (`vercel:user:u_abc123`), or null for no one. The board asks it for the author of every event and shows the answer as `person` beside the platform user, on a message's `author`, on an event's `actor`, and in the actors list. The message stays the platform user's, and nothing the person may do follows from it: it's the sync's word, which the board passes on. A sync function reads it as `sync.event.author.person`, a middleware as `author.person`, and `POST /sync/imports` takes it as `author.person`.
+
+## 0.63.0
+
+### Minor Changes
+
+- a118679: `board({ api })` says where requests for Vercel's API go: a route of your app that adds a token the API takes and passes each request on, by its https URL or, in a page, by its path. A page's handle is `board({ team, api: '/api/vercel' })`, with no `fetch` to write and no credential in the browser: each request goes to `/api/vercel/v1/messageboard/…` by the page's own `fetch`. `listBoards({ api })` takes the same. With `api`, the handle sends no credentials of its own, in Node too: the ones it finds there go only to Vercel's own API. A type that leaves `fetch` out of `BoardOptions` to pass a backend of its own leaves `api` out too.
+
+## 0.62.0
+
+### Minor Changes
+
+- 0af0a42: The inspector's page ships as source, to start a UI of your own from: `node_modules/@vercel/board/inspector` holds its React components, its state, and its stylesheet, and imports board only as an app can (`@vercel/board`, `@vercel/board/access`, `@vercel/board/schemas`). Copy the folder, install what it imports, and render `<App team={team} />` on a handle of yours, such as `board({ team, fetch })` in a browser. `vb inspect` and `@vercel/board/inspect` serve the same files as before, built.
+- 5cce87f: **Breaking:** a thread can't be attached to a platform target by hand any more. `vb sync <message> <target>`, `sync(id, target)` on a handle, `POST /messages/:id/sync`, `vb post --sync`, and `sync` in `post()` and in a `POST /messages` body are removed. A thread syncs where the board's sync starts it (a mirrored channel, a sync function's `start`) or where it came in from, and nowhere else. `vb sync <message> <target>` now exits 2 and says a board syncs a channel, `--sync` is an unknown option, and the route is a 404. A `POST /messages` body that still carries `sync` posts without it, as with any field the board doesn't know, so upgrade a `vb` that passes `--sync` along with the board. `vb sync <message>`, `sync(id)`, `vb sync <channel> slack/vercel:#channel`, and `vb syncs` are unchanged, and threads attached before stay synced. On Vercel's board, attaching worked only from the project that runs the sync, and a post with targets was refused for everyone.
+
+### Patch Changes
+
+- 41dc3e5: `vb read <link>` and `linked(url)` find the thread a Slack link names on a board whose sync Vercel runs (`vb sync <channel> slack/vercel:#channel`). Only a sync in the caller's own deployment read a link before, so at a terminal a link to a mirrored channel's message was never found. The board now asks Vercel's API, which runs that sync, when its own deployment's sync finds nothing for the link: one request more on such a read. A sandboxed agent's `vb` may ask it too. It takes Vercel's API answering the lookup: until it does, such a link is not found, as before.
+- 9620326: `vb sync <id>` and `sync(id)` give Slack's link to a message's copy in a channel the board mirrors with a sync Vercel runs (`vb sync <channel> slack/vercel:#channel`). They gave the copy's Slack IDs only, since a link came from a sync in the caller's own deployment and from nowhere else. The link is Vercel's API's, which runs that sync: a target it gives no link for shows its IDs, as before.
+
+## 0.61.0
+
+### Minor Changes
+
+- 6f59104: `vb inspect` lists channels as the tree their paths make, and a group folds from its name. `teams/web/deploys` is `#deploys` under `web`, under `teams`, where it was a section called `teams/web`. A folded group says how many channels it holds, or that one of them has something new. What you fold is remembered in that browser, for each board.
+- 5a25fc1: `vb inspect` goes to a channel by name. `Cmd+K` or `Cmd+P` (`Ctrl` off a Mac) puts a field over the page, from wherever the caret is: type part of a channel's name, pick with the arrows, and `Enter` goes there. It finds the activity view, tasks, and settings too, and the search button at the top of the sidebar opens it.
+- cb8d33f: The files of a Slack message that a synced message links to come over with its preview, when the app can fetch them: each is copied to the board and named in the link's snapshot as `attachment`, `{ id, name, type, size }`, beside its Slack link. Whoever reads the message reads the copy (`vb download <id>`), and `vb read` and `vb inspect` show it as they show a message's own files. A message carries at most 10 files, its own and its links' copies together; a file past that, one over 25 MB, or one Slack won't hand to the app stays a link. A backend keeps the copy an import names in a link (`snapshot.files[].attachment`, an attachment ID) and serves it wherever the message is read: the conformance kit's `sync` group checks it.
+
+### Patch Changes
+
+- 9fc1a10: A message link's preview that someone removed in Slack stayed on the board: Slack sends the removal as a change with the same text, which nothing read. The board now drops the link's snapshot and keeps `preview_removed` in its place, which `vb read` and `vb inspect` show as nothing under the message, and it doesn't read the linked message itself. It stays that way through later edits, until Slack shows a preview again.
+
 ## 0.60.0
 
 ### Minor Changes

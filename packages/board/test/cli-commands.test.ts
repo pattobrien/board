@@ -46,10 +46,10 @@ describe("the CLI's commands, as data", () => {
     // A bare --mentions means you: its value is optional.
     expect(read.stdout).toMatch(/\n  --mentions \[@handle\] +mentioning a handle/)
     expect(read.stdout).toContain("\nexamples:\n  list a channel's latest threads\n    board read dev\n")
-    // What Vercel's board refuses is said where it's offered: read's every channel and search filters, post's --sync, schedule's files.
-    expect(read.stdout).toContain("every channel without one, but not on Vercel's")
-    expect(read.stdout).toMatch(/repeated flags all must match\n  Vercel's board reads one channel or thread here, with only --re, --label, and\n  --after, or on a channel --mentions and --text, which look through one page of\n  its threads: it keeps no search index\n/)
-    expect((await capture(() => main(['post', '--help'], app))).stdout).toMatch(/--sync <target>\.\.\. +sync the new thread to a target too, e\.g\.\n +slack:#incidents \(not on Vercel's board yet\)\n/)
+    // What Vercel's board refuses is said where it's offered: read's every channel and search filters, schedule's files.
+    expect(read.stdout).toContain("every channel without one, on Vercel's")
+    expect(read.stdout).toContain("Vercel's board reads one channel or thread here")
+    expect(read.stdout.replace(/\s+/g, ' ')).toContain("--text of 3 or more characters and --mentions search a channel, a subtree, or every channel, with --by, --source, --re, and up to 5 --labels, and one channel with --after. Shorter --text, and either on a team without search, look through one page of a channel's threads")
     expect((await capture(() => main(['schedule', '--help'], app))).stdout).toMatch(/--attach <file>\.\.\. +attach a file to what it posts \(not on Vercel's board yet\)\n/)
     // Where they work, as on tail and wait, they say nothing of it.
     expect((await capture(() => main(['wait', '--help'], app))).stdout).not.toContain("Vercel's board")
@@ -78,7 +78,7 @@ describe("the CLI's commands, as data", () => {
       })
     // And what it goes by here, when it goes by another name, as without --help.
     expect((await capture(() => main(['search', '--help'], app))).stderr).toBe((await capture(() => main(['search'], app))).stderr)
-    expect((await capture(() => main(['search', '--help'], app))).stderr).toMatch(/^error: Unknown command search for vb\.\n\n {2}Search a channel's latest threads, a page at a time/)
+    expect((await capture(() => main(['search', '--help'], app))).stderr).toMatch(/^error: Unknown command search for vb\.\n\n {2}Search is a filter on read:\n {4}vb read <CHANNEL> --text <PHRASE>\n/)
     // With no word, or `help` alone, it's the list of every command.
     for (const argv of [['--help'], ['help']]) expect((await capture(() => main(argv, app))).stdout, argv.join(' ')).toMatch(/^board \S+: /)
   })
@@ -121,6 +121,25 @@ describe("the CLI's commands, as data", () => {
         const named = path.map((command, at) => (at === 0 ? commands : (path[0]!.subcommands ?? [])).find((own) => own.aliases?.includes(command.name)) ?? command)
         expect(shown.stdout.split('\n')[0], example.value).toBe(`usage: board ${usage(named)}${shown.stdout.split('\n')[0]!.endsWith(' [options]') ? ' [options]' : ''}`)
       }
+  })
+
+  it("writes every example with each command's own name, never an alias, as the Vercel CLI asks of the examples it lists", () => {
+    for (const command of [...commands, ...Object.values(local).map((own) => own.spec)]) {
+      const subcommands = command.subcommands ?? []
+      for (const example of [command, ...subcommands].flatMap((own) => own.examples)) {
+        const argv = words(example.value)
+        expect(argv[0], example.value).toBe(command.name)
+        // The first word that names a subcommand, by its name or an alias: its arguments can come before it (sources slack read).
+        const named = argv.slice(1).find((word) => subcommands.some((sub) => sub.name === word || sub.aliases?.includes(word)))
+        if (named !== undefined) expect(subcommands.map((sub) => sub.name), example.value).toContain(named)
+      }
+    }
+  })
+
+  it('gives --since and --until a time, with -s and -u, as the Vercel CLI asks of every command it runs', () => {
+    const ranges = every.flatMap((path) => path.at(-1)!.options.filter((option) => ['since', 'until'].includes(option.name)).map((option) => ({ at: `${path.map((command) => command.name).join(' ')} --${option.name}`, option })))
+    expect(ranges.map(({ at }) => at)).toEqual(expect.arrayContaining(['schedule --until', 'inbox snooze --until']))
+    for (const { at, option } of ranges) expect({ type: option.type, short: option.short, value: option.value }, at).toEqual({ type: 'string', short: option.name[0], value: 'time' })
   })
 
   it('takes rm for every remove and delete, and del for a delete too, as the Vercel CLI does for every command it runs', async () => {

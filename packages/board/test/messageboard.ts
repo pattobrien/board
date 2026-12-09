@@ -8,7 +8,10 @@ import { importedHandle, userIdOf } from '../src/contract/profiles.ts'
 import { parseProfileHeader } from '../src/contract/profile-header.ts'
 import { compileAccess, parseCan } from '../src/server/access.ts'
 import { findBlocks } from '../src/contract/blocks.ts'
+import { mentionedActors } from '../src/contract/mentions.ts'
 import { checkValue } from '../src/contract/data-values.ts'
+import { matchesText } from '../src/server/text-fold.ts'
+import { mentionsIn } from '../src/contract/mentions.ts'
 
 type Principal =
   | { type: 'user'; userId: string }
@@ -17,6 +20,11 @@ type Principal =
   | { type: 'github'; repositoryId: string; repository: string }
   | { type: 'oidc'; issuer: string; subject: string }
   | { type: 'external'; id: string; syncKey: string }
+
+/** Who the sync Vercel runs for a board itself is: a project of Vercel's own, on every board. */
+const OWN_SYNC = { type: 'project', projectId: 'board-sync', environment: 'production' } as const satisfies Principal
+/** That sync, as a test's caller: what it writes is what Vercel's API finds a link's message in. */
+export const VERCELS_SYNC = 'project:board-sync:production'
 type Actor = {
   id: string
   principal: Principal
@@ -58,6 +66,7 @@ type ManagedSync = {
   channelId: string
   source: string
   slack?: { app: string; workspaceId: string; channelId: string; name?: string }
+  connect?: { id: string; connector: string; service: string; raw?: true }
   state: 'pending' | 'active' | 'paused'
   reason?: string
   createdBy: string
@@ -125,10 +134,14 @@ type ActorView = {
   avatar?: string
   via?: { name: string | null; environment: string }
   platform?: string
+  /** The person a platform user is, as the sync that imported them said at their last import. */
+  person?: string
   lastSeenAt: number
 }
 
 const EMOJI = /^[a-z0-9_+-]{1,64}$/
+/** A person, by the actor ID the API gives one of Vercel's users. */
+const PERSON = /^vercel:user:[A-Za-z0-9_-]{1,128}$/
 const CHANNEL = /^[a-z0-9_-]+(\/[a-z0-9_-]+)*$/
 const MESSAGE_ID = /^msg_([0-9a-f-]{36})_(\d+)$/
 
@@ -190,9 +203,10 @@ const owns = (actor: Actor, by: Actor) => samePrincipal(by.principal, actor.prin
 
 /**
  * Who a request is: its bearer names a principal, or is a credential `tokens` maps to one. Its
- * profile is what `x-board-profile` names, with `x-board-avatar` and `x-board-session` beside it, as
- * Vercel's API reads them today; `protocol` reads them as board's protocol has it: the profile and
- * its avatar in one structured `x-board-profile`, and the other two ignored.
+ * profile is what `x-board-profile` names, as board's protocol has it, with its avatar. As Vercel's
+ * API does for the clients that send them, it also reads an avatar from `x-board-avatar` where the
+ * profile's header names none, and a session from `x-board-session`; `protocol` ignores those two,
+ * as board's protocol does.
  */
 function actorOf(request: Request, tokens: Record<string, string> = {}, protocol = false, repositories: Record<string, string> = REPOSITORIES): Actor {
   const bearer = request.headers.get('authorization')?.replace(/^Bearer /, '') ?? ''
@@ -223,14 +237,14 @@ function actorOf(request: Request, tokens: Record<string, string> = {}, protocol
     // What released clients still send, read by nothing: an avatar comes with a profile's header, and no session is kept.
     avatar = undefined
     session = undefined
-    const header = request.headers.get('x-board-profile')
-    if (header !== null) {
-      try {
-        const parsed = parseProfileHeader(header)
-        ;({ name, avatar } = { name: parsed.name, avatar: parsed.avatar ?? undefined })
-      } catch (error) {
-        throw new Refused(400, 'invalid_profile', (error as Error).message)
-      }
+  }
+  // A value with no `;` and no quote is the name, as the API read it before it took the avatar there.
+  if (name !== undefined && (protocol || /[;"]/.test(name))) {
+    try {
+      const parsed = parseProfileHeader(name)
+      ;({ name, avatar } = { name: parsed.name, avatar: parsed.avatar ?? avatar })
+    } catch (error) {
+      throw new Refused(400, 'invalid_profile', (error as Error).message)
     }
   }
   // A proxy that holds the credential narrows it.
@@ -284,11 +298,22 @@ function viewOf(names: Pick<Shared, 'accounts' | 'directory' | 'projectIdHandles
 }
 
 /** The team's people, by user ID, with their emails, and its projects and the repositories GitHub knows: what grants name. */
-type Directory = { members: Record<string, string>; roles: Record<string, Role>; projects: Record<string, string>; repositories: Record<string, string>; apps: Record<string, string> }
+type Directory = {
+  members: Record<string, string>
+  roles: Record<string, Role>
+  projects: Record<string, string>
+  repositories: Record<string, string>
+  apps: Record<string, string>
+  connectors: Record<string, Connector>
+}
+/** One of the team's Vercel Connect connectors: its name there, and the service it connects. */
+type Connector = { uid: string; service: string }
 const MEMBERS: Record<string, string> = { u_jb: 'julian@acme.com', u_ada: 'ada@acme.com', u_bob: 'bob@acme.com', u_val: 'val@acme.com' }
 const ROLES: Record<string, Role> = { u_jb: 'owner', u_val: 'viewer' }
 const PROJECTS: Record<string, string> = { prj_board: 'board', prj_pong: 'pong', prj_web: 'web', prj_sec: 'sec' }
 const REPOSITORIES: Record<string, string> = { 'acme/web': '700001', 'acme/api': '700002' }
+/** The team's Vercel Connect connectors, by ID. */
+const CONNECTORS: Record<string, Connector> = { scl_jira1: { uid: 'jira/acme', service: 'jira' } }
 /** Apps installed on the team, by client ID, with their slugs. */
 const APPS: Record<string, string> = { oac_1: 'ship', oac_2: 'deploy' }
 
@@ -346,6 +371,13 @@ type Shared = {
   projectIdHandles: boolean
   unscopedSync: boolean
   tasks: boolean
+  /** False for an API without search, or a team it isn't turned on for: `POST /search` is 404 there, as any route it doesn't have is. */
+  search: boolean
+  /** Messages the search doesn't have yet, by ID, as Vercel's index trails its table: a test adds one, and deletes it once the index has caught up. */
+  unindexed: Set<string>
+  /** Messages a feed read with `include=message` leaves out, as Vercel's API does for one it can't show the caller now: a test adds one. */
+  unshown: Set<string>
+  boardFeedNarrowed: boolean
   /** A schema the team has, by its ID: a built-in, or one it registered. */
   schemaOf: (id: string) => Record<string, unknown> | undefined
 }
@@ -386,6 +418,9 @@ function fakeBoard(shared: Shared, boardId: string) {
   const feeds = new Map<string, Change[]>()
   /** Every channel's changes in the order they were made: the board's own feed. */
   const log: Change[] = []
+  /** How many of each channel's oldest events, and of the board's, have expired. */
+  const expired = new Map<string, number>()
+  let expiredLog = 0
   /** How many changes in each channel could have made a task claimable: what wakes a claim-next that waits there. */
   const wakes = new Map<string, number>()
   const actors = new Map<string, ActorView>()
@@ -417,6 +452,8 @@ function fakeBoard(shared: Shared, boardId: string) {
   const scopeOf = (principal: Principal) => (shared.boardWideKeys || principal.type !== 'project' ? '' : principal.projectId)
   /** What a binding says of whose it is: its project, unless keys are the board's. */
   const projectOf = (principal: Principal) => (scopeOf(principal) ? { projectId: scopeOf(principal) } : {})
+  /** The biggest `raw` Vercel's API keeps with an inbox event. */
+  const INBOX_RAW_MAX_BYTES = 256 * 1024
   type InboxEntry = { id: string; eventId: string; thread: string; event?: unknown; raw?: unknown; pushedAt: number; attempts: number; lease?: string; leaseUntil?: number; retryAt?: number; done?: boolean }
   const inboxes = new Map<string, InboxEntry[]>()
 
@@ -457,7 +494,7 @@ function fakeBoard(shared: Shared, boardId: string) {
 
   /** A change as a read of a feed answers it: under its own cursor, with its message as it is now when asked for. */
   function changeShown(url: URL, change: Change, cursor: string) {
-    const message = url.searchParams.get('include') === 'message' && change.messageId ? messageNamed(change.messageId) : undefined
+    const message = url.searchParams.get('include') === 'message' && change.messageId && !shared.unshown.has(change.messageId) ? messageNamed(change.messageId) : undefined
     return { ...change, channel: channelNameOf(change), cursor, ...(message ? { currentMessage: show(message) } : {}) }
   }
 
@@ -467,26 +504,28 @@ function fakeBoard(shared: Shared, boardId: string) {
    * through one poll's worth of the feed, which may show none of it, and a wait holds through changes outside the tree.
    */
   async function boardChanges(url: URL, actor: Actor, tree: string | null, last: number | null) {
-    if (!(actor.can === undefined || compileAccess(actor.can as Parameters<typeof compileAccess>[0]).readsAll) || !channels.every((channel) => mayRead(actor, channel.id)))
+    const readsAll = (actor.can === undefined || compileAccess(actor.can as Parameters<typeof compileAccess>[0]).readsAll) && channels.every((channel) => mayRead(actor, channel.id))
+    if (!readsAll && !shared.boardFeedNarrowed)
       throw new Refused(403, 'feed_needs_every_channel', "You can't read every channel of this board, so you can't read its feed across channels: read a channel's.")
     shared.feedReads++
     const scope = tree === null ? 'board' : `tree${createHash('sha256').update(tree).digest('hex').slice(0, 8)}`
     const at = (position: number) => `c1.${position}.${scope}`
     const cursor = url.searchParams.get('cursor')
     if (cursor !== null && url.searchParams.get('from') !== null) throw new Refused(400, 'invalid_cursor')
-    let from = url.searchParams.get('from') === 'latest' ? log.length : 0
+    let from = url.searchParams.get('from') === 'latest' ? log.length : expiredLog
     if (cursor !== null) {
       const found = /^c1\.(\d+)\.(.+)$/.exec(cursor)
       if (!found || Number(found[1]) > log.length) throw new Refused(400, 'invalid_cursor')
       if (found[2] !== scope) throw new Refused(400, 'invalid_cursor', "Cursor belongs to another feed: a channel's, or the board's read with another `channel`.")
       from = Number(found[1])
+      if (from < expiredLog) throw new Refused(410, 'cursor_expired', 'Events after this cursor have expired. List the current state, then read from `from=latest`.')
     }
     const within = (change: Change) => {
       const name = channels.find((channel) => channel.id === change.channelId)?.name ?? ''
-      return tree === null || name === tree.slice(0, -1) || name.startsWith(tree)
+      return (tree === null || name === tree.slice(0, -1) || name.startsWith(tree)) && mayRead(actor, change.channelId as string)
     }
     if (last !== null) {
-      const start = Math.max(0, log.length - FEED_LOOKBACK)
+      const start = Math.max(expiredLog, log.length - FEED_LOOKBACK)
       const newest = log.slice(start).flatMap((change, i) => (within(change) ? [changeShown(url, change, at(start + i + 1))] : []))
       return { events: newest.slice(-last), cursor: at(log.length), caughtUp: true }
     }
@@ -498,7 +537,7 @@ function fakeBoard(shared: Shared, boardId: string) {
     const taken = log.slice(from, from + shared.feedStretch)
     const events = taken.flatMap((change, i) => {
       if (!within(change)) return []
-      const message = include && change.messageId ? messageNamed(change.messageId) : undefined
+      const message = include && change.messageId && !shared.unshown.has(change.messageId) ? messageNamed(change.messageId) : undefined
       return [{ ...change, channel: channelNameOf(change), cursor: at(from + i + 1), ...(message ? { currentMessage: show(message) } : {}) }]
     })
     return { events, cursor: at(from + taken.length), caughtUp: from + taken.length >= log.length }
@@ -607,7 +646,7 @@ function fakeBoard(shared: Shared, boardId: string) {
         (filter.channelTree !== undefined && (channel.name === filter.channelTree || channel.name.startsWith(`${filter.channelTree}/`)))) &&
       (filter.threadId === undefined || filter.threadId === message.threadId) &&
       (filter.authors === undefined || filter.authors.includes(message.createdBy.id) || filter.authors.includes(principalId(message.createdBy.principal))) &&
-      (filter.text === undefined || message.text.toLowerCase().includes(filter.text.toLowerCase())) &&
+      (filter.text === undefined || matchesText(message.text, filter.text)) &&
       [after, before].some((root) => (filter.labels ?? []).every((label) => hasLabel(message.labels, label) || hasLabel(root, label)))
     // A sync gets every message change on the board as a match of its watcher `@sync`, and no task's.
     if (!ofTask)
@@ -735,7 +774,335 @@ function fakeBoard(shared: Shared, boardId: string) {
     thread.lastMessage = { id: message.id, sequence, createdAt, createdBy: actor }
     if (body.clientId) posts.set(`${principalId(actor.principal)}|${body.clientId}`, message.id)
     message.feedSequence = emit(thread.channelId, { type: 'message.posted', threadId: thread.id, message: sequence, messageId: message.id, revision: 1 }, actor)
+    arrived(thread, message)
     return message
+  }
+
+  // ── Readers' inboxes, as Vercel's API keeps them: one for each actor, a principal's own and each of its profiles', with its own order. ──
+  type InboxItem = { actor: string; threadId: string; messageId?: string; reasons: string[]; read: number; unread: number[]; snoozedUntil?: number; at: number; order: number; version: number; change: string; came?: { sequence: number; change: string } }
+  type InboxChange = { sequence: number; actor: string; threadId: string; messageId?: string; channelId: string; removed?: true }
+  type Toggle = { at: number; on: boolean; posted?: true; mentioned?: true }
+  const INBOX_REASONS = ['mention', 'thread', 'channel', 'added']
+  const readers = new Map<string, { sequence: number; items: Map<string, InboxItem>; changes: InboxChange[] }>()
+  /** Who follows each thread: every time they posted their way in, were mentioned in it, asked, or left, at the thread's sequence then. */
+  const threadFollows = new Map<string, Map<string, { toggles: Toggle[]; listedAt?: number }>>()
+  /** Who follows each channel by a name, `www/` for a subtree, and since when. */
+  const channelFollows = new Map<string, Map<string, number>>()
+  const principalOfId = (actorId: string) => actorId.split('+')[0]!
+  const readerOf = (actorId: string) => {
+    if (!readers.has(actorId)) readers.set(actorId, { sequence: 0, items: new Map(), changes: [] })
+    return readers.get(actorId)!
+  }
+  const itemKey = (ref: { actor: string; threadId: string; messageId?: string }) => `${ref.actor}|${ref.threadId}|${ref.messageId ?? ''}`
+  /**
+   * Every change takes its inbox's next sequence, which is what a cursor counts, and says what happened to the item, which is then a version newer.
+   * `came` is for what its reader didn't do, a message arriving or a snooze's time running out: the item keeps the last of those and where it stands.
+   */
+  function inboxChanged(item: InboxItem, change: string, { removed = false, came = false }: { removed?: boolean; came?: boolean } = {}): number {
+    const reader = readerOf(item.actor)
+    reader.sequence++
+    // An item's version is its inbox's sequence at its last change, so a removal's is above it and one that's back is above that.
+    item.version = reader.sequence
+    item.change = change
+    if (came) item.came = { sequence: reader.sequence, change }
+    reader.changes.push({ sequence: reader.sequence, actor: item.actor, threadId: item.threadId, ...(item.messageId ? { messageId: item.messageId } : {}), channelId: threads.get(item.threadId)?.channelId ?? '', ...(removed ? { removed: true as const } : {}) })
+    return reader.sequence
+  }
+  const followsThread = (toggles: Toggle[], sequence = Number.POSITIVE_INFINITY) => {
+    const last = toggles.findLast((toggle) => toggle.at < sequence)
+    return !last?.on ? undefined : last.posted ? ('posted' as const) : last.mentioned ? ('mentioned' as const) : ('asked' as const)
+  }
+  /** The reader an ID names, as the grants match one: a person, a deployment, or an app. A workload's grants match claims only its token carries. */
+  const readerNamed = (actorId: string): Who | null => {
+    const [issuer, kind, ...rest] = principalOfId(actorId).split(':')
+    if (issuer !== 'vercel' || rest.some((part) => !part)) return null
+    if (kind === 'user' && rest.length === 1) return { kind: 'user', userId: rest[0]! }
+    if (kind === 'app' && rest.length === 1) return { kind: 'app', clientId: rest[0]! }
+    if (kind === 'project' && rest.length === 2) return { kind: 'project', projectId: rest[0]!, environment: rest[1]! }
+    return null
+  }
+  /** Whether the board's grants let the reader an ID names read a channel now. */
+  function grantsLetRead(actorId: string, channelName: string): boolean {
+    const who = readerNamed(actorId)
+    if (!who) return false
+    const can = access.within(who, { '*': ['read'] })
+    const parts = channelName.split('/')
+    const pattern = [channelName, ...parts.map((_, i) => `${parts.slice(0, parts.length - i).join('/')}/`), '*'].find((candidate) => Object.hasOwn(can, candidate))
+    return pattern !== undefined && can[pattern]!.includes('read')
+  }
+  /** What `subscriber-messageboard-changes` asks for each posted message: its author follows the thread, it reaches who it mentions and who follows its thread or its channel, and whoever it mentions follows the thread from it on. */
+  function arrived(thread: Thread, message: Message) {
+    const author = message.createdBy.id
+    const hasInbox = (actorId: string) => !actorId.slice(principalOfId(actorId).length + 1).includes(':')
+    if (hasInbox(author) && message.createdBy.principal.type !== 'external') {
+      const mine = threadFollows.get(thread.id) ?? new Map<string, { toggles: Toggle[]; listedAt?: number }>()
+      threadFollows.set(thread.id, mine)
+      const follow = mine.get(author) ?? { toggles: [] }
+      mine.set(author, follow)
+      if (!followsThread(follow.toggles, message.sequence + 1)) {
+        follow.toggles.push({ at: message.sequence, on: true, posted: true })
+        follow.listedAt ??= now()
+      }
+      const own = readerOf(author).items.get(itemKey({ actor: author, threadId: thread.id }))
+      if (own && own.read < message.sequence) {
+        own.read = message.sequence
+        own.unread = own.unread.filter((sequence) => sequence > message.sequence)
+        inboxChanged(own, 'read')
+      }
+    }
+    const channel = channels.find((c) => c.id === thread.channelId)?.name ?? ''
+    const reach = new Map<string, Set<string>>()
+    const reaches = (actorId: string, reason: string) => {
+      if (actorId === author || !hasInbox(actorId)) return
+      if (message.noSync && !actorId.includes('+')) return
+      reach.set(actorId, (reach.get(actorId) ?? new Set()).add(reason))
+    }
+    // A mention reaches an actor the board has met, or a principal by its own ID.
+    for (const mentioned of mentionedActors(message.text)) if (actors.has(mentioned) || !mentioned.includes('+')) reaches(mentioned, 'mention')
+    for (const [actorId, { toggles }] of threadFollows.get(thread.id) ?? []) if (followsThread(toggles, message.sequence)) reaches(actorId, 'thread')
+    const parts = channel.split('/')
+    for (const name of [channel, ...parts.map((_, i) => `${parts.slice(0, i + 1).join('/')}/`)])
+      for (const [actorId, since] of channelFollows.get(name) ?? []) if (since < message.createdAt) reaches(actorId, 'channel')
+    for (const [actorId, reasons] of reach) {
+      if (!grantsLetRead(actorId, channel)) continue
+      const reader = readerOf(actorId)
+      const key = itemKey({ actor: actorId, threadId: thread.id })
+      const item = reader.items.get(key) ?? { actor: actorId, threadId: thread.id, reasons: [], read: message.sequence - 1, unread: [], at: message.createdAt, order: 0, version: 0, change: 'arrived' }
+      reader.items.set(key, item)
+      item.reasons = INBOX_REASONS.filter((reason) => item.reasons.includes(reason) || reasons.has(reason))
+      if (message.sequence > item.read && !item.unread.includes(message.sequence)) item.unread = [...item.unread, message.sequence].sort((a, b) => a - b).slice(-1000)
+      delete item.snoozedUntil
+      item.at = message.createdAt
+      item.order = inboxChanged(item, 'arrived', { came: true })
+      // A mention that reached its reader follows the thread for them, as their own post would.
+      if (reasons.has('mention')) {
+        const followers = threadFollows.get(thread.id) ?? new Map<string, { toggles: Toggle[]; listedAt?: number }>()
+        threadFollows.set(thread.id, followers)
+        const follow = followers.get(actorId) ?? { toggles: [] }
+        followers.set(actorId, follow)
+        if (!followsThread(follow.toggles, message.sequence + 1)) {
+          follow.toggles.push({ at: message.sequence, on: true, mentioned: true })
+          follow.listedAt ??= now()
+        }
+      }
+    }
+  }
+
+  /** The channel a follow names: `www` for `www/`, it and every channel under it. */
+  const followedChannel = (followed: string) => (followed.endsWith('/') ? followed.slice(0, -1) : followed)
+  /** `/me/inbox…`: the caller's inbox, what changed in it, and what they follow. */
+  async function inboxRoute(method: string, rest: string, url: URL, body: Record<string, any>, actor: Actor, signal?: AbortSignal): Promise<unknown> {
+    const me = actor.id
+    const reader = readerOf(me)
+    const flag = (name: string) => url.searchParams.get(name) === 'true'
+    const snoozed = (item: InboxItem) => item.snoozedUntil !== undefined && item.snoozedUntil > now()
+    /** Nothing times a snooze: a request of its reader's ends the ones whose time has come, the soonest first. Each is back on top, told as `woke`. */
+    const wake = () => {
+      const at = now()
+      const due = [...reader.items.values()].filter((item) => item.snoozedUntil !== undefined && item.snoozedUntil <= at)
+      for (const item of due.sort((a, b) => a.snoozedUntil! - b.snoozedUntil!)) {
+        delete item.snoozedUntil
+        item.at = at
+        item.order = inboxChanged(item, 'woke', { came: true })
+      }
+    }
+    wake()
+    const readable = (threadId: string) => {
+      const thread = threads.get(threadId)
+      return thread !== undefined && may(actor, 'read', thread.channelId)
+    }
+    const view = (item: InboxItem) => {
+      const thread = threads.get(item.threadId)!
+      const message = item.messageId ? messageNamed(item.messageId) : undefined
+      return {
+        threadId: item.threadId,
+        ...(item.messageId ? { messageId: item.messageId } : {}),
+        reader: item.actor,
+        reasons: item.reasons,
+        unread: item.unread.length,
+        ...(item.unread[0] === undefined ? {} : { unreadFrom: `msg_${item.threadId.slice('thr_'.length)}_${item.unread[0]}` }),
+        ...(snoozed(item) ? { snoozedUntil: item.snoozedUntil } : {}),
+        at: item.at,
+        version: item.version,
+        thread: { ...showThread(thread), rootMessage: show(thread.messages[0]!), ...(thread.messageCount > 1 ? { latestMessage: show(thread.messages.at(-1)!) } : {}) },
+        ...(message ? { message: show(message) } : {}),
+      }
+    }
+    const position = (cursor: string | null) => {
+      if (cursor === null) return undefined
+      if (!/^(0|[1-9][0-9]{0,15})$/.test(cursor)) throw new Refused(400, 'invalid_cursor')
+      return Number(cursor)
+    }
+    /** The message a route's path names, to a caller who may read it: to anyone else it isn't there. */
+    const named = (id: string) => {
+      const message = messageNamed(decodeURIComponent(id))
+      if (!message || !readable(message.threadId)) throw new Refused(404, 'message_not_found')
+      return message
+    }
+    /** The item a message names: its own, when it was added by itself, and its thread's otherwise. */
+    const itemOf = (message: Message) => reader.items.get(itemKey({ actor: me, threadId: message.threadId, messageId: message.id })) ?? reader.items.get(itemKey({ actor: me, threadId: message.threadId }))
+    const notInInbox = (message: Message) => new Refused(404, 'not_in_inbox', `${message.id} isn't in your inbox.`)
+
+    if (method === 'GET' && rest === '/me/inbox') {
+      if (flag('unread') && flag('read')) throw bad('`unread` and `read` contradict each other: pass one.')
+      const limit = Number(url.searchParams.get('limit') ?? 50)
+      const before = position(url.searchParams.get('before'))
+      const labels = url.searchParams.getAll('label')
+      const listed = [...reader.items.values()]
+        .filter((item) => readable(item.threadId) && (before === undefined || item.order < before))
+        .filter((item) => snoozed(item) === flag('snoozed'))
+        .filter((item) => (!flag('unread') || item.unread.length > 0) && (!flag('read') || item.unread.length === 0))
+        .filter((item) => !item.messageId || messageNamed(item.messageId)?.deletedAt === undefined)
+        .filter((item) =>
+          labels.every((label) => {
+            const at = label.indexOf('=')
+            const value = rootLabels(threads.get(item.threadId)!)[at === -1 ? label : label.slice(0, at)]
+            return value !== undefined && (at === -1 || label.slice(at + 1).split('|').includes(value))
+          }),
+        )
+        .sort((a, b) => b.order - a.order)
+      const shown = listed.slice(0, limit)
+      // How many of the inbox's items have something unread, the snoozed ones aside, whatever this page holds.
+      const unread = [...reader.items.values()].filter((item) => !snoozed(item) && item.unread.length > 0).length
+      return { items: shown.map(view), cursor: String(reader.sequence), older: listed.length > limit ? String(shown.at(-1)!.order) : null, unread }
+    }
+    if (method === 'GET' && rest === '/me/inbox/events') {
+      const after = position(url.searchParams.get('after')) ?? reader.sequence
+      const wait = Number(url.searchParams.get('wait') ?? 0)
+      // The API holds one read for 25 seconds at most, and refuses a longer one.
+      if (!(wait >= 0 && wait <= 25)) throw new Refused(400, 'invalid_request', 'wait must be <= 25')
+      const until = Date.now() + wait * 1000
+      const since = () => reader.changes.filter((change) => change.sequence > after)
+      while (since().length === 0 && Date.now() < until && !signal?.aborted) {
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        // A read that waits ends a snooze when its time comes, and answers it.
+        wake()
+      }
+      // The last change to each item says what it is now.
+      const latest = new Map<string, InboxChange>()
+      for (const change of since()) {
+        latest.delete(itemKey(change))
+        latest.set(itemKey(change), change)
+      }
+      // One a message arrived in after the cursor, or whose snooze ran out, is told as that and where that stands, whatever its reader did to it since.
+      const events = [...latest.values()]
+        .flatMap((change): { at: number; event: unknown }[] => {
+          if (change.removed)
+            return may(actor, 'read', change.channelId)
+              ? [{ at: change.sequence, event: { type: 'inbox.removed', cursor: String(change.sequence), version: change.sequence, threadId: change.threadId, ...(change.messageId ? { messageId: change.messageId } : {}), reader: change.actor } }]
+              : []
+          const item = readerOf(change.actor).items.get(itemKey(change))
+          if (!item || !readable(item.threadId)) return []
+          const came = item.came && item.came.sequence > after ? item.came : undefined
+          const at = came?.sequence ?? change.sequence
+          return [{ at, event: { type: 'inbox.item', cursor: String(at), change: came?.change ?? item.change, item: view(item) } }]
+        })
+        .sort((a, b) => a.at - b.at)
+        .map(({ event }) => event)
+      return { events, cursor: String(since().at(-1)?.sequence ?? after) }
+    }
+    if (method === 'GET' && rest === '/me/inbox/follows') {
+      const limit = Number(url.searchParams.get('limit') ?? 50)
+      const from = Number(url.searchParams.get('cursor') ?? 0)
+      const all = [
+        ...[...channelFollows].flatMap(([channel, by]) => (by.has(me) && mayIn(actor, 'read', followedChannel(channel)) ? [{ channel, by: 'asked' as const, at: by.get(me)! }] : [])).sort((a, b) => (a.channel < b.channel ? -1 : 1)),
+        ...[...threadFollows]
+          .flatMap(([threadId, by]) => {
+            const follow = by.get(me)
+            const how = follow && followsThread(follow.toggles)
+            return how && readable(threadId) ? [{ threadId, by: how, at: follow.listedAt ?? 0 }] : []
+          })
+          .sort((a, b) => b.at - a.at),
+      ]
+      return { follows: all.slice(from, from + limit), cursor: all.length > from + limit ? String(from + limit) : null }
+    }
+    let found: RegExpExecArray | null
+    if (method === 'POST' && (found = /^\/me\/inbox\/items\/([^/]+)(\/remove|\/read|\/snooze)?$/.exec(rest))) {
+      const message = named(found[1]!)
+      const thread = threads.get(message.threadId)!
+      if (found[2] === undefined) {
+        // A thread by its first message; a reply is itself. A first message is never an item by itself.
+        const itself = message.sequence > 1
+        if (itself && message.deletedAt !== undefined) throw new Refused(404, 'message_not_found')
+        const ref = { actor: me, threadId: thread.id, ...(itself ? { messageId: message.id } : {}) }
+        const existing = reader.items.get(itemKey(ref))
+        if (existing) {
+          if (!existing.reasons.includes('added')) {
+            existing.reasons = INBOX_REASONS.filter((reason) => existing.reasons.includes(reason) || reason === 'added')
+            inboxChanged(existing, 'added')
+          }
+          return { item: view(existing) }
+        }
+        const last = itself ? message.sequence : thread.messageCount
+        const item: InboxItem = { ...ref, reasons: ['added'], read: last - 1, unread: [last], at: now(), order: 0, version: 0, change: 'added' }
+        reader.items.set(itemKey(ref), item)
+        item.order = inboxChanged(item, 'added')
+        return { item: view(item) }
+      }
+      const item = itemOf(message)
+      if (found[2] === '/remove') {
+        if (!item) return { removed: false }
+        reader.items.delete(itemKey(item))
+        inboxChanged(item, 'removed', { removed: true })
+        return { removed: true }
+      }
+      if (!item) throw notInInbox(message)
+      if (found[2] === '/read') {
+        if (body.unread === true) {
+          // What others wrote from there on, never the reader's own or a deleted one, and a kept one only for an agent.
+          const since = item.messageId ? [] : thread.messages.filter((m) => m.sequence >= message.sequence && m.createdBy.id !== me && m.deletedAt === undefined && (me.includes('+') || !m.noSync)).map((m) => m.sequence)
+          item.read = message.sequence - 1
+          item.unread = since.length > 0 ? since.slice(-1000) : [message.sequence]
+        } else {
+          const through = !item.messageId && message.sequence === 1 ? thread.messageCount : message.sequence
+          if (through > item.read) {
+            item.read = through
+            item.unread = item.unread.filter((sequence) => sequence > through)
+          }
+        }
+        inboxChanged(item, body.unread === true ? 'unread' : 'read')
+        return { item: view(item) }
+      }
+      if (body.until !== null && !(typeof body.until === 'number' && body.until > now())) throw bad('A snooze ends later than now.')
+      if (body.until === null) delete item.snoozedUntil
+      else item.snoozedUntil = body.until
+      inboxChanged(item, body.until === null ? 'woke' : 'snoozed')
+      return { item: view(item) }
+    }
+    if (method === 'POST' && (found = /^\/me\/inbox\/follows\/channels(\/remove)?$/.exec(rest))) {
+      const channel = body.channel
+      if (typeof channel !== 'string' || !/^[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)*\/?$/.test(channel)) throw new Refused(400, 'invalid_channel')
+      // A channel is a request's to follow and to stop following where it may read it, `www` for `www/`, whether a channel has that name or not.
+      if (!mayIn(actor, 'read', followedChannel(channel))) throw new Refused(403, 'forbidden', `You can't read \`${followedChannel(channel)}\`.`)
+      const by = channelFollows.get(channel) ?? new Map<string, number>()
+      channelFollows.set(channel, by)
+      if (found[1]) return { unfollowed: by.delete(me) }
+      if (!by.has(me)) {
+        by.set(me, now())
+      }
+      return { follow: { channel, by: 'asked', at: by.get(me)! } }
+    }
+    if (method === 'POST' && (found = /^\/me\/inbox\/follows\/threads\/([^/]+)(\/remove)?$/.exec(rest))) {
+      const thread = threads.get(named(found[1]!).threadId)!
+      const by = threadFollows.get(thread.id) ?? new Map<string, { toggles: Toggle[]; listedAt?: number }>()
+      threadFollows.set(thread.id, by)
+      const follow = by.get(me) ?? { toggles: [] }
+      by.set(me, follow)
+      const how = followsThread(follow.toggles)
+      const at = Math.max(thread.messageCount, follow.toggles.at(-1)?.at ?? 0)
+      if (found[2]) {
+        if (!how) return { unfollowed: false }
+        follow.toggles.push({ at, on: false })
+        delete follow.listedAt
+        return { unfollowed: true }
+      }
+      if (!how) {
+        follow.toggles.push({ at, on: true })
+        follow.listedAt = now()
+      }
+      return { follow: { threadId: thread.id, by: how ?? 'asked', at: follow.listedAt ?? now() } }
+    }
+    throw new Refused(404, 'not_found')
   }
 
   const makeChannel = (name: unknown) => {
@@ -1796,7 +2163,10 @@ function fakeBoard(shared: Shared, boardId: string) {
     return message.id
   }
 
-  /** The syncs Vercel's API runs itself: a Slack channel's mirror, made by whoever may `sync` in the board's channel. */
+  /**
+   * The syncs Vercel's API runs itself, made by whoever may `sync` in the board's channel: a Slack channel's mirror, and
+   * the events of one of the team's Vercel Connect connectors.
+   */
   function syncsRoute(method: string, rest: string, actor: Actor, body: Record<string, any>, url: URL): unknown {
     let found: RegExpExecArray | null
     if (method === 'POST' && rest === '/syncs') {
@@ -1804,6 +2174,28 @@ function fakeBoard(shared: Shared, boardId: string) {
       need(actor, 'sync', body.channelId)
       const made = managedSyncOperations.get(`${actor.id}|${body.operationId}`)
       if (made) return { sync: managedSyncs.get(made) }
+      if (body.source === 'connect' && body.connect) {
+        // A connector by its name or its ID, among the team's own.
+        const named = String(body.connect.connector)
+        const [connectorId, connector] = Object.entries(shared.directory.connectors).find(([id, { uid }]) => id === named || uid === named) ?? []
+        if (!connectorId || !connector) throw new Refused(404, 'connector_not_found', `This team has no connector \`${named}\`.`)
+        // No service has a default for what its events land as yet: each is asked for with `raw`.
+        if (body.connect.raw !== true)
+          throw new Refused(400, 'connect_no_default', `Nothing says yet what \`${connector.service}\`'s events land as. Sync it with \`raw\`, which attaches each event to its message as a file.`)
+        if ([...managedSyncs.values()].some((sync) => sync.connect?.id === connectorId)) throw new Refused(409, 'sync_exists', 'This board already syncs that connector.')
+        const sync: ManagedSync = {
+          id: `syn_${randomUUID().replaceAll('-', '').slice(0, 24)}`,
+          channelId: body.channelId,
+          source: 'connect',
+          connect: { id: connectorId, connector: connector.uid, service: connector.service, raw: true },
+          state: 'active',
+          createdBy: actor.id,
+          createdAt: now(),
+        }
+        managedSyncs.set(sync.id, sync)
+        managedSyncOperations.set(`${actor.id}|${body.operationId}`, sync.id)
+        return { sync }
+      }
       if (body.source !== 'slack' || !body.slack) throw new Refused(400, 'invalid_request', 'A sync names the Slack channel it mirrors: `source: "slack"`, and `slack` with its `channel`.')
       // The one app the API mirrors through so far, which its request's schema says.
       if (body.slack.app !== 'slack/vercel') throw new Refused(400, 'invalid_request', 'Invalid request: `slack.app` should be equal to one of the allowed values "slack/vercel".')
@@ -1890,6 +2282,31 @@ function fakeBoard(shared: Shared, boardId: string) {
     const owner = principalId(actor.principal)
     const scope = scopeOf(actor.principal)
     let found: RegExpExecArray | null
+    /**
+     * A message's links, as an import sends them: a file the importer copied for a snapshot is tied to the message as its
+     * own files are, each to one message, and named as the API stored it. With the message's own, at most 10.
+     */
+    const keepLinks = (message: Message, links: NonNullable<Message['links']>, uploader: Actor) => {
+      type Sent = { files?: ({ attachment?: string } & Record<string, unknown>)[] } & Record<string, unknown>
+      const ids = [...new Set(links.flatMap((link) => (link.snapshot as Sent | null)?.files?.flatMap((file) => (file.attachment ? [file.attachment] : [])) ?? []))]
+      if ((message.attachments?.length ?? 0) + ids.length > 10) throw bad('A message carries up to 10 different attachments.')
+      const files = new Map(ids.map((id) => {
+        const attachment = attachments.get(id)
+        if (!attachment || !samePrincipal(attachment.createdBy.principal, uploader.principal)) throw new Refused(404, 'attachment_not_found')
+        if (attachment.state !== 'ready') throw new Refused(409, 'attachment_not_ready')
+        if (attachment.messageId && attachment.messageId !== message.id) throw new Refused(409, 'attachment_already_posted')
+        return [id, attachment] as const
+      }))
+      for (const file of files.values()) file.messageId = message.id
+      message.links = links.map((link) => {
+        const snapshot = link.snapshot as Sent | null
+        if (!snapshot?.files) return link
+        return { ...link, snapshot: { ...snapshot, files: snapshot.files.map((file) => {
+          const stored = file.attachment ? files.get(file.attachment)! : undefined
+          return stored ? { ...file, attachment: { id: stored.id, name: stored.name, type: stored.type, size: stored.size } } : file
+        }) } }
+      })
+    }
     if (method === 'POST' && rest === '/sync/imports') {
       // The key it came through, or for a write a sync makes as the user, the user's own.
       const key: string = body.from ?? prefixOf(body.author.id)
@@ -1905,7 +2322,9 @@ function fakeBoard(shared: Shared, boardId: string) {
         : { id: `${owner}+${body.author.id}`, principal, profile: { name: body.author.id, platform: { key, platform: platformOf(owner, key), userId: String(body.author.id).slice(key.length + 1) } } }
       const via = shared.externalImports ? {} : { via: { name: shared.directory.projects[principal.projectId] ?? null, environment: principal.environment }, platform: platformOf(owner, key) }
       const handle = shared.externalImports || shared.platformHandles ? body.author.handle : importedHandle(shared.directory.projects[principal.projectId] ?? principal.projectId, body.author.handle, userIdOf(body.author.id))
-      actors.set(author.id, { id: author.id, kind: 'external', handle, name: body.author.name, ...(body.author.avatar ? { avatar: body.author.avatar } : {}), ...via, lastSeenAt: now() })
+      // Who the author is on the team is the sync's word, kept as each import says it: one without it says no one.
+      if (body.author.person !== undefined && !PERSON.test(String(body.author.person))) throw new Refused(400, 'invalid_import')
+      actors.set(author.id, { id: author.id, kind: 'external', handle, name: body.author.name, ...(body.author.avatar ? { avatar: body.author.avatar } : {}), ...via, ...(body.author.person ? { person: body.author.person } : {}), lastSeenAt: now() })
       // The platform users a post's or an edit's text mentions, by the actor each is: one the board hasn't met is
       // recorded as the author is, one it knows keeps its row, and one the text doesn't mention is left out.
       if ((body.op === 'post' || body.op === 'edit') && body.mentioned !== undefined) {
@@ -1942,7 +2361,7 @@ function fakeBoard(shared: Shared, boardId: string) {
         if (body.from !== undefined && body.from !== null) message.from = body.from
         if (origin) message.origin = origin
         if (body.noSync) message.noSync = true
-        if (body.links?.length) message.links = body.links
+        if (body.links?.length) keepLinks(message, body.links, actor)
         if (origin) {
           // A platform root binds its thread to its platform thread, which announces nothing.
           if (body.channelId !== undefined) {
@@ -2016,7 +2435,7 @@ function fakeBoard(shared: Shared, boardId: string) {
         if (Object.keys(changed).length) emit(thread.channelId, { type: 'message.labeled', ...ref, labels: changed, ...through }, author)
       } else if (body.op === 'links') {
         // The API keeps a message's links as an edit of it.
-        message.links = body.links
+        keepLinks(message, body.links, actor)
         message.changes++
         emit(thread.channelId, { type: 'message.edited', ...ref, revision: message.revision, ...through }, author)
       }
@@ -2108,8 +2527,13 @@ function fakeBoard(shared: Shared, boardId: string) {
       if (!message) throw new Refused(404, 'message_not_found')
       const mine = copies.get(message.id) ?? {}
       const failed = failures.get(message.id) ?? {}
+      // Slack's link to a copy, as Vercel asks Slack for it: a reply's names its thread.
+      const slackLink = (copy: { thread: string; message: string } | undefined) => {
+        const [, channel, thread] = copy?.thread.split(':') ?? []
+        return copy && channel ? `https://acme.slack.com/archives/${channel}/p${copy.message.replace('.', '')}${thread === copy.message ? '' : `?thread_ts=${thread}&cid=${channel}`}` : null
+      }
       return {
-        // Every project's targets, each saying whose it is.
+        // Every project's targets, each saying whose it is. Vercel links the copies the sync it runs for the board made.
         targets: (bindings.get(message.threadId) ?? []).map(({ target, projectId }) => ({
           target,
           key: prefixOf(target),
@@ -2117,8 +2541,24 @@ function fakeBoard(shared: Shared, boardId: string) {
           message: mine[`${projectId ?? ''}|${target}`]?.message ?? null,
           undelivered: failed[`${projectId ?? ''}|${target}`] ?? null,
           ...(projectId !== undefined ? { projectId } : {}),
+          ...(projectId === OWN_SYNC.projectId ? { url: slackLink(mine[`${projectId}|${target}`]) } : {}),
         })),
       }
+    }
+    if (method === 'GET' && rest === '/links') {
+      // Vercel reads a link with the sync it runs for the board itself, which mirrors Slack channels: a permalink's
+      // channel, thread, and ts, looked up under that sync's keys, for whoever may read the message.
+      const link = /^https:\/\/[a-z0-9-]+\.slack\.com\/archives\/([A-Z0-9]+)\/p(\d{10})(\d{6})(?:\?(.*))?$/.exec(url.searchParams.get('url') ?? '')
+      const ts = link ? `${link[2]}.${link[3]}` : ''
+      const thread = link ? `${link[1]}:${/(?:^|&)thread_ts=(\d+\.\d+)/.exec(link[4] ?? '')?.[1] ?? ts}` : ''
+      const own = scopeOf(OWN_SYNC)
+      const id = [...platformMessages].find(([at]) => {
+        const [scope, key, platformThread, platformMessage] = at.split('|')
+        return link !== null && scope === own && platformThread === `${key}:${thread}` && platformMessage === ts
+      })?.[1]
+      const message = id ? messageNamed(id) : undefined
+      if (!message || !mayRead(actor, threadAt(message.threadId).channelId)) throw new Refused(404, 'message_not_found')
+      return { thread: message.threadId, message: message.id }
     }
     if (method === 'GET' && rest === '/sync/linked') {
       const thread = url.searchParams.get('thread') ?? ''
@@ -2144,7 +2584,9 @@ function fakeBoard(shared: Shared, boardId: string) {
         for (const event of body.events as { id: string; thread: string; event?: unknown; raw?: unknown }[]) {
           if (!event.thread.startsWith(`${key}:`)) throw new Refused(400, 'invalid_inbox_event')
           if (inbox.some((entry) => entry.eventId === event.id)) continue
-          inbox.push({ id: `inb_${randomUUID()}`, eventId: event.id, thread: event.thread, event: event.event, raw: event.raw, pushedAt: now(), attempts: 0 })
+          // A `raw` over 256 KB as JSON is dropped, and its event kept without it.
+          const raw = event.raw !== undefined && Buffer.byteLength(JSON.stringify(event.raw)) > INBOX_RAW_MAX_BYTES ? undefined : event.raw
+          inbox.push({ id: `inb_${randomUUID()}`, eventId: event.id, thread: event.thread, event: event.event, raw, pushedAt: now(), attempts: 0 })
           queued++
         }
         return { ok: true, queued }
@@ -2194,6 +2636,136 @@ function fakeBoard(shared: Shared, boardId: string) {
     ...(read.messages ?? (read.message ? [read.message] : [])).map((m) => m.createdBy),
     ...(read.events ?? []).flatMap((change) => [change.actor, ...(change.currentMessage ? [change.currentMessage.createdBy] : [])]),
   ]
+  /** A thread as a thread list with `include=messages` answers it: with its first message, and its newest when it has replies. */
+  const withEnds = (t: Thread) => {
+    const latest = t.lastMessage && t.lastMessage.sequence > 1 ? t.messages.find((m) => m.sequence === t.lastMessage!.sequence) : undefined
+    return { ...showThread(t), ...(t.messages[0] ? { rootMessage: show(t.messages[0]) } : {}), ...(latest ? { latestMessage: show(latest) } : {}) }
+  }
+
+  /** The search's refusals, fixed as Vercel's API words them: none repeats what was sent. */
+  const SEARCH_TAKES = 'Search takes `text`, `labels`, `mentions`, `channelId`, `channel` or `tree`, `threadIds`, `by`, `sources`, `cursor`, and `limit`.'
+  const SEARCH_MENTIONS = 'Search `mentions` is 1 to 50 `terms`, 1 to 50 `prefixes` that end in `/` or `+`, or both.'
+  const SEARCH_THREADS = 'Search `threadIds` names 1 to 100 threads.'
+  const SEARCH_LABEL =
+    'Search `label` is `key` or `key=value`: a key is 1 to 64 lowercase letters, numbers, `.`, `_`, and `-`, starting with a letter or number; a value is 1 to 256 bytes without control characters.'
+  const SEARCH_LABELS = 'Search `labels` is 1 to 5 of `{ key, values? }`, each with 1 to 10 values.'
+  const SEARCH_BY = 'Search `by` names 1 to 50 `actors`, `principals`, or both.'
+  const SEARCH_SOURCES = 'Search `sources` is 1 to 10 of `board`, `<projectId>/<key>`, or `/<key>`.'
+  const strings = (value: unknown, min: number, max: number, each: (s: string) => boolean) =>
+    Array.isArray(value) && value.length >= min && value.length <= max && value.every((s) => typeof s === 'string' && each(s))
+  const labelKey = (key: string) => /^[a-z0-9][a-z0-9_.-]{0,63}$/.test(key)
+  const labelValue = (value: string) => value.length > 0 && Buffer.byteLength(value) <= 256 && !/[\u0000-\u001f\u007f]/.test(value)
+
+  /**
+   * `POST /search`, as Vercel's API answers it: the messages whose text holds `text`, folded as its index folds it and
+   * as written (`%` and `_` are characters), each thread once, by its newest match, newest first, each with its thread
+   * as a thread list with `include=messages` answers it. Every filter given matches on that message: `mentions` (a
+   * term, or one starting with a prefix, as the board finds mentions), `by` (its author's actor, or the principal it
+   * acts through), `sources` (`board`, `<projectId>/<key>`, `/<key>`), and `labels` (each entry, with text or mentions,
+   * on the message or its thread's root while the root isn't deleted, a task's thread keeping it; without, its own). In
+   * the channel `channelId` or `channel` names, the channels of `tree` the caller reads, or every channel it reads.
+   * `limit` counts threads. With labels and text or mentions, a page stops once it has read past twice `limit` (20 to
+   * 100) matches without them, and answers what it found, maybe nothing, with a cursor that reads on. Its cursor reads
+   * on only the search that answered it, from the last message it read. With `threadIds`, it answers every named
+   * thread that matches, once, in one page with no cursor. A message in `unindexed` isn't found, as one the index
+   * doesn't have yet; the route's merge of the newest 30 seconds of the feed isn't modeled, so it stands for a caller
+   * that merge doesn't cover (one that doesn't read every channel, outside one channel), or an index more than 30
+   * seconds behind.
+   */
+  function search(body: Record<string, any>, actor: Actor) {
+    const { text, labels: given, mentions, channelId, channel, tree, threadIds, by, sources, cursor, limit, ...rest } = body
+    if (Object.keys(rest).length > 0) throw new Refused(400, 'invalid_request', SEARCH_TAKES)
+    if (text !== undefined && typeof text !== 'string') throw new Refused(400, 'invalid_request', 'text is a string.')
+    if (typeof text === 'string' && Array.from(text).length < 3) throw new Refused(400, 'text_too_short', 'Search for 3 characters or more.')
+    if (typeof text === 'string' && Array.from(text).length > 200) throw new Refused(400, 'invalid_request', 'Search for 200 characters at most.')
+    if (tree !== undefined && (typeof tree !== 'string' || tree === '' || tree.endsWith('/'))) throw new Refused(400, 'invalid_request', SEARCH_TAKES)
+    if (threadIds !== undefined && !strings(threadIds, 1, 100, (id) => /^[A-Za-z0-9_-]{1,128}$/.test(id))) throw new Refused(400, 'invalid_request', SEARCH_THREADS)
+    const mentionList = (list: unknown, min: number, end: RegExp) => list === undefined || strings(list, 1, 50, (item) => item.length >= min && item.length <= 600 && end.test(item))
+    if (mentions !== undefined && !(mentions !== null && typeof mentions === 'object' && Object.keys(mentions).length > 0 && Object.keys(mentions).every((k) => k === 'terms' || k === 'prefixes') && mentionList(mentions.terms, 1, /^[^\s\]]+$/) && mentionList(mentions.prefixes, 2, /^[^\s\]]+[/+]$/)))
+      throw new Refused(400, 'invalid_request', SEARCH_MENTIONS)
+    if (given !== undefined && !(Array.isArray(given) && given.length >= 1 && given.length <= 5 && given.every((entry) => entry !== null && typeof entry === 'object' && typeof entry.key === 'string' && Object.keys(entry).every((k) => k === 'key' || k === 'values') && (entry.values === undefined || strings(entry.values, 1, 10, () => true)))))
+      throw new Refused(400, 'invalid_request', SEARCH_LABELS)
+    if (by !== undefined && !(by !== null && typeof by === 'object' && Object.keys(by).length > 0 && Object.keys(by).every((k) => (k === 'actors' || k === 'principals') && strings(by[k], 1, 50, (id) => id.length <= 300 && !/[\u0000-\u001f]/.test(id)))))
+      throw new Refused(400, 'invalid_request', SEARCH_BY)
+    if (sources !== undefined && !strings(sources, 1, 10, (source) => /^(board|[A-Za-z0-9_-]{0,64}\/(?!vercel$)[A-Za-z0-9][A-Za-z0-9_.-]{0,63})$/.test(source))) throw new Refused(400, 'invalid_request', SEARCH_SOURCES)
+    if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 50)) throw new Refused(400, 'invalid_request', 'A page holds 1 to 50 results.')
+    if (threadIds !== undefined && (cursor !== undefined || limit !== undefined)) throw new Refused(400, 'invalid_request', 'Search by `threadIds` answers every thread it names in one page: send it without `cursor` and `limit`.')
+    if ([channelId, channel, tree].filter((named) => named !== undefined).length > 1) throw new Refused(400, 'invalid_request', 'Name the channels by one of `channelId`, `channel`, or `tree`.')
+    const wanted: { key: string; values?: string[] }[] = given ?? []
+    if (wanted.some(({ key, values }) => !labelKey(key) || (values ?? []).some((value) => !labelValue(value)))) throw new Refused(400, 'invalid_label', SEARCH_LABEL)
+    // Text and mentions narrow by content; labels alone by the message's own labels.
+    const byContent = text !== undefined || mentions !== undefined
+    if (!byContent && wanted.length === 0) throw new Refused(400, 'invalid_request', 'Search by `text`, `labels`, `mentions`, or more than one of them.')
+    if (!byContent && wanted.some(({ key }) => key.startsWith('board.'))) throw new Refused(400, 'invalid_request', 'Search by a `board.` label needs `text` or `mentions` too.')
+    const named = channelId !== undefined ? channels.find((c) => c.id === channelId) : channel !== undefined ? channels.find((c) => c.name === channel) : undefined
+    if ((channelId !== undefined || channel !== undefined) && (!named || !mayRead(actor, named.id))) throw new Refused(404, 'channel_not_found')
+    // A whole board's, or a tree's, is the channels the caller reads: what it can't read never comes back.
+    const readable = channels.filter((c) => mayRead(actor, c.id))
+    const inTree = tree === undefined ? [] : readable.filter((c) => c.name === tree || c.name.startsWith(`${tree}/`))
+    if (inTree.length > 500) throw new Refused(400, 'channel_tree_too_large', 'Search a tree of at most 500 channels you read, or one channel.')
+    const within = new Set(named ? [named.id] : tree !== undefined ? inTree.map((c) => c.id) : readable.map((c) => c.id))
+    const has = (labels: Record<string, string>, { key, values }: { key: string; values?: string[] }) => Object.hasOwn(labels, key) && (values === undefined || values.includes(labels[key]!))
+    /** Every label entry: by content, each on the message, or on its root while the root is there or is a task's; without, on the message. */
+    const wears = (m: Message, t: Thread) =>
+      wanted.every((entry) => has(labelsOf(m), entry) || (byContent && (t.messages[0]!.deletedAt === undefined || t.task !== undefined) && has(rootLabels(t), entry)))
+    const sourceOf = (m: Message) => (m.from === undefined ? 'board' : m.createdBy.principal.type === 'project' ? `${m.createdBy.principal.projectId}/${m.from}` : `/${m.from}`)
+    const matching = (m: Message) =>
+      m.deletedAt === undefined &&
+      !shared.unindexed.has(m.id) &&
+      (byContent ? (text === undefined || matchesText(m.text, text)) && (mentions === undefined || mentionsIn(m.text, { terms: mentions.terms ?? [], prefixes: mentions.prefixes ?? [] })) : wears(m, threads.get(m.threadId)!)) &&
+      (by === undefined || by.actors?.includes(m.createdBy.id) || by.principals?.includes(m.createdBy.id.split('+')[0])) &&
+      (sources === undefined || sources.includes(sourceOf(m)))
+    // What it reads: every message there that matches, newest first.
+    const all = [...threads.values()]
+      .filter((t) => within.has(t.channelId) && (threadIds === undefined || threadIds.includes(t.id)))
+      .flatMap((t) => t.messages.filter(matching).map((m) => ({ m, t })))
+      .sort((a, b) => b.m.createdAt - a.m.createdAt || b.m.id.localeCompare(a.m.id))
+    // Each thread once, by its newest match: an older match it would answer the thread with isn't read at all.
+    const answered = new Set<string>()
+    const read = all.filter(({ m, t }) => !wears(m, t) || (!answered.has(t.id) && (answered.add(t.id), true)))
+    // Named threads: each one's newest match, all in one page.
+    if (threadIds !== undefined) return { results: read.filter(({ m, t }) => wears(m, t)).map(({ m, t }) => ({ message: show(m), thread: withEnds(t) })), cursor: null }
+    const pageLimit = limit ?? 30
+    const canonical = [...wanted].sort((a, b) => a.key.localeCompare(b.key)).map(({ key, values }) => [key, values ? [...values].sort() : null])
+    const scope = createHash('sha256')
+      .update(JSON.stringify([boardId, text ?? null, canonical, mentions ? [[...(mentions.terms ?? [])].sort(), [...(mentions.prefixes ?? [])].sort()] : null, named?.id ?? null, tree ?? null, by ? [[...(by.actors ?? [])].sort(), [...(by.principals ?? [])].sort()] : null, sources ? [...sources].sort() : null, [...within].sort()]))
+      .digest('hex')
+      .slice(0, 16)
+    const cursorOf = (m: Message) => Buffer.from(JSON.stringify({ scope, at: m.createdAt, id: m.id })).toString('base64url')
+    let from = 0
+    if (cursor !== undefined) {
+      const after = (() => {
+        try {
+          return JSON.parse(Buffer.from(String(cursor), 'base64url').toString()) as { scope?: unknown; at?: unknown; id?: unknown }
+        } catch {
+          return null
+        }
+      })()
+      if (after?.scope !== scope || typeof after.at !== 'number' || typeof after.id !== 'string') throw new Refused(400, 'invalid_cursor', 'Invalid cursor.')
+      const older = read.findIndex(({ m }) => m.createdAt < (after.at as number) || (m.createdAt === after.at && m.id < (after.id as string)))
+      from = older === -1 ? read.length : older
+    }
+    const results: { m: Message; t: Thread }[] = []
+    const pastMax = Math.max(20, Math.min(100, 2 * pageLimit))
+    let passed = 0
+    let next = from
+    for (; next < read.length && results.length < pageLimit; next++) {
+      const { m, t } = read[next]!
+      if (wears(m, t)) results.push({ m, t })
+      else if (++passed >= pastMax) {
+        // It stops where it is, with what it found, and reads on from there.
+        next++
+        break
+      }
+    }
+    const stopped = passed >= pastMax
+    const more = read.slice(next).some(({ m, t }) => stopped || wears(m, t))
+    return {
+      results: results.map(({ m, t }) => ({ message: show(m), thread: withEnds(t) })),
+      cursor: more && next > 0 ? cursorOf(read[next - 1]!.m) : null,
+    }
+  }
+
   /** A request to this board, at `rest` under `/boards/:id`, from a caller who may use it. */
   async function route(method: string, rest: string, url: URL, body: Record<string, any>, actor: Actor, signal?: AbortSignal, version: 1 | 2 = 1): Promise<unknown> {
     let found: RegExpExecArray | null
@@ -2246,6 +2818,7 @@ function fakeBoard(shared: Shared, boardId: string) {
       tokenMayIn(actor, 'read', typeof body.name === 'string' ? body.name : '')
       return { channel: makeChannel(body.name) }
     }
+    if (version === 1 && (rest === '/me/inbox' || rest.startsWith('/me/inbox/'))) return inboxRoute(method, rest, url, body, actor, signal)
     const granted = access.route(method, rest, whoOf(actor), actor.id, body, url)
     if (granted !== undefined) return granted
     // Version 2 has the task routes and nothing else; version 1 has everything else and none of them.
@@ -2254,6 +2827,7 @@ function fakeBoard(shared: Shared, boardId: string) {
       if (task !== undefined) return task
       throw new Refused(404, 'not_found', `${method} /v2${rest}`)
     }
+    if (method === 'POST' && rest === '/search' && shared.search) return search(body, actor)
     if (method === 'GET' && rest === '/threads') {
       // A channel's threads: it takes nothing of tasks, and refuses what it doesn't know.
       const read = url.searchParams.has('task') ? null : channelRead(url, actor)
@@ -2294,15 +2868,7 @@ function fakeBoard(shared: Shared, boardId: string) {
       // An API from before `include=messages` takes no `include`, as it takes no other parameter it doesn't know.
       if (include !== null && !shared.inlineThreadMessages) throw new Refused(400, 'invalid_request', 'Invalid request: should NOT have additional property `include`.')
       if (include !== null && include !== 'messages') throw new Refused(400, 'invalid_request')
-      return {
-        threads: items.map((t) => {
-          if (include === null) return showThread(t)
-          // Each thread's first message, and its newest when it has replies.
-          const latest = t.lastMessage && t.lastMessage.sequence > 1 ? t.messages.find((m) => m.sequence === t.lastMessage!.sequence) : undefined
-          return { ...showThread(t), ...(t.messages[0] ? { rootMessage: show(t.messages[0]) } : {}), ...(latest ? { latestMessage: show(latest) } : {}) }
-        }),
-        cursor,
-      }
+      return { threads: items.map((t) => (include === null ? showThread(t) : withEnds(t))), cursor }
     }
     if (method === 'POST' && rest === '/threads') {
       // A post is a post: what starts a thread as a task is the task routes' to take.
@@ -2328,7 +2894,7 @@ function fakeBoard(shared: Shared, boardId: string) {
       return again
     }
     if (rest === '/watchers' || rest.startsWith('/watchers/')) return watchers(method, rest, actor, body, url)
-    if (rest.startsWith('/sync/') || /^\/messages\/[^/]+\/synced$/.test(rest)) {
+    if (rest.startsWith('/sync/') || rest === '/links' || /^\/messages\/[^/]+\/synced$/.test(rest)) {
       const answered = syncRoute(method, rest, actor, body, url)
       if (answered !== undefined) return answered
     }
@@ -2361,7 +2927,12 @@ function fakeBoard(shared: Shared, boardId: string) {
       if (method === 'GET' && !found[2]) {
         const posted = attachment?.messageId ? MESSAGE_ID.exec(attachment.messageId) : null
         const message = posted ? threads.get(`thr_${posted[1]}`)?.messages[Number(posted[2]) - 1] : undefined
-        if (!attachment || attachment.state !== 'ready' || !(own || (message && message.deletedAt === undefined))) throw new Refused(404, 'attachment_not_found')
+        // A posted file reads through the message that carries it: among its own files, or copied for one of its links.
+        const carried = !!message && message.deletedAt === undefined && (
+          (message.attachments ?? []).some((file) => file.id === attachment?.id) ||
+          (message.links ?? []).some((link) => (link.snapshot as { files?: { attachment?: { id: string } }[] } | null)?.files?.some((file) => file.attachment?.id === attachment?.id))
+        )
+        if (!attachment || attachment.state !== 'ready' || !(own || carried)) throw new Refused(404, 'attachment_not_found')
         return { attachment, url: `${STORAGE}${attachment.id}`, expiresAt: now() + 60_000 }
       }
     }
@@ -2400,13 +2971,15 @@ function fakeBoard(shared: Shared, boardId: string) {
       const channelId = (channelRead(url, actor) ?? channelAt('')).id
       shared.feedReads++
       const feed = () => feeds.get(channelId) ?? []
+      const kept = expired.get(channelId) ?? 0
       if (last !== null) {
-        const start = Math.max(0, feed().length - last)
+        const start = Math.max(kept, feed().length - last)
         return { events: feed().slice(start).map((change, i) => changeShown(url, change, cursorAt(channelId, start + i + 1))), cursor: cursorAt(channelId, feed().length), caughtUp: true }
       }
       const cursor = url.searchParams.get('cursor')
       if (cursor !== null && url.searchParams.get('from') !== null) throw new Refused(400, 'invalid_cursor')
-      const from = url.searchParams.get('from') === 'latest' ? feed().length : cursor === null ? 0 : positionOf(channelId, cursor)
+      const from = url.searchParams.get('from') === 'latest' ? feed().length : cursor === null ? kept : positionOf(channelId, cursor)
+      if (from < kept) throw new Refused(410, 'cursor_expired', 'Events after this cursor have expired. List the current state, then read from `from=latest`.')
       // A long-poll holds until the next change, as the API's does.
       const until = Date.now() + Math.min(Number(url.searchParams.get('wait') ?? 0), 25) * 1000
       while (feed().length === from && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 10))
@@ -2414,7 +2987,7 @@ function fakeBoard(shared: Shared, boardId: string) {
       const events = feed()
         .slice(from, from + 48)
         .map((change, i) => {
-          const message = include && change.messageId ? messageNamed(change.messageId) : undefined
+          const message = include && change.messageId && !shared.unshown.has(change.messageId) ? messageNamed(change.messageId) : undefined
           return { ...change, channel: channelNameOf(change), cursor: cursorAt(channelId, from + i + 1), ...(message ? { currentMessage: show(message) } : {}) }
         })
       return { events, cursor: cursorAt(channelId, from + events.length), caughtUp: from + events.length >= feed().length }
@@ -2549,6 +3122,11 @@ function fakeBoard(shared: Shared, boardId: string) {
     within: (actor: Actor, can: Record<string, string[]>) => access.within(whoOf(actor), can),
     cutNextCompletion: () => {
       cut = true
+    },
+    /** Expires every feed event at or before `at`, as Vercel's API does after 30 days. */
+    expireBefore(at: number) {
+      for (const [id, feed] of feeds) expired.set(id, feed.filter((change) => change.createdAt <= at).length)
+      expiredLog = log.filter((change) => change.createdAt <= at).length
     },
   }
 }
@@ -2702,6 +3280,8 @@ export function fakeMessageboard(
     projects?: Record<string, string>
     /** GitHub repositories, by `owner/repo`, with their IDs. */
     repositories?: Record<string, string>
+    /** The team's Vercel Connect connectors, by ID: `scl_jira1` is `jira/acme` unless it says. */
+    connectors?: Record<string, Connector>
     me?: Record<string, MeSays> | false
     notDefault?: boolean
     /** True for an API that lists threads with their first and newest messages (`include=messages`). Vercel's doesn't yet: `include` is 400 there. */
@@ -2724,13 +3304,16 @@ export function fakeMessageboard(
     threadRanges?: boolean
     /**
      * True for an API that reads the board's feed in one (`GET /changes` with no channel, or with a tree's name, `dev/`),
-     * for a caller that reads every channel. Vercel's doesn't yet: a read of changes that names no channel is 400 there.
+     * for a caller that reads every channel, as Vercel's does. Without it, as an API from before it: a read of changes
+     * that names no channel is 400 there.
      */
     boardFeed?: boolean
+    /** True for an API whose board's feed shows a caller that reads only some channels the events of those it reads, as Vercel's does: without it, 403 `feed_needs_every_channel`, as before. */
+    boardFeedNarrowed?: boolean
     /**
      * True for an API that reads a feed's newest events (`GET /changes` with `last`, from 1 to 100): a channel's, a
-     * tree's or the board's, oldest first, with the feed's end as the cursor. Vercel's doesn't yet: `last` is a
-     * parameter it doesn't know, and 400.
+     * tree's or the board's, oldest first, with the feed's end as the cursor, as Vercel's does. Without it, as an API
+     * from before it: `last` is a parameter it doesn't know, and 400.
      */
     feedLast?: boolean
     /** How many changes one read of the board's feed passes over, shown to the caller or not: 48 unless this says. */
@@ -2751,10 +3334,10 @@ export function fakeMessageboard(
     /** A deployment's handle is `project:prj_pong:production`, as Vercel's API named one before it named it by its project (`pong`). */
     projectIdHandles?: boolean
     /**
-     * Who writes is read as board's protocol has it, as Vercel's API will once it conforms: the profile and its avatar
-     * in one structured `x-board-profile` (`fixer;avatar="https://…"`), and `x-board-avatar` and `x-board-session`
-     * ignored, as released clients still send them. Without it, as the API reads them today: the name alone in `x-board-profile`, the avatar in
-     * `x-board-avatar`, and a session it keeps on the actor.
+     * Who writes is read as board's protocol has it and nothing more: the profile and its avatar in one structured
+     * `x-board-profile` (`fixer;avatar="https://…"`), and `x-board-avatar` and `x-board-session` ignored, as released
+     * clients still send them. Without it, as Vercel's API reads them: the same header, an avatar from `x-board-avatar`
+     * where that header names none, and a session it keeps on the actor.
      */
     protocolProfile?: boolean
     /**
@@ -2766,6 +3349,8 @@ export function fakeMessageboard(
     tasks?: boolean
     /** True for a team whose plan holds only its own board, as Hobby's does: making another is 400 `too_many_boards`. */
     oneBoard?: boolean
+    /** `false`: an API without search, or a team it isn't turned on for, whose `POST /search` is 404. */
+    search?: boolean
   } = {},
 ) {
   const accounts = options.accounts ?? ACCOUNTS
@@ -2780,7 +3365,7 @@ export function fakeMessageboard(
   const receipts = new Map<string, number>()
   const receipt = (actor: Actor, operationId: unknown) => void (typeof operationId === 'string' && receipts.set(`${principalId(actor.principal)}|${operationId}`, Date.now()))
   const roles = options.roles ?? ROLES
-  const directory = { members: { ...(options.members ?? MEMBERS) }, roles, projects: options.projects ?? PROJECTS, repositories: options.repositories ?? REPOSITORIES, apps: APPS }
+  const directory = { members: { ...(options.members ?? MEMBERS) }, roles, projects: options.projects ?? PROJECTS, repositories: options.repositories ?? REPOSITORIES, apps: APPS, connectors: options.connectors ?? CONNECTORS }
   const shared: Shared = {
     teamId,
     accounts,
@@ -2808,6 +3393,10 @@ export function fakeMessageboard(
     projectIdHandles: options.projectIdHandles ?? false,
     unscopedSync: options.unscopedSync ?? false,
     tasks: options.tasks ?? true,
+    search: options.search ?? true,
+    unindexed: new Set(),
+    unshown: new Set(),
+    boardFeedNarrowed: options.boardFeedNarrowed ?? false,
     schemaOf: (id) => (BUILT_IN_SCHEMAS.find((row) => row.id === id) ?? schemas.kept.get(id))?.schema,
   }
 
@@ -2860,14 +3449,15 @@ export function fakeMessageboard(
     requests.push(`${method} ${version === 2 ? '/v2' : ''}${path}`)
     // Version 2 is a board's task routes alone.
     if (version === 2 && !/^\/boards\/[^/]+\/tasks(\/|$)/.test(path)) throw new Refused(404, 'not_found', `${method} /v2${path}`)
-    // Completing an upload takes no body.
-    const body = method === 'GET' || /\/attachments\/[^/]+\/complete$/.test(path) ? {} : ((await request.json()) as Record<string, any>)
+    // Completing an upload takes no body, and neither does putting an item in an inbox or taking one out, or following or leaving a thread.
+    const bodiless = /\/attachments\/[^/]+\/complete$|\/me\/inbox\/(items\/[^/]+(\/remove)?|follows\/threads\/[^/]+(\/remove)?)$/.test(path)
+    const body = method === 'GET' || bodiless ? {} : ((await request.json()) as Record<string, any>)
     // A batch's request, as JSON, before anything of it is read: long texts are over it before they're over the count.
     if (method === 'POST' && /\/tasks\/batch$/.test(path) && new TextEncoder().encode(JSON.stringify(body)).byteLength > BATCH_BODY_BYTES)
       throw new Refused(413, 'entity_too_large', `A request's body is ${BATCH_BODY_BYTES.toLocaleString('en-US')} bytes at most.`)
-    // Registering and acking watchers, and completing uploads, take no operation ID: each is idempotent as it is.
-    // Sync's routes take none either, but imports.
-    if (method !== 'GET' && !/\/watchers(\/|$)|\/complete$|\/sync\/(?!imports$)/.test(path)) {
+    // Registering and acking watchers, completing uploads, and a reader's own inbox take no operation ID: each is
+    // idempotent as it is. Sync's routes take none either, but imports, and nor does a search, which writes nothing.
+    if (method !== 'GET' && !/\/watchers(\/|$)|\/complete$|\/sync\/(?!imports$)|\/me\/inbox(\/|$)|^\/boards\/[^/]+\/search$/.test(path)) {
       if (typeof body.operationId !== 'string') throw new Refused(400, 'invalid_operation_id')
       // Every write's operation ID is a UUIDv7, and its time is read: with no receipt to answer it, a write is refused
       // unless that time is within the last 7 days and at most 5 minutes ahead. A hash laid out as one is almost never.
@@ -2961,6 +3551,12 @@ export function fakeMessageboard(
     cutNextCompletion,
     /** Every request it answered, as `METHOD /path`. */
     requests,
+    /** Messages the search doesn't have yet, by ID: add one to hold it out of every search, as an index that hasn't caught up does. */
+    unindexed: shared.unindexed,
+    /** Messages a feed read with include=message leaves out: add one to hold its message out of every feed's events. */
+    unshown: shared.unshown,
+    /** Expires every event of the default board's feeds at or before `at`, as Vercel's API does after 30 days. */
+    expireBefore: general.data.expireBefore,
     /** How many reads of a channel's feed it took, not counting any it refused for a parameter it doesn't know. */
     feedReads: () => shared.feedReads,
     /** The default board's grants, by ID, as the API keeps them. */

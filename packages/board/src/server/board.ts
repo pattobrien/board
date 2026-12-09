@@ -140,6 +140,8 @@ type BackendOptions = {
    */
   backend: Backend
   fetch?: never
+  /** A backend you pass says where its board is. */
+  api?: never
   /** A backend you pass says which board it is. */
   id?: never
 }
@@ -150,18 +152,27 @@ type DefaultOptions = {
   /**
    * How requests reach Vercel's API, with credentials it takes: a token for the team. In Node it
    * defaults to the deployment's OIDC token, `BOARD_TOKEN`, a GitHub Actions job's OIDC token, or your Vercel login,
-   * never `VERCEL_TOKEN`; elsewhere, a browser say, pass one. A board at `BOARD_URL` gets the credentials `vb` sends it instead.
+   * never `VERCEL_TOKEN`; elsewhere, a browser say, pass one, or an `api` that adds them. A board at `BOARD_URL` gets the credentials `vb` sends it instead.
    */
   fetch?: typeof fetch
+  /**
+   * Where requests for Vercel's API go, `https://api.vercel.com` by default: a route of your own
+   * that adds a token the API takes and passes each request on, by its https URL or, in a page, by
+   * its path in the page's own app (`board({ team, api: '/api/vercel' })`). Each request's path
+   * and query follow it (`/api/vercel/v1/messageboard/…`), by the plain `fetch` unless you pass
+   * one: the credentials Node finds go nowhere but Vercel's own API. A board at `BOARD_URL` isn't
+   * in Vercel's API, so it has no use for one.
+   */
+  api?: string
 }
 
 /** What a build of board gives board(): Node's finds boards, tokens, and the board's project in the environment. */
 export type Runtime = {
   /**
-   * The backend for a board() given none: Vercel's board, through `fetch` when it's given, or in
-   * Node with `BOARD_URL` set, `http()` to that board.
+   * The backend for a board() given none: Vercel's board, through `fetch` when it's given and at
+   * `api` when it's given, or in Node with `BOARD_URL` set, `http()` to that board.
    */
-  backend(fetch: typeof globalThis.fetch | undefined, id: string | null): Backend
+  backend(fetch: typeof globalThis.fetch | undefined, id: string | null, api: string | undefined): Backend
   /** Loads the sync engine, only for a board that syncs. */
   sync: () => Promise<typeof import('../sync/engine.ts')>
   /** Loads what the policy finds in the environment, the first time a board serves: null where nothing does, so pass `authenticate`. */
@@ -209,6 +220,15 @@ const STOPPED_BY = Symbol.for('@vercel/board/stopped-by')
 export function stoppedBy(board: Board, signal: AbortSignal): Board | null {
   const own = (board as { [STOPPED_BY]?: (signal: AbortSignal) => Board })[STOPPED_BY]
   return typeof own === 'function' ? own(signal) : null
+}
+
+/** Whether a handle's backend reads after a cursor a part at a time, on every handle board() makes. Global, so another copy of board finds it. */
+const IN_PARTS = Symbol.for('@vercel/board/reads-after-in-parts')
+
+/** Whether `board`'s backend reads after a cursor a part at a time (`Backend.readsAfterInParts`): undefined for a handle board() didn't make. */
+export function readsAfterInParts(board: Board): boolean | undefined {
+  const own = (board as { [IN_PARTS]?: boolean })[IN_PARTS]
+  return typeof own === 'boolean' ? own : undefined
 }
 
 /** `response`, with a body that errors with `signal`'s reason once it fires: a download whose body stalls ends too. */
@@ -309,8 +329,9 @@ export function createBoard(options: BoardOptions, runtime: Runtime): Board {
     if (!BOARD_ID.test(options.id)) throw new Error(`board: ${JSON.stringify(options.id)} isn't a board's ID: one starts with brd_, as vb list shows it`)
   }
   if (options.ensure && options.name === undefined) throw new Error('board: ensure makes the board `name` names: pass name too')
+  if (options.api !== undefined && options.backend) throw new Error("board: api is where Vercel's API is, and a backend you pass says where its board is: leave api out")
   checkSchemas(options.schemas ?? [])
-  const backend = options.backend ?? runtime.backend(options.fetch, options.id ?? null)
+  const backend = options.backend ?? runtime.backend(options.fetch, options.id ?? null, options.api)
   const policy = createPolicy(options, backend.keeps, runtime.serving, backend.trust ?? null)
   const watch = options.watch ?? {}
   const entries = options.sync ?? {}
@@ -408,6 +429,7 @@ export function createBoard(options: BoardOptions, runtime: Runtime): Board {
     const made = { ...client, fetch: serve, as: asFrom(caller, stop), sandboxPolicy: (options?: SandboxPolicyOptions) => sandboxPolicy(caller, options) } as Board
     if (url) Object.defineProperty(made, 'url', { get: url, enumerable: true })
     Object.defineProperty(made, STOPPED_BY, { value: (signal: AbortSignal) => handleOf(caller, trigger, signal, writes) })
+    Object.defineProperty(made, IN_PARTS, { value: backend.readsAfterInParts === true })
     return made
   }
 
@@ -502,6 +524,7 @@ export function createBoard(options: BoardOptions, runtime: Runtime): Board {
     },
     typing: async (messages, status) => (await server()).typing(messages, status),
     accessNow: (principal, grants) => policy.accessNow(principal, grants),
+    actorAccess: (principal) => policy.actorAccess(principal),
     explain: (principal, channel) => policy.explain(principal, channel),
     project: () => policy.project(),
     logins: policy.logins,

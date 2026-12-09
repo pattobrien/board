@@ -22,7 +22,7 @@ import {
   SentTaskNote,
   TaskState,
 } from '../contract/schemas.ts'
-import { ExternalAuthor, ExternalEvent, ExternalTarget, Link as LinkSchema, LINKS_PER_MESSAGE_MAX, MENTIONED_PER_MESSAGE_MAX, Origin } from '../contract/external.ts'
+import { ExternalAuthor, ExternalEvent, ExternalTarget, Link as LinkSchema, LinkFile, LinkSnapshot, LINKS_PER_MESSAGE_MAX, MENTIONED_PER_MESSAGE_MAX, Origin } from '../contract/external.ts'
 import type { BoardEvent } from '../contract/events.ts'
 import type { Link } from '../contract/external.ts'
 import type { Actor, Channel, ExternalCopy, Message, Task } from '../contract/folds.ts'
@@ -56,9 +56,6 @@ const LabelFilter = z
     const at = value.indexOf('=')
     return at === -1 ? ([value, null] as const) : ([value.slice(0, at), value.slice(at + 1).split('|')] as const)
   })
-
-/** A sync target as the board that syncs it resolved it: a platform channel to start a thread in, or a thread to join. */
-export const ResolvedSyncTarget = z.object({ target: ExternalTarget, kind: z.enum(['channel', 'thread']) })
 
 /** Shared by `/threads` and `/events`. */
 export const Filters = z.object({
@@ -161,11 +158,6 @@ export const PostBody = z
     text: z.string().default(''),
     labels: NewLabels.optional(),
     noSync: z.boolean().optional(),
-    /**
-     * External targets a new thread starts with: `slack:#incidents`, `github:owner/repo:12`. The
-     * board that syncs a target resolves it to `{ target, kind }`, which a board elsewhere takes as is.
-     */
-    sync: z.array(z.union([z.string().min(3).max(300), ResolvedSyncTarget])).max(10).optional(),
     id: z.string().min(1).max(200).refine(storable, 'id has a NUL character or a lone surrogate').optional(),
     /** IDs from `POST /attachments`. */
     attachments: z.array(AttachmentId).optional(),
@@ -181,9 +173,6 @@ export const PostBody = z
   })
   .refine((body) => (body.channel === undefined) !== (body.re === undefined), {
     message: 'a post needs `channel`; a reply needs `re`',
-  })
-  .refine((body) => !(body.noSync && body.sync?.length), {
-    message: '`noSync` and `sync` contradict each other',
   })
   .refine((body) => body.after === undefined || body.re !== undefined, {
     message: '`after` is for replies: it names the newest message in `re`\'s thread',
@@ -245,9 +234,10 @@ export const SchedulesQuery = z.object({
 
 /**
  * The sources a board that runs syncs itself brings in: `slack`, a Slack channel mirrored both
- * ways through Vercel's Slack app.
+ * ways through Vercel's Slack app, and `connect`, the events of one of the team's Vercel Connect
+ * connectors.
  */
-export const MANAGED_SYNC_SOURCES = ['slack'] as const
+export const MANAGED_SYNC_SOURCES = ['slack', 'connect'] as const
 
 /**
  * A sync the board runs itself: one source into one channel, with no deployment of yours.
@@ -256,6 +246,11 @@ export const MANAGED_SYNC_SOURCES = ['slack'] as const
  * with the `app` as a connector is named (`slack/vercel` is Vercel's Slack app, the one the board
  * takes so far), the `channel`'s name or ID, and the `workspace`'s domain or ID for a team with
  * more than one. It is `pending` until someone in that channel agrees.
+ *
+ * A `connect` sync names the `connector` whose events land in the channel, as Vercel Connect names
+ * it (`jira/acme`) or by its ID. A service the board has a default for lands each event as that
+ * says. One it has none for is refused (400 `connect_no_default`) unless the sync is `raw`: each
+ * event then lands as its type, with the event attached to its message as `event.json`.
  */
 export const ManagedSyncBody = z
   .object({
@@ -267,6 +262,13 @@ export const ManagedSyncBody = z
         app: z.string().max(100).regex(/^slack\/[^\s/:]+$/, 'name the Slack app as a connector is named: slack/vercel'),
         channel: z.string().min(1).max(100),
         workspace: z.string().min(1).max(100).optional(),
+      })
+      .strict()
+      .optional(),
+    connect: z
+      .object({
+        connector: z.string().min(1).max(128),
+        raw: z.boolean().optional(),
       })
       .strict()
       .optional(),
@@ -559,8 +561,7 @@ export const SchemaBody = z.strictObject({
   schema: z.record(z.string(), z.unknown()),
 })
 
-export const SyncBody = z.object({ target: z.string().min(3).max(300) })
-export const InboxQuery = z.object({
+export const SourceEventsQuery = z.object({
   channel: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(500).optional(),
 })
@@ -655,8 +656,11 @@ const SyncKey = z.string().min(1).max(64)
 /** A platform message an import changes, by its platform thread and ID; without a message, the root of the board thread the platform thread belongs to. */
 const ImportOrigin = z.object({ thread: ExternalTarget, message: z.string().min(1).max(300).optional() })
 
-/** A link as an import carries it: a board message it names is a ref. */
-const ImportLink = LinkSchema.extend({ message: Ref.nullable() })
+/** A link as an import carries it: a board message it names is a ref, and a file the importer copied is its attachment's ID, as a post's files are. */
+const ImportLink = LinkSchema.extend({
+  message: Ref.nullable(),
+  snapshot: LinkSnapshot.extend({ files: z.array(LinkFile.extend({ attachment: AttachmentId.optional() })).max(20) }).nullable(),
+})
 
 /**
  * A platform user, as sync names them to the board. Their avatar shows wherever they do, so one
@@ -673,9 +677,9 @@ const Imported = { author: PlatformUser, from: SyncKey.nullable() }
 /**
  * The platform's users a text mentions as `@[<their id>]`. One the board hasn't met becomes known
  * to it, as one who wrote does: named, and seen where the message is. One the text doesn't mention
- * is left out.
+ * is left out. Who a platform user is (`person`) is said of an author alone.
  */
-const Mentioned = z.array(PlatformUser).max(MENTIONED_PER_MESSAGE_MAX).optional()
+const Mentioned = z.array(PlatformUser.omit({ person: true })).max(MENTIONED_PER_MESSAGE_MAX).optional()
 
 /**
  * Where the platform event an import comes from is: its sync entry, platform channel, and thread.
@@ -770,6 +774,59 @@ export const InboxPushBody = z.object({
 export const InboxNextQuery = z.object({ limit: z.coerce.number().int().min(1).max(50).optional() })
 export const InboxAckBody = z.object({ lease: z.string().min(1).max(64), error: z.string().min(1).max(500).optional() })
 
+/** How many of an inbox's items a read lists without a `limit`, and with one at most. */
+export const INBOX_LIMIT_DEFAULT = 50
+export const INBOX_LIMIT_MAX = 500
+/**
+ * How many of an inbox's items one read looks at, on the local board. A narrowed list (`unread`, a
+ * `label`) can look through many to find a few, so a page may hold fewer than its `limit`, even
+ * none, and not be the last: `older` says whether there's more, never a page's length.
+ */
+export const INBOX_LOOK_MAX = 500
+
+/**
+ * A page of the caller's inbox, the item that changed last first: only the unread ones (`unread`) or
+ * only the read ones (`read`), only those whose thread's root has every `label`, or the snoozed ones
+ * (`snoozed`), which a read leaves out otherwise. It's the caller's own: a profile's is that
+ * profile's, apart from its principal's. `before` is a page's `older`.
+ */
+export const InboxItemsQuery = z
+  .strictObject({
+    unread: flag.optional(),
+    read: flag.optional(),
+    snoozed: flag.optional(),
+    label: repeated.pipe(z.array(LabelFilter)).optional(),
+    before: z.string().min(1).max(1024).optional(),
+    limit: z.coerce.number().int().min(1).max(INBOX_LIMIT_MAX).optional(),
+  })
+  .refine((query) => !(query.unread && query.read), { message: '`unread` and `read` contradict each other: pass one', path: ['read'] })
+
+/** What changed in the caller's inbox after `after`, a `cursor` an inbox read answered, or from now: `wait` holds the request for the first change. */
+export const InboxEventsQuery = z.strictObject({
+  after: Ref.optional(),
+  wait: z.coerce.number().min(0).max(300).optional(),
+})
+
+/**
+ * What to put in the caller's inbox: a thread, by its first message, or a reply, which is an item of
+ * its own. A thread's first message is never one by itself, so an ID names one item: a reply's its
+ * own when it was added, and its thread's otherwise.
+ */
+export const AddInboxItemBody = z.strictObject({ id: Ref })
+/** The item `id` names: the message's own, when it was added by itself, and its thread's otherwise. */
+export const RemoveInboxItemBody = z.strictObject({ id: Ref })
+/** Reads the item up to message `id`, the whole of it for a thread's root, or with `unread`, makes it unread from that message on. */
+export const MarkInboxItemBody = z.strictObject({ id: Ref, unread: z.boolean().optional() })
+/** Hides the item until `until`, or until something new arrives in it: null ends a snooze. */
+export const SnoozeInboxItemBody = z.strictObject({ id: Ref, until: Instant.nullable() })
+/** What to follow: a channel, a channel and its subtree (`www/`), or a thread, by any message in it. */
+export const FollowBody = z.union([z.strictObject({ channel: ChannelOrSubtree }), z.strictObject({ thread: Ref })])
+/** What the caller follows: every channel, and its threads a page at a time, the one followed last first. `before` is a page's `older`. */
+export const FollowsQuery = z.strictObject({
+  before: z.string().min(1).max(1024).optional(),
+  limit: z.coerce.number().int().min(1).max(INBOX_LIMIT_MAX).optional(),
+})
+
 
 /**
  * A direct upload, before its bytes: what the file will be called, its type, its exact size, and
@@ -830,6 +887,8 @@ export type ChannelsQueryInput = z.input<typeof ChannelsQuery>
 export type ActorsQueryInput = z.input<typeof ActorsQuery>
 export type ThreadsQueryInput = z.input<typeof ThreadsQuery>
 export type EventsQueryInput = z.input<typeof EventsQuery>
+export type InboxItemsQueryInput = z.input<typeof InboxItemsQuery>
+export type FollowInput = z.input<typeof FollowBody>
 export type PostInput = z.input<typeof PostBody>
 export type ScheduleInput = z.input<typeof ScheduleBody>
 export type ScheduleBodyOutput = z.output<typeof ScheduleBody>
@@ -871,6 +930,11 @@ export type ManagedSyncView = {
    * sync was made: a rename in Slack leaves it behind.
    */
   slack?: { app: string; workspace: string; channel: string; name?: string }
+  /**
+   * The connector a `connect` sync brings events in from, as Vercel Connect names it
+   * (`jira/acme`), the service it connects, and `raw` when each event is attached to its message.
+   */
+  connect?: { connector: string; service: string; raw?: true }
   /**
    * `active` while it runs. `pending` until its source agrees to it, as a Slack channel must, and
    * `paused` once its source is gone, as a Slack channel Vercel's Slack app can no longer reach
@@ -990,11 +1054,13 @@ export type TaskClaim = { epoch: number; token: string; until: string }
  * `kind` says who wrote it: a `person` or a platform user (`external`), an agent (`profile`), or a deployment or workflow.
  * `via` is who one with a profile acts through: an agent's person or project, or the principal whose sync speaks for a
  * platform user (`Malte via www (preview)`). `platform` is a platform user's platform (`slack`), for display: their ID
- * names the sync key they came through. `verified` says the board checked who they are rather than taking their name
+ * names the sync key they came through. `person` is the person a platform user is, by their actor ID, as the sync that
+ * imported them said at their last import: that sync's word, which the board passes on and acts on nowhere.
+ * `verified` says the board checked who they are rather than taking their name
  * from what they sent: everyone on Vercel's board, and on a local one, whoever shows under the handle a credential it
  * checked gave them, as itself or after `via`.
  */
-export type ActorView = Pick<Actor, 'kind' | 'handle' | 'name' | 'avatar' | 'via' | 'platform'> & { verified?: true }
+export type ActorView = Pick<Actor, 'kind' | 'handle' | 'name' | 'avatar' | 'via' | 'platform' | 'person'> & { verified?: true }
 /** A message as clients see it: its IDs are refs, and `version` says which of two views of it is newer. */
 export type MessageView = Omit<Message, 'id' | 're' | 'replyTo' | 'links' | 'schedule' | 'task' | 'version' | 'revision' | 'platformText' | 'matched'> & {
   id: string
@@ -1152,8 +1218,8 @@ export type SyncFindView = {
 }
 /** A message's copies, by target: where it went, or came from, on each platform. */
 export type SyncCopiesView = { copies: Record<string, Record<string, ExternalCopy>> }
-/** A platform event pulled from the caller's inbox, leased to it until it acks. */
-export type InboxItem = {
+/** A platform event pulled from a sync entry's queue, leased to the caller until it acks. */
+export type LeasedSourceEvent = {
   id: string
   key: string
   /** The platform thread: its events come one at a time, in order. */
@@ -1211,10 +1277,16 @@ export type ThreadsPage = {
    */
   older?: string | null
   /**
-   * Set by a board that keeps no search index (Vercel's) on a read by `mentions` or `text`: how many threads of the
+   * Set by a board that looks through a page where it can't search (Vercel's, for `mentions`, and for `text` its API's
+   * search doesn't take) on a read by either: how many threads of the
    * channel's page it looked through, matching each one's first and newest message. Its `older` pages back the same way.
    */
   scanned?: number
+  /**
+   * Set by a board that answers a read after a cursor from a bounded read of its feed (Vercel's), whenever that read
+   * stopped before the feed's end, a full page included: more may have come since, and a read after `cursor` goes on from where this one got to.
+   */
+  more?: true
 }
 /** Tasks, oldest first, each as its thread's summary: `message.task` is the task. `cursor` reads the next page, as `after`. */
 export type TasksPage = { tasks: ThreadSummaryView[]; cursor: string }
@@ -1258,11 +1330,73 @@ export type SourceJoin = {
   joined: boolean
 }
 
+/** Why an item is in an inbox: its thread mentioned the reader, is in a channel they follow, is one they follow, or they added it. */
+export type InboxReason = 'mention' | 'channel' | 'thread' | 'added'
+
+/**
+ * One item of an inbox: a thread, however many of its messages arrived, or one message its reader
+ * added by itself. It stays, read or not, until its reader removes it.
+ */
+export type InboxItemView = {
+  /** The thread's root. */
+  thread: string
+  /** The one message it is, when it was added by itself: null for a thread. */
+  message: string | null
+  /** Whose inbox it's in: an actor's ID. */
+  reader: string
+  /** The thread's root. */
+  first: MessageView
+  /** The thread's newest message, or for a message's own item, the message. */
+  last: MessageView
+  /** How many of the messages that arrived in it its reader hasn't read. */
+  unread: number
+  /** The first of them, by its ID: where what's new starts in its thread. Null when nothing is unread. */
+  unreadFrom: string | null
+  reasons: InboxReason[]
+  /** Until when it's snoozed: null for one that isn't. */
+  snoozed: string | null
+  /** When it last came to the top of its inbox: something arrived in it, it was added, or its snooze's time ran out. One its reader woke by hand keeps its time. */
+  at: string
+  /**
+   * Higher with every change to it: of two views of one item, a page's, a write's answer, or an
+   * event's, the one with the higher version is the newer.
+   */
+  version: number
+}
+
+/**
+ * A page of an inbox. `cursor` is where the inbox is now, for `inboxEvents`; `older` reads the page
+ * before, as `before`, and is null on the last. `unread` is how many of the inbox's items have
+ * something unread, the snoozed ones aside, whatever the page holds or was narrowed to.
+ */
+export type InboxPage = { items: InboxItemView[]; cursor: string; older: string | null; unread: number }
+
+/**
+ * What last happened to an item: a message `arrived` in it, its reader `added` it, read it
+ * (`read`), made it `unread`, or `snoozed` it, or a snooze ended and it `woke`.
+ */
+export type InboxChange = 'arrived' | 'added' | 'read' | 'unread' | 'snoozed' | 'woke'
+
+/** A change to an inbox: an item that's new or changed, as it is now, with what last happened to it, or one that's gone. */
+export type InboxEventView =
+  | { type: 'inbox.item'; cursor: string; change: InboxChange; item: InboxItemView }
+  /** Its reader removed it. `version` places the removal among the item's own: a view of the item with a lower one is from before it. */
+  | { type: 'inbox.removed'; cursor: string; version: number; thread: string; message: string | null; reader: string }
+
+export type InboxEventsPage = { events: InboxEventView[]; cursor: string }
+
+/** What a reader follows: a channel (or `www/`, it and its subtree) or a thread, because they asked, because they posted in it, or because a message in it mentioned them. */
+export type FollowView = ({ channel: string; thread?: undefined } | { thread: string; channel?: undefined }) & {
+  by: 'asked' | 'posted' | 'mentioned'
+  /** When they asked, of their newest post in the thread, or of the mention. */
+  at: string
+}
+
 /** A failure: `code` to branch on, `message` to read, and `hint`, when the board knows one, for what fixes it. */
 export type ApiError = { error: { code: string; message: string; hint?: string } }
 
-/** A raw platform event, as `GET /inbox/:key` returns it. */
-export type InboxEntry = {
+/** A raw platform event a sync entry received, as `GET /inbox/:key` returns it: what `sourceEvents(key)` answers. */
+export type SourceEvent = {
   id: string
   channel: string
   createdAt: string
@@ -1276,6 +1410,22 @@ export const routes = {
   /** Where the board is, its project, and its sync entries. No token. */
   discovery: { method: 'GET', path: '/' },
   me: { method: 'GET', path: '/me' },
+  /** The caller's inbox, a page at a time: the threads that reached them and what they added, the item that changed last first. */
+  inboxItems: { method: 'GET', path: '/me/inbox', query: InboxItemsQuery },
+  /** What changed in the caller's inbox, as `/events` says what changed on the board. */
+  inboxEvents: { method: 'GET', path: '/me/inbox/events', query: InboxEventsQuery },
+  /** Puts a thread, or one message by itself, in the caller's inbox: `read` where it is. Adding follows nothing. */
+  addInboxItem: { method: 'POST', path: '/me/inbox', body: AddInboxItemBody },
+  /** Takes an item out. Its thread stays followed, so what arrives next brings it back. */
+  removeInboxItem: { method: 'POST', path: '/me/inbox/remove', body: RemoveInboxItemBody },
+  /** Marks an item read, or unread. It stays in the inbox either way. */
+  markInboxItem: { method: 'POST', path: '/me/inbox/read', body: MarkInboxItemBody },
+  snoozeInboxItem: { method: 'POST', path: '/me/inbox/snooze', body: SnoozeInboxItemBody },
+  /** Follows a channel, a subtree, or a thread: what's written there from now on reaches the caller's inbox. */
+  follow: { method: 'POST', path: '/me/inbox/follow', body: FollowBody },
+  /** Stops following it. A mention there still arrives, and posting in a thread follows it again. */
+  unfollow: { method: 'POST', path: '/me/inbox/unfollow', body: FollowBody },
+  follows: { method: 'GET', path: '/me/inbox/follows', query: FollowsQuery },
   channels: { method: 'GET', path: '/channels', query: ChannelsQuery },
   /** Makes a channel before anything posts to it: needs `read` and `post` there. One that's there already is left as it is. */
   createChannel: { method: 'POST', path: '/channels', body: CreateChannelBody },
@@ -1290,8 +1440,6 @@ export const routes = {
   delete: { method: 'POST', path: '/messages/:id/delete', body: DeleteBody },
   react: { method: 'POST', path: '/messages/:id/reactions', body: ReactBody },
   label: { method: 'POST', path: '/messages/:id/labels', body: LabelBody },
-  /** Attaches the thread to a sync target, recording a `thread` receipt: needs `sync` where the thread is. */
-  sync: { method: 'POST', path: '/messages/:id/sync', body: SyncBody },
   /** Where the message's thread is synced, and its copy on each target: needs `read` where it is. */
   synced: { method: 'GET', path: '/messages/:id/sync' },
   /** The board message a platform link names, from what the board synced: 404 `message_not_found` for one it didn't, or that the caller can't read. */
@@ -1353,7 +1501,7 @@ export const routes = {
   /** The caller's own post with the client ID it gave: what `POST /messages` answered, for telling a retry before posting. */
   posted: { method: 'GET', path: '/posts/:id' },
   /** Raw platform events in a sync key's inbox, newest first: the caller's own, and the board's with `sync` everywhere. */
-  inbox: { method: 'GET', path: '/inbox/:key', query: InboxQuery },
+  inbox: { method: 'GET', path: '/inbox/:key', query: SourceEventsQuery },
   /** Pushes platform events into the caller's inbox for a sync key, deduplicated by their platform IDs. */
   inboxPush: { method: 'POST', path: '/inbox/:key', body: InboxPushBody },
   /** The caller's next inbox events, leased to it, one platform thread at a time and in order. */

@@ -82,9 +82,12 @@ on any backend, and the backend stores. SSE, [the handle](#the-handle),
 - **What Vercel's API doesn't keep yet answers 501 `not_supported`:** files on
   a scheduled message and a post's `sync` targets. A channel's message and
   thread counts are left out.
-- **It keeps no search index, and lists threads one channel at a time.** A
-  read there names one channel or one thread: `threads()` by `by`, `mentions`,
-  `text`, or `from`, with no channel, or with a subtree, is 501
+- **It searches messages by text and mention, and lists threads one channel at
+  a time.** `threads()` by `text` of 3 or more characters, or `mentions`,
+  searches the channel, a subtree, or the whole board with no channel, with
+  `by`, `from`, `re`, and up to 5 labels, and one channel with `after`. Any
+  other read names one channel or one thread: by `by` or `from`, with no
+  channel, or with a subtree, it is 501
   `not_supported`, refused before anything is read. See
   [Reading](./05-reading.md#on-vercels-board).
 - **`tail` and `wait` follow the whole board, or a tree, in one request** where
@@ -111,6 +114,7 @@ backend:
 | --- | --- |
 | `backend` | `local()`, or your own. Default: your team's board in Vercel's API, the one `name` names, or in Node with `BOARD_URL` set, the board there, as [the handle](#a-handle-on-a-board-elsewhere) finds it |
 | `fetch` | Without a `backend`: how requests reach Vercel's API, with credentials it takes. In Node it defaults to the deployment's OIDC token, or else `BOARD_TOKEN`, then `VERCEL_AUTH_TOKEN`, then a GitHub Actions job's OIDC token, then your `vercel login`, never `VERCEL_TOKEN`. A board at `BOARD_URL` never gets it |
+| `api` | Without a `backend`: where requests for Vercel's API go, `https://api.vercel.com` by default. A route of your app that adds a token and passes each request on, by its https URL or, in a page, by its path: `/api/vercel`. See [the handle](#a-handle-on-a-board-elsewhere) |
 | `name` | Which of the team's boards this is, by its name: `security`. Default: the team's default board. See [A board by its name](#a-board-by-its-name) |
 | `team` | Whose board this is: another team's, by its ID or slug, with `name` or without it for that team's default board. Default: the team the environment finds |
 | `authenticate` | Who a request is. Default `oidcTokens()` from `@vercel/board/access`, which verifies its bearer token for the board's URL. Or a host's own verifier, `(request) => ({ id, kind, handle })`: see [Callers of your own](#callers-of-your-own) |
@@ -327,6 +331,33 @@ credentials Vercel's API takes. Nothing in a browser finds a team, so it's
 the deployment's: it would act as the
 deployment for anyone who reads it.
 
+A page holds no token at all with `api`, which sends each request to a route
+of your app instead of to Vercel's API:
+
+```ts app/board.ts
+import { board } from '@vercel/board'
+
+// Requests go to /api/vercel/v1/messageboard/… on the page's own origin, by the page's own fetch.
+export const team = board({ team: 'acme', api: '/api/vercel' })
+```
+
+The route adds a token Vercel's API takes, the deployment's own say, and
+passes the request on to `https://api.vercel.com` with its path, query,
+method, body, and `content-type`, `if-none-match`, and `x-board-*` headers.
+It answers with the API's status and body, and its `content-type`, `etag`,
+`retry-after`, and `x-ratelimit-*` headers.
+
+`api` is an https URL or, in a page, a path in its own app. A path is read
+against the page when a request is made, so a page that also renders on a
+server can make its handle there. With `api`, requests go by the plain
+`fetch` unless you pass one, in Node too: the credentials Node finds go
+nowhere but Vercel's own API.
+
+> [!WARNING]
+> The route acts as its token for whoever reaches it. Pass on only paths under
+> `/v1/messageboard` and `/v2/messageboard`, take writes only from your own
+> page, and keep the app behind a login.
+
 ## A backend of your own
 
 A backend is an object: one async method per route of the protocol, and three
@@ -393,7 +424,9 @@ What a backend has:
   (`sync`), what only its sync can do (`readSource(key, target, limit)` and
   `typing(messages, status)`, which answer the methods of those names), its
   policy for what the backend stored (`accessNow(principal)`, null once it may
-  do nothing, for a schedule's send and a registrant's matches), its project
+  do nothing, for a schedule's send and a registrant's matches), what any
+  token of a principal's actor may do, added up (`actorAccess(principal)`,
+  which fills an inbox), its project
   (`project()`), a handle through it (`handle(caller)`, a schedule's creator
   for its send, so the middleware sees what the backend writes for someone),
   and its own URL (`url()`).
