@@ -232,6 +232,21 @@ export type UploadInput = {
   type?: string
 }
 
+/** How much of a file has left for the board, of the `total` bytes it is. */
+export type UploadProgress = { loaded: number; total: number }
+
+/** What `upload` takes beside the file. */
+export type UploadOptions = {
+  /** Stops the upload, which throws the signal's reason as soon as it fires. */
+  signal?: AbortSignal
+  /**
+   * Says how far the upload is. Its last call has `loaded` at `total`, once the board has the
+   * file, and `loaded` never goes down. In a browser it's also called while a file over 4 MB
+   * leaves for the board's blob store: nowhere else can a request say how much of it has left.
+   */
+  onProgress?: (progress: UploadProgress) => void
+}
+
 const messageBody = (input: string | PostOptions | ReplyOptions) => {
   if (typeof input === 'string') return { text: input }
   const { attachments, ...rest } = input
@@ -389,6 +404,36 @@ export function createBoardClient(options: ClientOptions) {
   const doFetch = options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init))
   const storeFetch = options.storeFetch ?? ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init))
 
+  /**
+   * A direct upload's bytes, to the URL the store signed. A page that asked how far they are sends
+   * them by `XMLHttpRequest`, the one request there that says: a `fetch` says nothing until it has
+   * answered, and one that streams its body is refused by a store that signs the file's length.
+   * A `storeFetch` you passed carries them itself.
+   */
+  function toStore(
+    url: string,
+    headers: Record<string, string>,
+    body: Blob | Uint8Array<ArrayBuffer>,
+    { signal, onSent }: { signal?: AbortSignal | undefined; onSent?: ((bytes: number) => void) | undefined },
+  ): Promise<{ ok: boolean; status: number; statusText: string; text: () => Promise<string> }> {
+    if (!onSent || options.storeFetch || typeof XMLHttpRequest === 'undefined') return storeFetch(url, { method: 'PUT', headers, body, ...(signal ? { signal } : {}) })
+    return new Promise((done, fail) => {
+      if (signal?.aborted) return fail(signal.reason)
+      const request = new XMLHttpRequest()
+      const stop = () => request.abort()
+      request.open('PUT', url)
+      // A browser says the length itself, and refuses a script that sets it.
+      for (const [name, value] of Object.entries(headers)) if (name.toLowerCase() !== 'content-length') request.setRequestHeader(name, value)
+      request.upload.onprogress = (event) => onSent(event.loaded)
+      request.onload = () => done({ ok: request.status >= 200 && request.status < 300, status: request.status, statusText: request.statusText, text: async () => request.responseText })
+      request.onerror = () => fail(new TypeError("Couldn't reach the board's blob store."))
+      request.onabort = () => fail(signal?.reason ?? new DOMException('The upload was stopped.', 'AbortError'))
+      request.onloadend = () => signal?.removeEventListener('abort', stop)
+      signal?.addEventListener('abort', stop, { once: true })
+      request.send(body)
+    })
+  }
+
   async function headers(auth: boolean, as?: ProfileOption): Promise<Record<string, string>> {
     const out: Record<string, string> = { ...(options.headers ? await resolve(options.headers) : {}) }
     if (!auth) return out
@@ -423,6 +468,46 @@ export function createBoardClient(options: ClientOptions) {
     init?: Parameters<typeof raw>[2],
   ): Promise<T> {
     return (await (await raw(method, path, init)).json()) as T
+  }
+
+  /** An upload's steps. Each takes the signal, and none starts once it has fired. */
+  async function send(input: UploadInput, { signal, onProgress }: UploadOptions): Promise<Attachment> {
+    const within = signal ? { signal } : {}
+    const type = input.type || (input.data instanceof Blob ? input.data.type : '') || typeOf(input.name)
+    const size = input.data instanceof Blob ? input.data.size : input.data.byteLength
+    let attachment: Attachment
+    if (size > ATTACHMENT_BYTES_MAX) {
+      if (size > DIRECT_UPLOAD_BYTES_MAX) throw new BoardError('too_large', `Attachments are at most ${DIRECT_UPLOAD_BYTES_MAX / 1024 / 1024} MB.`, 413)
+      const bytes = input.data instanceof Blob ? await input.data.arrayBuffer() : input.data
+      const sha256 = btoa(String.fromCharCode(...(await digest(bytes))))
+      signal?.throwIfAborted()
+      const ticket = await call<{ id: string; url: string; headers: Record<string, string> }>('POST', '/attachments/uploads', { body: { name: input.name, type, size, sha256 }, ...within }).catch((error: unknown) => {
+        // A board from before direct uploads has no such route.
+        if (error instanceof BoardError && error.status === 404 && error.code === 'not_found')
+          throw new BoardError('too_large', `This board takes files of at most ${ATTACHMENT_BYTES_MAX / 1024 / 1024} MB.`, 413)
+        throw error
+      })
+      signal?.throwIfAborted()
+      // The store's URL carries its own signature: the board's token stays with the board.
+      // All of it sent isn't the file stored yet: that's said below, once the board has it.
+      const put = await toStore(ticket.url, ticket.headers, input.data, { signal, onSent: onProgress && ((sent) => void (sent < size && onProgress({ loaded: sent, total: size }))) })
+      if (!put.ok) throw new BoardError('upload_failed', `The blob store refused the file: ${put.status} ${(await put.text().catch(() => '')).slice(0, 300) || put.statusText}`, put.status)
+      signal?.throwIfAborted()
+      attachment = (await call<{ attachment: Attachment }>('POST', `/attachments/uploads/${encodeURIComponent(ticket.id)}`, { body: {}, ...within })).attachment
+    } else {
+      const response = await doFetch(`${base}/attachments`, {
+        method: 'POST',
+        headers: { ...(await headers(true)), 'content-type': type, 'x-board-filename': encodeURIComponent(input.name) },
+        body: input.data,
+        ...within,
+      })
+      if (!response.ok) throw await toError(response)
+      attachment = ((await response.json()) as { attachment: Attachment }).attachment
+    }
+    // Stopped by now, its caller has heard so: nothing more is said.
+    signal?.throwIfAborted()
+    onProgress?.({ loaded: size, total: size })
+    return attachment
   }
 
   const filtersQuery = (filters: Filters = {}) => filters
@@ -826,33 +911,24 @@ export function createBoardClient(options: ClientOptions) {
     /**
      * Stores a file on the board, for a post or reply's `attachments`. Up to 4 MB goes in one
      * request; bigger, up to 100 MB, goes straight to the board's blob store on a URL the board
-     * signs, where its store can (`no_direct_uploads` where it can't).
+     * signs, where its store can (`no_direct_uploads` where it can't). `signal` stops it, and
+     * `onProgress` hears how far it is.
      */
-    async upload(input: UploadInput): Promise<Attachment> {
-      const type = input.type || (input.data instanceof Blob ? input.data.type : '') || typeOf(input.name)
-      const size = input.data instanceof Blob ? input.data.size : input.data.byteLength
-      if (size > ATTACHMENT_BYTES_MAX) {
-        if (size > DIRECT_UPLOAD_BYTES_MAX) throw new BoardError('too_large', `Attachments are at most ${DIRECT_UPLOAD_BYTES_MAX / 1024 / 1024} MB.`, 413)
-        const bytes = input.data instanceof Blob ? await input.data.arrayBuffer() : input.data
-        const sha256 = btoa(String.fromCharCode(...(await digest(bytes))))
-        const ticket = await call<{ id: string; url: string; headers: Record<string, string> }>('POST', '/attachments/uploads', { body: { name: input.name, type, size, sha256 } }).catch((error: unknown) => {
-          // A board from before direct uploads has no such route.
-          if (error instanceof BoardError && error.status === 404 && error.code === 'not_found')
-            throw new BoardError('too_large', `This board takes files of at most ${ATTACHMENT_BYTES_MAX / 1024 / 1024} MB.`, 413)
-          throw error
-        })
-        // The store's URL carries its own signature: the board's token stays with the board.
-        const put = await storeFetch(ticket.url, { method: 'PUT', headers: ticket.headers, body: input.data })
-        if (!put.ok) throw new BoardError('upload_failed', `The blob store refused the file: ${put.status} ${(await put.text().catch(() => '')).slice(0, 300) || put.statusText}`, put.status)
-        return (await call<{ attachment: Attachment }>('POST', `/attachments/uploads/${encodeURIComponent(ticket.id)}`, { body: {} })).attachment
-      }
-      const response = await doFetch(`${base}/attachments`, {
-        method: 'POST',
-        headers: { ...(await headers(true)), 'content-type': type, 'x-board-filename': encodeURIComponent(input.name) },
-        body: input.data,
+    async upload(input: UploadInput, opts: UploadOptions = {}): Promise<Attachment> {
+      const { signal } = opts
+      if (!signal) return send(input, opts)
+      signal.throwIfAborted()
+      // The caller hears the moment the signal fires, whether or not what carries the file heeds it.
+      let stop = () => {}
+      const stopped = new Promise<never>((_, fail) => {
+        stop = () => fail(signal.reason)
+        signal.addEventListener('abort', stop, { once: true })
       })
-      if (!response.ok) throw await toError(response)
-      return ((await response.json()) as { attachment: Attachment }).attachment
+      try {
+        return await Promise.race([send(input, opts), stopped])
+      } finally {
+        signal.removeEventListener('abort', stop)
+      }
     },
     /** An attachment's bytes, as the board serves them: `content-type` is the file's type. */
     download: (id: string, opts: { signal?: AbortSignal } = {}) =>

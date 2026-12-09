@@ -42,6 +42,8 @@ export {
   type TaskInBatch,
   type TaskOptions,
   type UploadInput,
+  type UploadOptions,
+  type UploadProgress,
   type WaitOptions,
   type Written,
 } from '../client/client.ts'

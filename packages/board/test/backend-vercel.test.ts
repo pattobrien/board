@@ -2934,6 +2934,77 @@ describe('vercel()', () => {
     }
   })
 
+  it("stops what an upload asked of Vercel's API and storage when its signal fires", async () => {
+    const api = fakeMessageboard()
+    // What each request for a file was told: its signal, read after the upload is stopped.
+    const told: { to: string; signal: AbortSignal | null | undefined }[] = []
+    /** A request that's held until it's stopped, as `fetch` holds one. */
+    const heldUntilStopped = (signal: AbortSignal | null | undefined) =>
+      new Promise<Response>((_resolve, reject) => signal?.addEventListener('abort', () => reject(signal.reason), { once: true }))
+    const answering = as(api, 'project:prj_pong:production')
+    /** A handle whose requests to Vercel's API are noted, with the one `holds` matches held. */
+    const pongThat = (holds: (to: string) => boolean, files: typeof fetch) =>
+      board({
+        backend: vercel({
+          team: 'team_test',
+          api: API,
+          fetch: ((input: RequestInfo | URL, init?: RequestInit) => {
+            const path = new URL(String(input)).pathname
+            const to = path.endsWith('/complete') ? 'complete' : path.endsWith('/attachments') ? 'start' : 'other'
+            if (to !== 'other') told.push({ to, signal: init?.signal })
+            return holds(to) ? heldUntilStopped(init?.signal) : answering(input, init)
+          }) as typeof fetch,
+          files,
+        }),
+        url: PONG_URL,
+      })
+
+    // A file that fits in one request, stopped while Vercel's storage has it.
+    const storage = ((_input: RequestInfo | URL, init?: RequestInit) => {
+      told.push({ to: 'storage', signal: init?.signal })
+      return heldUntilStopped(init?.signal)
+    }) as typeof fetch
+    const stop = new AbortController()
+    const small = pongThat(() => false, storage).upload({ data: new TextEncoder().encode('log'), name: 'a.log' }, { signal: stop.signal })
+    await vi.waitFor(() => expect(told.map((each) => each.to)).toEqual(['start', 'storage']))
+    stop.abort(new Error('changed my mind'))
+    await expect(small).rejects.toThrow('changed my mind')
+    expect(told.map((each) => [each.to, each.signal?.aborted])).toEqual([
+      ['start', true],
+      ['storage', true],
+    ])
+
+    // The same file, its bytes in storage, stopped while the API records it.
+    told.length = 0
+    const later = new AbortController()
+    const stored = pongThat((to) => to === 'complete', api.files).upload({ data: new TextEncoder().encode('log'), name: 'a.log' }, { signal: later.signal })
+    await vi.waitFor(() => expect(told.map((each) => each.to)).toEqual(['start', 'complete']))
+    later.abort(new Error('changed my mind later'))
+    await expect(stored).rejects.toThrow('changed my mind later')
+    expect(told.map((each) => [each.to, each.signal?.aborted])).toEqual([
+      ['start', true],
+      ['complete', true],
+    ])
+
+    // A file bigger than a request, which the handle sends to storage itself: stopped while the API records it.
+    told.length = 0
+    vi.stubGlobal('fetch', api.files)
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
+    })
+    const again = new AbortController()
+    const video = new Uint8Array(ATTACHMENT_BYTES_MAX + 1).fill(7)
+    video.set([0x66, 0x74, 0x79, 0x70], 4)
+    const big = pongThat((to) => to === 'complete', api.files).upload({ data: video, name: 'after.mp4', type: 'video/mp4' }, { signal: again.signal })
+    await vi.waitFor(() => expect(told.map((each) => each.to)).toEqual(['start', 'complete']))
+    again.abort(new Error('changed my mind again'))
+    await expect(big).rejects.toThrow('changed my mind again')
+    expect(told.map((each) => [each.to, each.signal?.aborted])).toEqual([
+      ['start', true],
+      ['complete', true],
+    ])
+  })
+
   it('refuses an empty file as invalid_request, as every board does, and asks the API nothing', async () => {
     const api = fakeMessageboard()
     const pong = pongBoard(api)

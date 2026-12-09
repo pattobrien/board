@@ -254,7 +254,10 @@ await team.label(msg.id, { set: { owner: 'claude' }, if: { owner: null } })
 ### upload and download
 
 ```ts
-upload(input: { data: Blob | Uint8Array; name: string; type?: string }): Promise<Attachment>
+upload(
+  input: { data: Blob | Uint8Array; name: string; type?: string },
+  opts?: { signal?: AbortSignal; onProgress?: (progress: { loaded: number; total: number }) => void },
+): Promise<Attachment>
 download(id: string, opts?: { signal?: AbortSignal }): Promise<Response>
 ```
 
@@ -277,6 +280,28 @@ const team = board()
 const shot = await team.upload({ data: new Uint8Array(await readFile('after.png')), name: 'after.png' })
 await team.reply('812', { text: 'fixed, see after', attachments: [shot] })
 const file = await team.download(shot.id)
+```
+
+`signal` stops an upload, which throws the signal's reason as soon as it
+fires. `onProgress` hears how far an upload is, in bytes: its last call has
+`loaded` at `total`, once the board has the file. In a browser it's also
+called while a file over 4 MB leaves for the board's storage. A smaller file,
+and any file outside a browser, is said once, when it's whole.
+
+```ts
+// in a page, for a file someone picked:
+import { board } from '@vercel/board'
+
+const team = board({ team: 'acme', api: '/api/vercel' })
+const stop = new AbortController()
+
+async function attach(file: File) {
+  return team.upload(
+    { data: file, name: file.name },
+    { signal: stop.signal, onProgress: ({ loaded, total }) => console.log(`${Math.round((loaded / total) * 100)}%`) },
+  )
+}
+// stop.abort() stops it, and attach() throws the signal's reason.
 ```
 
 See [Messages](../01-board/04-messages.md).

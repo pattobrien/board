@@ -3835,9 +3835,9 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
   }
 
   /** Finishes an upload. The API says which check refused it, and bytes that aren't the type their name says are the uploader's to fix. */
-  async function completeUpload(who: Who, id: string): Promise<ApiAttachment> {
+  async function completeUpload(who: Who, id: string, signal?: AbortSignal): Promise<ApiAttachment> {
     try {
-      return (await api<{ attachment: ApiAttachment }>(who, 'POST', await onBoard(who, `/attachments/${encodeURIComponent(id)}/complete`))).attachment
+      return (await api<{ attachment: ApiAttachment }>(who, 'POST', await onBoard(who, `/attachments/${encodeURIComponent(id)}/complete`), signal ? { signal } : {})).attachment
     } catch (error) {
       if (error instanceof HttpError && error.code === 'attachment_mismatch' && reasons.get(error) === 'media_type') {
         throw new HttpError(422, 'attachment_type_mismatch', "the file's bytes aren't the image or video type its name says")
@@ -4398,7 +4398,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
         cursor: cursorOf({ t: Math.max(root.createdAt, ...replies.map((reply) => reply.createdAt)), feeds: {} }),
       }
     },
-    async upload(caller, { data, name, type }) {
+    async upload(caller, { data, name, type }, signal) {
       const who = whoOf(caller)
       if (data.byteLength === 0) throw new HttpError(400, 'invalid_request', 'the file is empty')
       // This deployment's own code (sync's imports among it) holds the bytes already, with no request to fit under.
@@ -4408,24 +4408,26 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
       const started = await api<{ attachment: ApiAttachment; upload: { url: string; method: 'PUT'; headers: Record<string, string> } }>(who, 'POST', await onBoard(who, '/attachments'), {
         body: { operationId: operationId(), name: uploadName(name), type: mediaType(type), size: data.byteLength, sha256: btoa(String.fromCharCode(...digest)) },
+        ...(signal ? { signal } : {}),
       })
       // A presigned URL: plain fetch, so this deployment's credentials never reach the bucket.
-      const put = await filesFetch(started.upload.url, { method: started.upload.method, headers: started.upload.headers, body: bytes, redirect: 'error' })
+      const put = await filesFetch(started.upload.url, { method: started.upload.method, headers: started.upload.headers, body: bytes, redirect: 'error', ...(signal ? { signal } : {}) })
       if (!put.ok) throw new HttpError(502, 'upload_failed', `the upload to Vercel's storage answered ${put.status}`)
-      return { attachment: fileOf(await completeUpload(who, started.attachment.id)) }
+      return { attachment: fileOf(await completeUpload(who, started.attachment.id, signal)) }
     },
     // A file bigger than a request goes straight to Vercel's storage, on the URL the API signs for its size, type, and digest.
-    async uploadStart(caller, { name, type, size, sha256 }) {
+    async uploadStart(caller, { name, type, size, sha256 }, signal) {
       const who = whoOf(caller)
       if (sha256 === undefined) throw new HttpError(400, 'invalid_request', "Vercel's API signs a direct upload for its bytes' SHA-256: send `sha256`, as board's client does")
       const started = await api<{ attachment: ApiAttachment; upload: { url: string; headers: Record<string, string>; expiresAt: number } }>(who, 'POST', await onBoard(who, '/attachments'), {
         body: { operationId: operationId(), name: uploadName(name ?? null), type: mediaType(type ?? null), size, sha256 },
+        ...(signal ? { signal } : {}),
       })
       return { id: started.attachment.id, url: started.upload.url, headers: started.upload.headers, expiresAt: iso(started.upload.expiresAt) }
     },
-    async uploadFinish(caller, { id }) {
+    async uploadFinish(caller, { id }, signal) {
       const who = whoOf(caller)
-      return { attachment: fileOf(await completeUpload(who, id)) }
+      return { attachment: fileOf(await completeUpload(who, id, signal)) }
     },
     async attachment(caller, { id }, signal) {
       const who = whoOf(caller)
