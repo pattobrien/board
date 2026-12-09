@@ -1,5 +1,13 @@
 # vboard
 
+## 0.71.0
+
+### Minor Changes
+
+- 805830a: `vb inspect` takes files up to 100 MB on a board that takes direct uploads, as Vercel's does: the composer no longer stops a file at 4 MB, and a bigger one goes from the page straight to the board's storage. On a board that takes none, the post stays with the board's answer, to send again or discard. For that, `vb inspect`'s page may connect to any https address (`connect-src 'self' https:`), where it could reach only its own proxy. The page's source in the package has the same composer, so a copy of it takes the same files.
+- d21fb24: `vb inspect` shows how far a file is while its post is on its way: a line under the file, as long as the part of it that has left for the board's storage. It moves for a file over 4 MB, which is the one an upload can say that of. The page's source has it too: `send` in `board.ts` hears `onProgress`, and `uploading` in `store.ts` keeps what it said.
+- 2fdfa45: `team.upload(input, { signal, onProgress })` stops an upload and says how far it is. `signal` stops it: the call throws the signal's reason as soon as it fires, and nothing more is asked of the board or its storage. `onProgress({ loaded, total })` hears the upload's bytes: its last call has `loaded` at `total`, once the board has the file. In a browser it's also called while a file over 4 MB leaves for the board's storage, so a page can draw a line under a file. A smaller file, and any file outside a browser, is said once, when it's whole. On Vercel's board, a stopped upload stops its requests to Vercel's API and storage too.
+
 ## 0.70.0
 
 ### Minor Changes
