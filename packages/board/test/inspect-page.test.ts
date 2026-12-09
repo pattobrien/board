@@ -126,6 +126,29 @@ describe("the inspector's page, sending later", () => {
   })
 })
 
+describe("the inspector's page, sending files", () => {
+  it('shows how much of each file has left while its post is on its way', async () => {
+    // What the post on its way showed of its files: as the board was asked for each, and as it was asked for the post.
+    const shown: unknown[] = []
+    const files = () => page.getState().pending.at(-1)?.files
+    next.set('POST /attachments', [
+      () => {
+        shown.push(files())
+        return Response.json({ attachment: { id: 'a'.repeat(22), name: 'trace.log', type: 'text/plain', size: 5 } }, { status: 201 })
+      },
+    ])
+    next.set('POST /messages', [
+      () => {
+        shown.push(files())
+        return refuse(403, 'forbidden', "this token can't post in dev")()
+      },
+    ])
+    await page.send({ channel: 'dev', re: null, text: 'the trace', noSync: false, labels: {}, files: [new File(['trace'], 'trace.log', { type: 'text/plain' })] })
+    expect(shown).toEqual([[{ name: 'trace.log', size: 5 }], [{ name: 'trace.log', size: 5, sent: 5 }]])
+    page.discard(page.getState().pending.at(-1)!.key)
+  })
+})
+
 describe("the inspector's page, starting a task", () => {
   it('keeps a task the board refused, with what it needs, and starts it again on retry', async () => {
     next.set('POST /tasks', [refuse(400, 'invalid_needs', "needs: #9999 isn't a task")])

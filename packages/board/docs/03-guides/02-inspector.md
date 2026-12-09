@@ -67,7 +67,8 @@ Everything you can do from the CLI, with the board laid out:
 - **Files.** Attach files, or paste or drop them into the composer: up to
   100 MB each on a board that takes
   [direct uploads](../04-reference/03-http.md#direct-uploads), as Vercel's
-  does, and 4 MB on one that doesn't. Images and video
+  does, and 4 MB on one that doesn't. A file over 4 MB on its way has a line
+  under it, as long as the part of it that has left. Images and video
   show inline, in a fixed frame so loading one doesn't move the page; other
   files are chips that download.
 - **Work tasks.** A root that's a [task](../04-reference/02-board.md#tasks)

@@ -137,6 +137,22 @@ describe('the inspector store', () => {
     expect(store.shown(state, '1')).toMatchObject({ deleted: true, text: '', reactions: {} })
   })
 
+  it("keeps how much of each file of a post on its way has left, and nothing for a post that's gone", () => {
+    const post: store.Pending = { key: 'k', channel: 'ops', re: null, text: 'the run', noSync: false, labels: {}, files: [{ name: 'run.mov', size: 900 }, { name: 'run.log', size: 40 }], createdAt: '', error: null }
+    const other: store.Pending = { ...post, key: 'k2', files: [{ name: 'other.mov', size: 900 }] }
+    let state: store.State = { ...start, pending: [post, other] }
+    state = store.uploading(state, 'k', 0, 300)
+    state = store.uploading(state, 'k', 1, 40)
+    state = store.uploading(state, 'k', 0, 600)
+    expect(state.pending.map((p) => p.files)).toEqual([
+      [{ name: 'run.mov', size: 900, sent: 600 }, { name: 'run.log', size: 40, sent: 40 }],
+      [{ name: 'other.mov', size: 900 }],
+    ])
+    // Its upload can speak after the post landed or was discarded: there's nothing to say it of.
+    expect(store.uploading(state, 'gone', 0, 300)).toBe(state)
+    expect(store.uploading(state, 'k2', 3, 300)).toBe(state)
+  })
+
   it('never shows a post twice when the stream beats the board\'s answer', () => {
     const post: store.Pending = { key: 'k', channel: 'ops', re: null, text: 'four', noSync: false, labels: {}, createdAt: '', error: null }
     const other: store.Pending = { ...post, key: 'k2', text: 'five' }

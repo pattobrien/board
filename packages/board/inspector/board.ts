@@ -658,7 +658,10 @@ export async function send(
   }
   set((s) => ({ ...s, pending: [...s.pending.filter((p) => p.key !== key), pending] }))
   try {
-    const attachments = await Promise.all(files.map((file) => team.upload({ data: file, name: file.name })))
+    // Each file says how much of it has left, which the post on its way shows under it.
+    const attachments = await Promise.all(
+      files.map((file, nth) => team.upload({ data: file, name: file.name }, { onProgress: ({ loaded }) => set((s) => store.uploading(s, key, nth, loaded)) })),
+    )
     const content = {
       text: post.text,
       ...(attachments.length ? { attachments } : {}),

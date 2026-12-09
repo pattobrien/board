@@ -307,6 +307,7 @@ button.group-name:hover, .group-name.unread, .group-name[data-here] { color: var
 .file { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 8px; border: 1px solid var(--hairline); background: var(--shade); color: var(--dim); font-size: 12px; }
 button.file:hover { background: var(--shade-hover); color: var(--bright); }
 .file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.message.pending .file { background-image: linear-gradient(var(--bright), var(--bright)); background-repeat: no-repeat; background-position: left bottom; background-size: 0 2px; }
 .file button { color: var(--faint); display: inline-flex; }
 .file button:hover { color: var(--bright); }
 .composer-files { margin: 0 12px 4px; }

@@ -23,8 +23,8 @@ export type Pending = {
   text: string
   noSync: boolean
   labels: Record<string, string>
-  /** Files going with it, shown while it's on its way. */
-  files?: { name: string; size: number }[]
+  /** Files going with it, shown while it's on its way: `sent` is how many of a file's bytes its upload last said have left. */
+  files?: { name: string; size: number; sent?: number }[]
   /** Set for one to send later: when, and how often. It's kept until the board has its schedule. */
   later?: ScheduleTiming
   /** Set for a thread that starts as a task: what it waits for, and the actor it's for. */
@@ -301,6 +301,14 @@ function listed(state: State, message: MessageView): State {
 export function sent(state: State, key: string, message: MessageView): State {
   const next = merge({ ...state, pending: state.pending.filter((p) => p.key !== key) }, [message])
   return message.re === null ? listed(next, message) : next
+}
+
+/** A file of a post on its way, `sent` bytes of it gone, as its upload says. A post that's gone by then changes nothing. */
+export function uploading(state: State, key: string, file: number, sent: number): State {
+  const post = state.pending.find((p) => p.key === key)
+  if (!post?.files?.[file]) return state
+  const files = post.files.map((each, nth) => (nth === file ? { ...each, sent } : each))
+  return { ...state, pending: state.pending.map((p) => (p === post ? { ...p, files } : p)) }
 }
 
 /** The channel of a live reply whose thread its listing doesn't have, so its first page is read again; else null. */
