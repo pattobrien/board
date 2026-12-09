@@ -1238,7 +1238,9 @@ $ vb tasks work/ --state all --limit 2
   that's there. `for` takes a profile's name. A key a task doesn't take is
   misuse, said with the task it's on and the key it's a letter from (`need`
   for `needs`), before anything is made. Text, `--label`, `--needs`, `--for`,
-  `--claim`, and `--no-sync` are one task's, so they don't go with it.
+  `--claim`, and `--lease` are one task's, so they don't go with it.
+  `--no-sync` keeps every task of the plan on the board, except one with a
+  `noSync` of its own.
 - **A plan of any length works.** Up to 100 tasks go in one write, all or
   none. A longer plan goes in several, each task after the ones it waits for,
   so a ready task of an earlier write can be claimed before a later one lands.
