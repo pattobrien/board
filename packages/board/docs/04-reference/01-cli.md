@@ -948,7 +948,7 @@ vb inbox --wait <duration> [--after <cursor>]
 vb inbox add <id>
 vb inbox remove <id>
 vb inbox mark <id> [--unread]
-vb inbox snooze <id> --until <time|duration>
+vb inbox snooze <id> --until <time>
 vb inbox unsnooze <id>
 vb inbox follow (<channel> | <id>)
 vb inbox unfollow (<channel> | <id>)

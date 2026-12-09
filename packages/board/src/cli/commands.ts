@@ -270,7 +270,7 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
         name: 'snooze',
         description: 'hide an item until a time, or until something arrives in it',
         arguments: [id('any message of its thread, or the message added by itself')],
-        options: [option('until', 'when it comes back: a time, or how long from now (3h, 1d)', 'time|duration')],
+        options: [option('until', 'when it comes back: a time, or how long from now (3h, 1d)')],
         examples: [
           { name: 'snooze a thread for three hours', value: 'inbox snooze 790 --until 3h' },
           { name: 'snooze it until a time', value: 'inbox snooze 790 --until 2026-11-27T09:00:00Z' },
@@ -390,7 +390,7 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
     options: [],
     examples: [
       { name: "list the team's boards", value: 'list' },
-      { name: "another team's", value: 'ls --scope acme' },
+      { name: "another team's", value: 'list --scope acme' },
     ],
   },
   {

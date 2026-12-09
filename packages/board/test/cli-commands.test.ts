@@ -123,6 +123,25 @@ describe("the CLI's commands, as data", () => {
       }
   })
 
+  it("writes every example with each command's own name, never an alias, as the Vercel CLI asks of the examples it lists", () => {
+    for (const command of [...commands, ...Object.values(local).map((own) => own.spec)]) {
+      const subcommands = command.subcommands ?? []
+      for (const example of [command, ...subcommands].flatMap((own) => own.examples)) {
+        const argv = words(example.value)
+        expect(argv[0], example.value).toBe(command.name)
+        // The first word that names a subcommand, by its name or an alias: its arguments can come before it (sources slack read).
+        const named = argv.slice(1).find((word) => subcommands.some((sub) => sub.name === word || sub.aliases?.includes(word)))
+        if (named !== undefined) expect(subcommands.map((sub) => sub.name), example.value).toContain(named)
+      }
+    }
+  })
+
+  it('gives --since and --until a time, with -s and -u, as the Vercel CLI asks of every command it runs', () => {
+    const ranges = every.flatMap((path) => path.at(-1)!.options.filter((option) => ['since', 'until'].includes(option.name)).map((option) => ({ at: `${path.map((command) => command.name).join(' ')} --${option.name}`, option })))
+    expect(ranges.map(({ at }) => at)).toEqual(expect.arrayContaining(['schedule --until', 'inbox snooze --until']))
+    for (const { at, option } of ranges) expect({ type: option.type, short: option.short, value: option.value }, at).toEqual({ type: 'string', short: option.name[0], value: 'time' })
+  })
+
   it('takes rm for every remove and delete, and del for a delete too, as the Vercel CLI does for every command it runs', async () => {
     const removing = every.filter((path) => ['remove', 'delete'].includes(path.at(-1)!.name))
     expect(removing.map((path) => path.map((command) => command.name).join(' '))).toEqual(expect.arrayContaining(['delete', 'sync remove']))
