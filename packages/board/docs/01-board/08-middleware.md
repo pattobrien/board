@@ -73,7 +73,7 @@ it's made, as the caller's post.
 | | |
 | --- | --- |
 | `write` | `{ kind: 'post', channel, re, text, labels, attachments }` or `{ kind: 'edit', id, channel, re, text }`. `re` is the thread's root, or null for a root; IDs are strings, as clients see them |
-| `author` | Who's writing: the actor, with `kind` (`person`, `agent`, `deployment`, `workflow`, `external`). An import's is the actor it lands as: a profile of its sync's principal, unless it's the board's own sync's ([platform users](./03-identity.md#platform-users)) |
+| `author` | Who's writing: the actor, with `kind` (`person`, `agent`, `deployment`, `workflow`, `external`). An import's is the actor it lands as: a profile of its sync's principal, unless it's the board's own sync's ([platform users](./03-identity.md#platform-users)), with `person` when its sync [says who they are](../02-sync/01-overview.md#who-a-platform-user-is) |
 | `source` | Where it came from (below) |
 | `respond(text)` | What to tell the author when it drops the write, where they wrote from |
 | `board` | The board's handle, acting as `board:middleware` |
@@ -94,7 +94,8 @@ What `respond` says goes back with a write it drops, where the write came from:
 
 - **Synced in:** a reply in the message's platform thread, posted by the app.
   It isn't on the board. The import's answer carries it, so sync says it there
-  whichever board keeps the log.
+  whichever board keeps the log. [Plain](../02-sync/08-plain.md#writing-to-plain)
+  isn't told: the board writes nothing there.
 - **The API:** a dropped write answers `422` with code `dropped`, and the
   message is what was responded (or `the board dropped this message`). The CLI
   prints it as `error: …`.

@@ -15,7 +15,7 @@ import { type Actor, type ExternalCopy, type Message } from '../contract/folds.t
 import { importedHandle, shownName, userIdOf } from '../contract/profiles.ts'
 import { extractMentions, isEmail, replaceMentions } from '../contract/mentions.ts'
 import { ATTACHMENT_BYTES_MAX, ATTACHMENTS_PER_MESSAGE_MAX, IMPORT_BYTES_MAX, MESSAGE_TEXT_MAX, platformAvatar, RemoteWatcherId, type Labels } from '../contract/schemas.ts'
-import { CHANNELS_LIMIT_DEFAULT, INBOX_EVENT_ID_MAX, REGISTERED_WATCHERS_MAX, type Discovery, type InboxEntry, type Me, type RegistrationView, type ScheduleView } from '../api/routes.ts'
+import { CHANNELS_LIMIT_DEFAULT, INBOX_EVENT_ID_MAX, REGISTERED_WATCHERS_MAX, type Discovery, type SourceEvent, type Me, type RegistrationView, type ScheduleView } from '../api/routes.ts'
 import type { Protocol } from '../api/protocol.ts'
 import { FULL_ACCESS, parseCan, type Access, type Permission } from './access.ts'
 import { authenticates, type Granted } from './auth.ts'
@@ -28,6 +28,7 @@ import { eventView, foldEvent, indexOf, lastFeed, loadBefore, OWN_CODE, pollFeed
 import { createReads, tablesConsumer } from './reads.ts'
 import { createdBy, createSchedules, type Schedule } from './schedules.ts'
 import { createTasks, taskLimits } from './tasks.ts'
+import { createInbox } from './inbox.ts'
 import type { BoardStore, MessageFilter, ThreadPosition } from '../store/types.ts'
 import { compileWatcher, createWatchers, ID, registrantSession, WATCH_ACTOR } from './watch.ts'
 import { ack, pull, pullInbox, type QueueSession } from './registered.ts'
@@ -189,6 +190,8 @@ function externalIdentity(author: ExternalAuthor, through: Granted | null, platf
       avatar: platformAvatar(author.avatar),
       ...(through === null ? {} : { via: viaOf(through) }),
       platform,
+      // Who they are on the board is the importing sync's word too.
+      ...(author.person !== undefined ? { person: author.person } : {}),
       // A sync elsewhere's word, which names it by the handle its credential gave it: checked as `via` shows.
       ...(through !== null && !through.id.startsWith('board:') ? { verified: true as const } : {}),
     },
@@ -263,6 +266,7 @@ function build(options: A2Options, binding: BoardBinding) {
     Object.keys(tails).length === 0 ? [] : [{ owner: WATCH_ACTOR, url: null, watch: structuredClone(tails), sync: [], hash: watchersHash(tails) }]
   const schedules = createSchedules({ store: log, scheduler: options.scheduler })
   const tasks = createTasks({ store: log, scheduler: options.scheduler })
+  const inbox = createInbox({ store: log })
   const projection = tablesConsumer(store.tables)
 
   /** Sync's delivery in progress here: its receipts are its consumer's appends, fenced by its attempt. */
@@ -293,7 +297,7 @@ function build(options: A2Options, binding: BoardBinding) {
       })
     : undefined
 
-  // The tables, watchers, and sync each keep their own place in the board's log.
+  // The tables, watchers, and sync each keep their own place in the board's log. An inbox is no consumer of it: each reader's own requests go through it.
   const consumers = [projection, watchers.boardConsumer, outbound].filter((consumer) => consumer !== undefined)
   const server = createServer({
     contract: boardContract,
@@ -353,6 +357,7 @@ function build(options: A2Options, binding: BoardBinding) {
   // posts as its creator, through board(), so the middleware sees it.
   schedules.bind({ writes, accessNow: binding.accessNow, send: async (identity, origin, input) => sendAs(identity, origin, input) })
   tasks.bind({ writes })
+  inbox.bind({ session, reads, accessNow: (principal) => binding.accessNow(principal), actorAccess: (principal) => binding.actorAccess(principal) })
   watchers.bind({ reads })
 
   /**
@@ -464,7 +469,6 @@ function build(options: A2Options, binding: BoardBinding) {
       labels: body.labels,
       noSync: body.noSync,
       id: body.id,
-      sync: body.sync,
       after: afterAt(body.after),
       // A schedule's send, which only this board's own schedules make.
       ...(schedule && !fromRequest(caller) ? { schedule } : {}),
@@ -515,6 +519,15 @@ function build(options: A2Options, binding: BoardBinding) {
       }
       return body
     },
+    inboxItems: async (caller, query, signal) => inbox.items(await identityOf(caller), query, signal),
+    inboxEvents: async (caller, query, signal) => inbox.events(await identityOf(caller), query, signal),
+    addInboxItem: async (caller, body, signal) => inbox.add(await identityOf(caller), body, signal),
+    removeInboxItem: async (caller, body, signal) => inbox.remove(await identityOf(caller), body, signal),
+    markInboxItem: async (caller, body, signal) => inbox.mark(await identityOf(caller), body, signal),
+    snoozeInboxItem: async (caller, body, signal) => inbox.snooze(await identityOf(caller), body, signal),
+    follow: async (caller, body, signal) => inbox.follow(await identityOf(caller), body, signal),
+    unfollow: async (caller, body, signal) => inbox.unfollow(await identityOf(caller), body, signal),
+    follows: async (caller, query, signal) => inbox.follows(await identityOf(caller), query, signal),
     async channels(caller, { prefix, after, limit = CHANNELS_LIMIT_DEFAULT }) {
       const { principal } = (await identityOf(caller))
       const { state, index } = await session.state(channelsReducer)
@@ -1000,7 +1013,7 @@ function build(options: A2Options, binding: BoardBinding) {
             ...(body.origin && !ownSync(caller) ? { importedBy: principal.id } : {}),
             after: afterAt(body.after),
             attachments,
-            links: await linksOf(principal, body.links),
+            links: await linksOf(principal, body.links, attachments.length),
             introduces,
           })
           return posted.id
@@ -1035,7 +1048,7 @@ function build(options: A2Options, binding: BoardBinding) {
       else if (body.op === 'react')
         await writeReaction(writes, { identity: author, authorized: await authorized('react'), emoji: body.emoji, remove: body.remove ?? false, from: body.from })
       else if (body.op === 'labels') await writeLabels(writes, { identity: author, authorized: await authorized('label'), set: body.set, unset: body.unset, if: body.if })
-      else await writeLinks(writes, { identity: author, authorized: await authorized('post'), links: (await linksOf(principal, body.links)) ?? [], from: body.from })
+      else await writeLinks(writes, { identity: author, authorized: await authorized('post'), links: (await linksOf(principal, body.links, found.attachments.length)) ?? [], from: body.from })
       return { message: ref(found.id) }
     },
 
@@ -1182,13 +1195,13 @@ function build(options: A2Options, binding: BoardBinding) {
       // x-board-can reads, as a sandbox's policy never reaches them.
       const { principal } = (await needSync(caller, 'read an inbox', true))
       const everywhere = principal.access.everywhere('sync')
-      const entries: InboxEntry[] = []
+      const entries: SourceEvent[] = []
       if (everywhere) {
         const channels = channel !== undefined ? [channel] : Object.keys((await inboxes.state(inboxesReducer)).state).filter((found) => found.startsWith(`${key}:`))
         for (const found of channels)
           for (const event of await inboxServer.session(inboxSession(found)).history())
             if (event.type === 'external.received' && event.payload.sync === key)
-              entries.push({ id: event.id, channel: found, createdAt: new Date(event.createdAt).toISOString(), sync: key, event: event.payload.event, raw: rawOf(event.payload) } as InboxEntry)
+              entries.push({ id: event.id, channel: found, createdAt: new Date(event.createdAt).toISOString(), sync: key, event: event.payload.event, raw: rawOf(event.payload) } as SourceEvent)
       }
       const pushers = new Set([principal.id, ...(everywhere ? Object.keys((await registry.state()).byOwner) : [])])
       for (const pusher of pushers)
@@ -1196,7 +1209,7 @@ function build(options: A2Options, binding: BoardBinding) {
           const pushed = event.payload as { inbox?: string; event?: { sync: string; event: PlatformEvent } & KeptRaw }
           if (event.type !== 'watch.matched' || pushed.inbox !== key || !pushed.event) continue
           if (channel !== undefined && pushed.event.event.channel !== channel) continue
-          entries.push({ id: event.id, channel: pushed.event.event.channel, createdAt: new Date(event.createdAt).toISOString(), sync: pushed.event.sync, event: pushed.event.event, raw: rawOf(pushed.event) } as InboxEntry)
+          entries.push({ id: event.id, channel: pushed.event.event.channel, createdAt: new Date(event.createdAt).toISOString(), sync: pushed.event.sync, event: pushed.event.event, raw: rawOf(pushed.event) } as SourceEvent)
         }
       return { events: entries.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, limit ?? 50) }
     },
@@ -1361,11 +1374,17 @@ function build(options: A2Options, binding: BoardBinding) {
    * readers see that snapshot as the message's. Any other keeps its URL, and the platform's
    * snapshot if it came with one.
    */
-  async function linksOf(principal: Granted, links: readonly (Omit<Link, 'message'> & { message: string | null })[] | undefined): Promise<Link[] | undefined> {
+  async function linksOf(principal: Granted, links: Extract<Protocol['syncImport']['input'], { op: 'links' }>['links'] | undefined, carried: number): Promise<Link[] | undefined> {
     if (!links) return undefined
     const { state: actors } = await session.state(actorsReducer)
+    // The files the importer copied for its snapshots, as the board stored them: with the
+    // message's own, at most what a message carries.
+    const copied = [...new Set(links.flatMap((link) => link.snapshot?.files.flatMap((file) => (file.attachment ? [file.attachment] : [])) ?? []))]
+    if (carried + copied.length > ATTACHMENTS_PER_MESSAGE_MAX) throw badRequest(`links: a message carries at most ${ATTACHMENTS_PER_MESSAGE_MAX} files, its links' among them`)
+    const stored = new Map((await attachmentsFor(principal, copied)).map((attachment) => [attachment.id, attachment]))
     return Promise.all(
-      links.map(async ({ message: ref, ...link }): Promise<Link> => {
+      links.map(async ({ message: ref, snapshot: sent, ...rest }): Promise<Link> => {
+        const link = { ...rest, snapshot: sent && { ...sent, files: sent.files.map(({ attachment, ...file }) => (attachment ? { ...file, attachment: stored.get(attachment)! } : file)) } }
         const id = ref === null ? null : indexOf(ref)
         const found = id === null || id === 0 ? null : await reads.message(id)
         if (!found || found.deleted || !principal.access.readable(found.channel)) return { ...link, message: null }
@@ -1406,7 +1425,7 @@ function build(options: A2Options, binding: BoardBinding) {
   }
 
   // The inbox's second and the watchers' last, where tests and tools look for them.
-  const servers = [server, inboxServer, schedules.server, registry.server, tasks.server, watchers.server]
+  const servers = [server, inboxServer, schedules.server, registry.server, tasks.server, inbox.server, watchers.server]
   return {
     methods,
     schedules,

@@ -77,7 +77,8 @@ board thread an external thread belongs to, like GitHub's review threads),
 (reading a message), `isRoot`, `context`, `fetchRoot`, `links`, `locate` and
 `url`, `mention` and `findByEmail`, `read` and `join`, `uploadFiles` and
 `refusesFiles`, `startTyping`, and `intercept` and `missed` (webhook events the
-adapter doesn't emit).
+adapter doesn't emit). `person` says
+[who a platform user is](./01-overview.md#who-a-platform-user-is) on the board.
 When no hook covers what an adapter gets wrong, extend the adapter
 ([Chat SDK's guide](https://chat-sdk.dev/docs/platform-adapters)) or write a
 native provider.
@@ -251,6 +252,7 @@ If storing fails, the webhook answers 500 so the platform retries.
 | `canStartThreads` | `false` | A board root can start a thread in a mirrored channel. |
 | `singleReaction` | `false` | One reaction per person per message, as on WhatsApp. |
 | `uploadsFiles` | `false` | Files go to the platform with `uploadFiles`; otherwise each gets a line in the text. |
+| `person` | none | [Who a platform user is](./01-overview.md#who-a-platform-user-is) on the board: `(user) => actorId \| null`. Take it in your own options and pass it on. |
 
 ## Optional methods
 
@@ -261,13 +263,14 @@ Each has a default that does nothing, or says the platform can't:
 | `edit(thread, message, body)`, `delete(thread, message)`, `react(thread, message, emoji, added)` | Changes to messages already delivered |
 | `startTyping(thread, latest, status?)` | `typing(id, status)` on the board that runs the entry |
 | `uploadFiles(thread, files)`, `deleteFiles(ids)`, `refusesFiles(error)` | Files out. `refusesFiles` tells a permanent refusal (notes instead) from a failure worth retrying |
-| `fetchFile(file)` | Files in |
+| `fetchFile(file, raw)` | Files in. `raw` is the event that named the file, as the inbox kept it, for a platform whose event is the file |
 | `fetchRoot(thread)` | Recovering a root when a reply arrives in a thread the board hasn't seen |
 | `fetchLink(link, linker)` | Reading a linked message the platform didn't describe. `linker` is the message that links it, where the platform may have described it since |
 | `permalink(event)` | A sync function's `permalink()`: the platform's own link to the event's message |
 | `inboxChannel(key, thread)` | The platform channel a thread is in (`desk:support` for `desk:support:t_812`), without calling the platform: `sync.channel` going out, which `channels` routes by |
 | `read(target, { limit })` | A source read on the board that runs the entry: `readSource(key, target)`, `GET /sources/:key/read` |
 | `join(target)` | Adds the app to a channel so `read` can read it: `joinSource(key, target)`, `POST /sources/:key/join` |
+| `respond(thread, text)` | What a [middleware](../01-board/08-middleware.md#telling-the-author) responded to a write from your platform that it dropped. It posts a reply in the thread; override it to say nothing where that isn't the board's to say, as [Plain](./08-plain.md#writing-to-plain) does |
 | `mention(actor)` | A board mention of one of your users in the platform's native form, as sync posts |
 | `mentionById(id)` | The same for a user the board hasn't met, from their ID alone (`desk:user:7`). Return null unless the ID is all a mention needs, and for anything that isn't a user's ID |
 | `findByEmail(email)` | `@[ada@acme.com]` mentions, looked up as sync posts |

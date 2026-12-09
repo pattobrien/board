@@ -4,9 +4,9 @@ import type { ExternalAuthor } from '../contract/external.ts'
 import { markdownOf } from './chat.ts'
 import { z } from 'zod'
 import { envelope, eventSchema } from './events.ts'
-import { UnreadableError, type ProviderDelivery, type ProviderPost, type ReceivedEvent, type ResolvedTarget, type SyncContext } from './provider.ts'
+import { UnreadableError, type ProviderDelivery, type ProviderPost, type PersonOf, type ReceivedEvent, type ResolvedTarget, type SyncContext } from './provider.ts'
 import { createLinearAdapter } from '@chat-adapter/linear'
-import { connectChat } from './connect.ts'
+import { connectChat } from './connect-chat.ts'
 import { ownWrites, type OwnWrites } from './own-writes.ts'
 import { channels, type SyncFn, type SyncUnit } from './fn.ts'
 import { slug, tagOf } from './tags.ts'
@@ -25,12 +25,24 @@ export type LinearAdapterOptions = {
   apiKey?: never
   webhookSecret?: never
   apiUrl?: never
+  /**
+   * Which person on the board a Linear user is: their actor ID (`vercel:user:u_abc123`), or null
+   * for no one. It shows beside them as this sync's word (`person` on their author view), and they
+   * stay the Linear user. The board asks about the author of every event, so keep what you look up.
+   */
+  person?: PersonOf
 }
 export type LinearKeyOptions = {
   apiKey: string
   webhookSecret: string
   apiUrl?: string
   adapter?: never
+  /**
+   * Which person on the board a Linear user is: their actor ID (`vercel:user:u_abc123`), or null
+   * for no one. It shows beside them as this sync's word (`person` on their author view), and they
+   * stay the Linear user. The board asks about the author of every event, so keep what you look up.
+   */
+  person?: PersonOf
 }
 export type LinearOptions = LinearAdapterOptions | LinearKeyOptions
 
@@ -289,6 +301,7 @@ export class LinearProvider extends ChatSyncProvider<LinearEvent> {
     }
     super({
       platform: 'linear',
+      person: given.person,
       adapter,
       ...(own ? { ownWrites: own } : {}),
       canStartThreads: true,

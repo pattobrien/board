@@ -139,6 +139,13 @@ export type BoardBinding = {
    * snapshot, so what it checks is what it appends to.
    */
   accessNow(principal: Known, grants?: readonly StoredGrant[]): Promise<Access | null>
+  /**
+   * What any token of a principal's actor may do now, under board()'s defaults and the board's
+   * grants, whatever narrows this one: a repository's runs are one actor, whichever branch or
+   * workflow a grant asks of a run. Null once none may do anything. A backend that keeps inboxes
+   * fills an actor's by it, and shows each request only what that request may read.
+   */
+  actorAccess(principal: Known): Promise<Access | null>
   /** Which grants, or which rule, decide `channel` for a principal under board()'s `access`, and what they give: what `explain` answers. */
   explain(principal: Known, channel: string): Promise<Decided>
   /** The board's own Vercel project and team, as board() knows them: what discovery names, for clients to mint tokens with. */
@@ -192,6 +199,11 @@ export interface Backend extends ProtocolMethods {
    * False when left out, as for a backend that only stores, where board() settles them.
    */
   readonly settlesMentions?: boolean
+  /**
+   * Whether a read by text or mention after a cursor answers a part of what came since at a time, saying `more: true`
+   * whenever it stopped short, as vercel()'s does: `vb()` then asks it for the page it shows. False when left out.
+   */
+  readonly readsAfterInParts?: boolean
   /**
    * Whether board()'s sync runs its entry `key` here: false for one another deployment holds, as vercel()'s
    * deployments of one project hold each of its keys once (production takes one from a preview). Sync takes webhooks,

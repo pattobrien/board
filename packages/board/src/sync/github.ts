@@ -5,9 +5,9 @@ import type { ExternalAuthor, ExternalEvent } from '../contract/external.ts'
 import { markdownOf } from './chat.ts'
 import { z } from 'zod'
 import { envelope, eventSchema } from './events.ts'
-import type { ReceivedEvent, ResolvedTarget, SyncContext } from './provider.ts'
+import type { PersonOf, ReceivedEvent, ResolvedTarget, SyncContext } from './provider.ts'
 import { createGitHubAdapter } from '@chat-adapter/github'
-import { connectChat } from './connect.ts'
+import { connectChat } from './connect-chat.ts'
 import { ownWrites } from './own-writes.ts'
 import { into, withRoutes, type SyncFn, type SyncUnit } from './fn.ts'
 
@@ -291,6 +291,12 @@ export type GitHubAdapterOptions = {
   token?: never
   webhookSecret?: never
   apiUrl?: never
+  /**
+   * Which person on the board a GitHub user is: their actor ID (`vercel:user:u_abc123`), or null
+   * for no one. It shows beside them as this sync's word (`person` on their author view), and they
+   * stay the GitHub user. The board asks about the author of every event, so keep what you look up.
+   */
+  person?: PersonOf
 }
 export type GitHubTokenOptions = {
   token: string
@@ -298,6 +304,12 @@ export type GitHubTokenOptions = {
   apiUrl?: string
   adapter?: never
   botUserId?: never
+  /**
+   * Which person on the board a GitHub user is: their actor ID (`vercel:user:u_abc123`), or null
+   * for no one. It shows beside them as this sync's word (`person` on their author view), and they
+   * stay the GitHub user. The board asks about the author of every event, so keep what you look up.
+   */
+  person?: PersonOf
 }
 export type GitHubOptions = GitHubAdapterOptions | GitHubTokenOptions
 
@@ -389,6 +401,7 @@ export class GitHubProvider extends ChatSyncProvider<GitHubEvent> {
     }
     super({
       platform: 'github',
+      person: given.person,
       adapter: options.adapter,
       ...(own ? { ownWrites: own } : {}),
       canStartThreads: false,

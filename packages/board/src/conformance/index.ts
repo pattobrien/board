@@ -1,23 +1,24 @@
 import { everyChannel } from '../client/channels.ts'
-import { INBOX_EVENT_ID_MAX, type Explanation, type GrantView, type Me, type MessageView, type RegistrationView } from '../api/routes.ts'
-import { BoardError, type ExplainPrincipal, type TaskInBatch, type TaskOptions } from '../client/client.ts'
+import { INBOX_EVENT_ID_MAX, type Explanation, type GrantView, type InboxEventView, type InboxItemView, type Me, type MessageView, type RegistrationView } from '../api/routes.ts'
+import { BoardError, type ExplainPrincipal, type InboxQuery, type TaskInBatch, type TaskOptions } from '../client/client.ts'
 import { block } from '../contract/blocks.ts'
 import { canonical } from '../contract/data-schemas.ts'
+import { MESSAGE_TEXT_MAX } from '../contract/schemas.ts'
 import { canText, compileAccess, type Permission } from '../server/access.ts'
 import type { Board } from '../server/board.ts'
 
 /**
  * Checks that a board speaks the protocol, through a handle on it (`conformance(board())`), as
- * `vb` and agents use it: every board answers all of it. A board may keep no schedules, tasks, or
- * files, or no index to find threads by what their messages say or who wrote them, and says so with a
- * 501, which the kit reports as not kept here. It writes to one channel
+ * `vb` and agents use it: every board answers all of it. A board may keep no schedules, tasks,
+ * inboxes, or files, or no index to find threads by what their messages say or who wrote them, and
+ * says so with a 501, which the kit reports as not kept here. It writes to one channel
  * (`conformance` by default), and for the tasks checks that need two, to `tasks` under it, keeps
  * every post on the board, and deletes what it posted. The one
  * schema it registers, `conformance@1`, stays: a schema version is never removed.
  */
 
 /** What a check is about, for the report's headings. */
-export type CheckGroup = 'core' | 'paging' | 'search' | 'schedules' | 'tasks' | 'grants' | 'schemas' | 'attachments' | 'watchers' | 'sync'
+export type CheckGroup = 'core' | 'paging' | 'search' | 'schedules' | 'tasks' | 'inbox' | 'grants' | 'schemas' | 'attachments' | 'watchers' | 'sync'
 
 export type CheckResult = {
   group: CheckGroup
@@ -160,6 +161,8 @@ type Context = {
   principals: Principals
   /** The board's own Vercel team, as its discovery names it. */
   team: string | null
+  /** Set once an inbox didn't have what it was waited for: the checks after it look once, so a board that keeps none right is told so without a wait for each. */
+  inboxLate?: true
 }
 
 type Check = { group: CheckResult['group']; name: string; run: (ctx: Context) => Promise<void | string> }
@@ -167,12 +170,13 @@ type Check = { group: CheckResult['group']; name: string; run: (ctx: Context) =>
 /**
  * The groups a board may keep none of, saying so with a 501: a board without a scheduler answers
  * `no_scheduler`, and without a blob store `no_files`; one that keeps no tasks answers `no_tasks`,
+ * one that keeps no inboxes `no_inbox`,
  * a backend of one's own that keeps no grants `no_grants`, and one that keeps no schemas
  * `no_schemas`. `search` is finding threads by what their messages say, and reading every channel
- * under a pattern at once: a board with no index for either, as Vercel's has none, answers
+ * under a pattern at once: a board with no index for one, as Vercel's has none for a pattern, answers
  * `not_supported`. A board that's meant to keep something and doesn't yet answers otherwise, and fails.
  */
-const OPTIONAL = new Set<CheckGroup>(['search', 'schedules', 'tasks', 'grants', 'schemas', 'attachments'])
+const OPTIONAL = new Set<CheckGroup>(['search', 'schedules', 'tasks', 'inbox', 'grants', 'schemas', 'attachments'])
 
 const needRoot = (ctx: Context) => {
   check(ctx.root && ctx.reply, "posting failed, so there's nothing to read")
@@ -398,6 +402,46 @@ async function reply(ctx: Context, re: string, text: string, extra: { after?: st
   return message
 }
 
+/** A handle a mention can type: `@julian`, `@julian/claude`. */
+const TYPED_HANDLE = /^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?(?:\/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)?$/i
+
+/** Why a check of what a mention by name or ID covers can't run here: a board expands names only for a reader of every channel, and a mention types only some handles. */
+function unexpanded(ctx: Context): string | null {
+  if (!ctx.me.can['*']?.includes('read')) return "the caller doesn't read every channel, and a board expands a mention's names only for one that does"
+  if (!TYPED_HANDLE.test(ctx.me.handle)) return `the caller's handle, ${ctx.me.handle}, isn't one a mention can type`
+  return null
+}
+
+/** A post that mentions no one, and one that mentions an agent under the caller that no one has written as: the caller's handle covers what's under its ID. */
+async function agentMentioned(ctx: Context) {
+  const decoy = await post(ctx, `conformance: pqn${ctx.labels.conformance} mentions no one`)
+  const m = await post(ctx, `conformance: @[${ctx.me.actor}+pqg${ctx.labels.conformance}] look`)
+  return { decoy, m }
+}
+
+/** A post that mentions no one, and one with the caller's handle left as typed: why not, where the board settled it. */
+async function handleTyped(ctx: Context) {
+  const decoy = await post(ctx, `conformance: pqn${ctx.labels.conformance} mentions no one`)
+  // Settling the handle to an ID longer than it would pass the longest text, so it stays as typed.
+  const text = `conformance: @${ctx.me.handle} `.padEnd(MESSAGE_TEXT_MAX, 'x')
+  const m = await post(ctx, text)
+  if (m.text !== text) return 'the board settled the mention'
+  return { decoy, m }
+}
+
+/** The posts of the run's channel's events after its start that mention `mentions`, read on a page at a time (20 at most) until one is `id`'s. */
+async function postedMentioning(ctx: Context, mentions: string, id: string): Promise<string[]> {
+  const posted: string[] = []
+  let after = ctx.start
+  for (let pages = 0; pages < 20; pages++) {
+    const page = await ctx.board.poll({ channel: ctx.channel, mentions, label: ctx.labels, after })
+    posted.push(...page.events.flatMap((event) => (event.type === 'message.posted' && event.message ? [event.message.id] : [])))
+    if (posted.includes(id) || page.cursor === after) break
+    after = page.cursor
+  }
+  return posted
+}
+
 /** A task of this run's, in a thread of its own that stays on the board: the run deletes its root at the end, which cancels it. */
 async function task(ctx: Context, text: string, options: TaskOptions & { labels?: Record<string, string>; attachments?: string[] } = {}) {
   const { labels, ...rest } = options
@@ -441,6 +485,69 @@ async function soon(found: () => Promise<boolean>, what: string) {
     if (Date.now() >= deadline) throw new Mismatch(`${what}, within a few seconds`)
     await new Promise((resolve) => setTimeout(resolve, 250))
   }
+}
+
+/**
+ * The inbox checks' reader: this run's credential as its profile `conformance`, an actor of its
+ * own, whose inbox the run writes to. It has to be another actor than the run: nobody's own writes
+ * reach their own inbox.
+ */
+async function inboxOf(ctx: Context): Promise<{ reader: Board; actor: string; principal: string } | string> {
+  const reader = ctx.board.as('conformance')
+  // A board that keeps no inboxes says so first, whatever this run writes as.
+  await reader.inbox.items({ limit: 1 })
+  const who = await reader.me()
+  if (who.actor === ctx.me.actor) return 'this credential writes as one actor only, so no other actor can write to its inbox'
+  return { reader, actor: who.actor, principal: who.principal }
+}
+
+/** A reader's item for a thread, among its inbox's newest. */
+const inboxItem = async (reader: Board, thread: string, query: InboxQuery = {}) =>
+  (await reader.inbox.items({ limit: 100, ...query })).items.find((item) => item.thread === thread && item.message === null)
+
+/** As `soon`, for what a board adds to an inbox a moment after a write: once a wait has run out, the checks after it look once. */
+async function inboxSoon(ctx: Context, found: () => Promise<boolean>, what: string) {
+  if (ctx.inboxLate) {
+    if (!(await found())) throw new Mismatch(what)
+    return
+  }
+  await soon(found, what).catch((error: unknown) => {
+    if (error instanceof Mismatch) ctx.inboxLate = true
+    throw error
+  })
+}
+
+/** A reader's item for a thread, once it's as `how` says: a board may add to an inbox a moment after the write. */
+async function arrives(ctx: Context, reader: Board, thread: string, how: (item: InboxItemView) => boolean, what: string): Promise<InboxItemView> {
+  let found: InboxItemView | undefined
+  await inboxSoon(ctx, async () => {
+    found = await inboxItem(reader, thread)
+    return found !== undefined && how(found)
+  }, what)
+  return found!
+}
+
+/** The first change after `after` in a reader's inbox that `match` takes, and the cursor past it. */
+async function changes(ctx: Context, reader: Board, after: string, match: (event: InboxEventView) => boolean, what: string): Promise<{ event: InboxEventView; cursor: string }> {
+  let found: InboxEventView | undefined
+  let cursor = after
+  await inboxSoon(ctx, async () => {
+    const page = await reader.inbox.poll({ after: cursor, wait: ctx.inboxLate ? 0 : 2 })
+    cursor = page.cursor
+    found = page.events.find(match)
+    return found !== undefined
+  }, what)
+  return { event: found!, cursor }
+}
+
+/** Takes what a check left in its reader's inbox and on the board: its items, the threads it followed by posting in them, and the reader's own posts. */
+async function leaveInbox(reader: Board, items: readonly string[], posts: readonly string[] = []) {
+  for (const id of items) {
+    // A message with an item of its own names it first, and its thread's after.
+    for (let left = 2; left > 0 && (await reader.inbox.remove(id).catch(() => false)); left--);
+    await reader.inbox.unfollow({ thread: id }).catch(() => {})
+  }
+  for (const id of [...posts].reverse()) await reader.delete(id).catch(() => {})
 }
 
 /** That each claim that lost a race was told the task is claimed. */
@@ -735,7 +842,7 @@ const CHECKS: Check[] = [
       check(ctx.root, "posting failed, so there's no thread to reply in")
       // The caller wrote the root, so the board knows it, and of any who share its handle it's the one in the thread.
       const { handle, actor } = ctx.me
-      if (!/^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?(?:\/[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)?$/i.test(handle)) return `the caller's handle, ${handle}, isn't one a mention can type`
+      if (!TYPED_HANDLE.test(handle)) return `the caller's handle, ${handle}, isn't one a mention can type`
       const nobody = `conformance-nobody-${Date.now().toString(36)}`
       const sent = await reply(ctx, ctx.root.id, `conformance: over to @${handle} and @${nobody}`)
       const settled = `conformance: over to @[${actor}] and @${nobody}`
@@ -746,6 +853,62 @@ const CHECKS: Check[] = [
       check(more.length === 0, `the answer's mentions should have one entry a handle, got ${more.length + 2}`)
       const kept = (await ctx.board.thread(ctx.root.id)).replies.find((message) => message.id === sent.id)
       check(kept?.text === settled, `the message should read back as it was stored, got ${show(kept?.text)}`)
+    },
+  },
+  {
+    group: 'core',
+    name: 'finds a mention of an agent the board does not know under your actor ID by your handle, in a wait',
+    run: async (ctx) => {
+      const why = unexpanded(ctx)
+      if (why) return why
+      const { handle, actor } = ctx.me
+      const { decoy, m } = await agentMentioned(ctx)
+      const events = await postedMentioning(ctx, handle, m.id)
+      check(events.includes(m.id), `the events that mention ${handle} should include ${m.id} being posted, which mentions an agent under ${actor}`)
+      check(!events.includes(decoy.id), `the events that mention ${handle} should leave out ${decoy.id}, which mentions no one`)
+    },
+  },
+  {
+    group: 'core',
+    name: 'finds your handle left as typed by your actor ID, in a wait',
+    run: async (ctx) => {
+      const why = unexpanded(ctx)
+      if (why) return why
+      const { handle, actor } = ctx.me
+      const made = await handleTyped(ctx)
+      if (typeof made === 'string') return made
+      const { decoy, m } = made
+      const events = await postedMentioning(ctx, actor, m.id)
+      check(events.includes(m.id), `the events that mention ${actor} should include ${m.id} being posted, which mentions @${handle} as typed`)
+      check(!events.includes(decoy.id), `the events that mention ${actor} should leave out ${decoy.id}, which mentions no one`)
+    },
+  },
+  {
+    group: 'search',
+    name: 'finds threads by a mention of an agent the board does not know under your actor ID by your handle',
+    run: async (ctx) => {
+      const why = unexpanded(ctx)
+      if (why) return why
+      const { handle, actor } = ctx.me
+      const { decoy, m } = await agentMentioned(ctx)
+      const read = await ctx.board.threads({ channel: ctx.channel, mentions: handle, label: ctx.labels })
+      check(read.threads.some((t) => t.message.id === m.id), `the threads that mention ${handle} should include ${m.id}, which mentions an agent under ${actor}, got ${show(read.threads.map((t) => t.message.id))}`)
+      check(!read.threads.some((t) => t.message.id === decoy.id), `the threads that mention ${handle} should leave out ${decoy.id}, which mentions no one`)
+    },
+  },
+  {
+    group: 'search',
+    name: 'finds threads by your handle left as typed, by your actor ID',
+    run: async (ctx) => {
+      const why = unexpanded(ctx)
+      if (why) return why
+      const { handle, actor } = ctx.me
+      const made = await handleTyped(ctx)
+      if (typeof made === 'string') return made
+      const { decoy, m } = made
+      const read = await ctx.board.threads({ channel: ctx.channel, mentions: actor, label: ctx.labels })
+      check(read.threads.some((t) => t.message.id === m.id), `the threads that mention ${actor} should include ${m.id}, which mentions @${handle} as typed, got ${show(read.threads.map((t) => t.message.id))}`)
+      check(!read.threads.some((t) => t.message.id === decoy.id), `the threads that mention ${actor} should leave out ${decoy.id}, which mentions no one`)
     },
   },
   {
@@ -766,6 +929,214 @@ const CHECKS: Check[] = [
       await ctx.board.edit(lookalike.id, 'conformance: deploy fixed')
       alike(await found('1000'), [], 'the threads "1000" finds, once the message that said it is edited')
       alike(await found('deploy fixed'), [lookalike.id], 'the threads "deploy fixed" finds, once a message is edited to say it')
+    },
+  },
+  {
+    group: 'search',
+    name: 'finds threads by text with who wrote it, where it came from, and several labels, on the message that holds it',
+    run: async (ctx) => {
+      // A word of this run's alone, so no other run's messages match it.
+      const word = `pqa${ctx.labels.conformance}`
+      const root = await ctx.board.post(ctx.channel, { text: 'conformance: parity root', labels: { ...ctx.labels, kind: 'parity' }, noSync: true })
+      ctx.posted.push(root.id)
+      // The text is in a reply by another actor than the root's: an agent of the caller's.
+      const held = await ctx.board.as('conformance').reply(root.id, { text: `conformance: ${word} in a reply`, noSync: true })
+      ctx.posted.push(held.id)
+      const found = async (filters: Parameters<Board['threads']>[0], text = word) => (await ctx.board.threads({ channel: ctx.channel, text, ...filters })).threads.map((t) => t.message.id)
+      alike(await found({ by: held.by.actor }), [root.id], `the threads ${word} by the reply's author finds`)
+      alike(await found({ by: 'me' }), [], `the threads ${word} by the root's author finds, who didn't write it`)
+      alike(await found({ from: 'board' }), [root.id], `the threads ${word} from board finds`)
+      // Labels on the root count for its reply, every one of them, one of a label's values.
+      alike(await found({ label: { ...ctx.labels, kind: 'nope|parity' } }), [root.id], `the threads ${word} with kind=nope|parity finds, by the labels on its root`)
+      alike(await found({ by: `nobody-${ctx.labels.conformance}` }), [], `the threads ${word} by someone no one goes by finds`)
+      alike(await found({ from: 'slack' }), [], `the threads ${word} from slack finds`)
+      alike(await found({ label: { ...ctx.labels, kind: 'nope' } }), [], `the threads ${word} with kind=nope finds`)
+      // Where it came from, on an imported reply in the native thread, where this token can sync.
+      const registered = await registerSync(ctx)
+      if ('skip' in registered) return
+      const key = SYNC_KEY
+      const imported = `pqi${ctx.labels.conformance}`
+      const author = { id: `${key}:user:${ctx.labels.conformance}`, handle: 'conformance', name: 'Conformance', avatar: null, isBot: false }
+      const origin = { thread: `${key}:${ctx.labels.conformance}:parity`, message: '2' }
+      try {
+        // The native thread is synced to a platform thread first, as a sync that delivered it says, so a reply there comes into it.
+        await ctx.board.syncReceipt({ kind: 'thread', message: root.id, target: origin.thread, targetKind: 'thread', cause: 'request' })
+        await ctx.board.syncImport({ op: 'post', author, from: key, re: root.id, text: `conformance: ${imported} from a platform`, noSync: true, origin: { channel: `${key}:${ctx.labels.conformance}`, ...origin, subthread: null, context: null } })
+      } catch (error) {
+        await ctx.board.register({ ...registered.where, watch: {} }).catch(() => {})
+        if (error instanceof BoardError && error.status === 403) return
+        throw error
+      }
+      try {
+        alike(await found({ from: key }, imported), [root.id], `the threads ${imported} from ${key} finds, by the imported reply`)
+        alike(await found({ from: 'board' }, imported), [], `the threads ${imported} from board finds, whose root alone was written on the board`)
+      } finally {
+        await ctx.board.syncImport({ op: 'delete', author, from: key, origin }).catch(() => {})
+        await ctx.board.register({ ...registered.where, watch: {} }).catch(() => {})
+        await leaveInbox(ctx.board.as('conformance'), [root.id])
+      }
+    },
+  },
+  {
+    group: 'search',
+    name: 'finds threads by text in one thread, and under a pattern',
+    run: async (ctx) => {
+      const word = `pqt${ctx.labels.conformance}`
+      const a = await post(ctx, `conformance: ${word} in A`)
+      const b = await post(ctx, `conformance: ${word} in B`)
+      // The tasks checks' channel, so a run leaves no channel behind.
+      const under = besideOf(ctx)
+      const child = await ctx.board.post(under, { text: `conformance: ${word} under`, labels: ctx.labels, noSync: true }).catch((error: unknown) => {
+        if (error instanceof BoardError && error.status === 403) return null
+        throw error
+      })
+      if (!child) return `this token can't post in ${under}`
+      ctx.posted.push(child.id)
+      const found = async (filters: Parameters<Board['threads']>[0]) => (await ctx.board.threads({ text: word, ...filters })).threads.map((t) => t.message.id).sort()
+      alike(await found({ re: a.id }), [a.id], `the threads ${word} finds in ${a.id}'s thread`)
+      alike(await found({ channel: `${ctx.channel}/` }), [a.id, b.id, child.id].sort(), `the threads ${word} finds under ${ctx.channel}/`)
+      // A and B are in ${ctx.channel}, outside the pattern of the channel under it.
+      alike(await found({ channel: `${under}/` }), [child.id], `the threads ${word} finds under ${under}/`)
+    },
+  },
+  {
+    group: 'search',
+    name: 'lists each thread once across the pages of a read by text, by its newest match',
+    run: async (ctx) => {
+      const word = `pqp${ctx.labels.conformance}`
+      // A's match is in a reply under a newer one that doesn't match, so its thread's first and newest messages don't say it.
+      const a = await post(ctx, 'conformance: paging A')
+      await reply(ctx, a.id, `conformance: ${word} in A`)
+      await reply(ctx, a.id, 'conformance: never mind')
+      const made = [a.id]
+      for (const name of ['B', 'C']) made.push((await post(ctx, `conformance: ${word} in ${name}`)).id)
+      await reply(ctx, made[1]!, `conformance: ${word} again`)
+      const seen: string[] = []
+      // A thread to a page: 10 pages at most, and 5 more past ones that held nothing, which a page can be with an older all the same.
+      let before: string | undefined
+      for (let pages = 0, empty = 0; ; ) {
+        const page = await ctx.board.threads({ channel: ctx.channel, text: word, limit: 1, ...(before ? { before } : {}) })
+        check(page.threads.length <= 1, `a page of a read by ${word} with limit 1 should hold 1 thread at most, got ${page.threads.length}`)
+        seen.push(...page.threads.map((t) => t.message.id))
+        if (page.threads.length > 0) pages++
+        else empty++
+        if (!page.older) break
+        check(pages < 10 && empty <= 5, `a read of ${word} a thread to a page should end within 10 pages, and it went on past ${pages} pages and ${empty} empty ones`)
+        before = page.older
+      }
+      // Order isn't checked: a board lists threads by latest activity, Vercel's by newest match.
+      check(new Set(seen).size === seen.length, `each thread should come once across the pages, got ${show(seen)}`)
+      alike([...seen].sort(), [...made].sort(), `the threads ${word} finds across its pages, by their older`)
+    },
+  },
+  {
+    group: 'search',
+    name: 'finds threads by a mention in any message of theirs, a name covering what is under it, with and without text',
+    run: async (ctx) => {
+      // No one goes by the word, so a mention of it stays as typed on every board.
+      const word = `pqm${ctx.labels.conformance}`
+      // Text of this run's alone, which a mention and the text must both match on one message.
+      const said = `pqk${ctx.labels.conformance}`
+      const a = await post(ctx, 'conformance: mention A')
+      await reply(ctx, a.id, `conformance: @${word}/agent please look at ${said}`)
+      await reply(ctx, a.id, 'conformance: never mind')
+      const b = await post(ctx, `conformance: @${word} hello`)
+      await post(ctx, `conformance: \`@${word}\` in code`)
+      // The text with no mention, and the text and the mention on two messages of one thread.
+      await post(ctx, `conformance: ${said} with no mention`)
+      const apart = await post(ctx, `conformance: @${word} in the root`)
+      await reply(ctx, apart.id, `conformance: ${said} in a reply`)
+      const found = async (filters: Parameters<Board['threads']>[0]) => (await ctx.board.threads({ channel: ctx.channel, ...filters })).threads.map((t) => t.message.id).sort()
+      const all = [a.id, b.id, apart.id].sort()
+      alike(await found({ mentions: word }), all, `the threads that mention ${word} or what is under it`)
+      alike(await found({ mentions: `${word}/agent` }), [a.id], `the threads that mention ${word}/agent`)
+      alike(await found({ mentions: `${word}x` }), [], `the threads that mention ${word}x`)
+      alike(await found({ mentions: word, text: said }), [a.id], `the threads that mention ${word} and say ${said} in the same message`)
+      alike(await found({ mentions: word, text: 'hello' }), [b.id], `the threads that mention ${word} and say "hello"`)
+      alike(await found({ channel: `${ctx.channel}/`, mentions: word }), all, `the threads under ${ctx.channel}/ that mention ${word}`)
+    },
+  },
+  {
+    group: 'search',
+    name: 'finds threads by text active after a message, oldest first, by any message of theirs',
+    run: async (ctx) => {
+      const word = `pqf${ctx.labels.conformance}`
+      const apart = () => new Promise((resolve) => setTimeout(resolve, 5))
+      await post(ctx, `conformance: ${word} before`)
+      await apart()
+      const a = await post(ctx, `conformance: ${word} in A`)
+      await apart()
+      const b = await post(ctx, `conformance: ${word} in B`)
+      await apart()
+      await reply(ctx, a.id, 'conformance: unrelated')
+      await apart()
+      await post(ctx, 'conformance: nothing here')
+      const found = async (filters: Parameters<Board['threads']>[0]) => (await ctx.board.threads({ channel: ctx.channel, after: a.id, ...filters })).threads.map((t) => t.message.id)
+      // Both boards list threads after a cursor by their latest activity, oldest first.
+      alike(await found({ text: word }), [b.id, a.id], `the threads ${word} finds active after ${a.id}`)
+      alike(await found({ text: word, limit: 1 }), [b.id], `the first thread ${word} finds active after ${a.id}`)
+      alike(await found({ text: `${word}zz` }), [], `the threads ${word}zz finds active after ${a.id}`)
+    },
+  },
+  {
+    group: 'search',
+    name: 'finds threads by text active after a message under a pattern and in every channel, oldest first, and reads on from the cursor',
+    run: async (ctx) => {
+      const word = `pqw${ctx.labels.conformance}`
+      const apart = () => new Promise((resolve) => setTimeout(resolve, 5))
+      // The tasks checks' channel, so a run leaves no channel behind: O and B are under the pattern, A and D outside it.
+      const beside = besideOf(ctx)
+      const besidePost = async (text: string) => {
+        const made = await ctx.board.post(beside, { text, labels: ctx.labels, noSync: true }).catch((error: unknown) => {
+          if (error instanceof BoardError && error.status === 403) return null
+          throw error
+        })
+        if (made) ctx.posted.push(made.id)
+        return made
+      }
+      // A match under the pattern before the start: a read after D that ignores D would list it.
+      const o = await besidePost(`conformance: ${word} older`)
+      if (!o) return `this token can't post in ${beside}`
+      await apart()
+      const d = await post(ctx, `conformance: ${word} before`)
+      await apart()
+      const a = await post(ctx, `conformance: ${word} in A`)
+      await apart()
+      const b = (await besidePost(`conformance: ${word} in B`))!
+      await apart()
+      await reply(ctx, a.id, 'conformance: unrelated')
+      await apart()
+      // A thread active since that doesn't say it: a read that ignores the text would list it.
+      await post(ctx, 'conformance: nothing here')
+      const ids = (page: { threads: { message: { id: string } }[] }) => page.threads.map((t) => t.message.id)
+      const under = `${beside}/`
+      // Under the pattern, B alone: A is outside it. In every channel, both, by their latest activity, oldest first.
+      const first = await ctx.board.threads({ channel: under, text: word, after: d.id })
+      check(!ids(first).includes(o.id), `the threads ${word} finds under ${under} active after ${d.id} should leave out ${o.id}, last active before it`)
+      alike(ids(first), [b.id], `the threads ${word} finds under ${under} active after ${d.id}`)
+      alike(ids(await ctx.board.threads({ text: word, after: d.id })), [b.id, a.id], `the threads ${word} finds in every channel active after ${d.id}`)
+      // A read after its cursor lists what's active since under the pattern, and one after that, nothing.
+      await apart()
+      await reply(ctx, a.id, 'conformance: unrelated again')
+      await reply(ctx, b.id, 'conformance: unrelated again')
+      const next = await ctx.board.threads({ channel: under, text: word, after: first.cursor })
+      alike(ids(next), [b.id], `the threads ${word} finds under ${under} after the cursor of a read that listed them`)
+      alike(ids(await ctx.board.threads({ channel: under, text: word, after: next.cursor })), [], `the threads ${word} finds under ${under} after the cursor of the read after it`)
+    },
+  },
+  {
+    group: 'search',
+    name: 'finds threads by text in the one reply --re names, and by text of any length in one thread',
+    run: async (ctx) => {
+      const word = `pqr${ctx.labels.conformance}`
+      // The word is only in the reply between the root and the newest one.
+      const root = await post(ctx, 'conformance: a root')
+      const x = await reply(ctx, root.id, `conformance: ${word} in X`)
+      const y = await reply(ctx, root.id, 'conformance: other')
+      const found = async (filters: Parameters<Board['threads']>[0]) => (await ctx.board.threads(filters)).threads.map((t) => t.message.id)
+      alike(await found({ re: x.id, text: word }), [root.id], `the threads ${word} finds in ${x.id}`)
+      alike(await found({ re: y.id, text: word }), [], `the threads ${word} finds in ${y.id}, which doesn't say it`)
+      alike(await found({ re: root.id, text: word.slice(0, 2) }), [root.id], `the threads ${word.slice(0, 2)} finds in ${root.id}'s thread`)
     },
   },
   {
@@ -1720,6 +2091,373 @@ const CHECKS: Check[] = [
     },
   },
   {
+    group: 'inbox',
+    name: "puts a thread in the inbox of whoever it mentions, as one item however many of its messages do, and not in its writer's",
+    run: async (ctx) => {
+      const inbox = await inboxOf(ctx)
+      if (typeof inbox === 'string') return inbox
+      const { reader, actor } = inbox
+      const root = await post(ctx, `conformance: one for @[${actor}]`)
+      try {
+        const answer = await reply(ctx, root.id, `conformance: and another for @[${actor}]`)
+        const item = await arrives(ctx, reader, root.id, (found) => found.unread === 2, `#${root.id} should be in the inbox of who it mentions, with both messages unread`)
+        same(item.reader, actor, "the item's reader")
+        same(item.message, null, "a thread's item's message")
+        same(item.first.id, root.id, "the item's first message")
+        same(item.last.id, answer.id, "the item's last message")
+        check(item.reasons.includes('mention'), `its reasons should include mention, got ${show(item.reasons)}`)
+        same(item.snoozed, null, 'until when a new item is snoozed')
+        check(!Number.isNaN(Date.parse(item.at)), `an item's at should be a time, got ${show(item.at)}`)
+        check(!(await inboxItem(ctx.board, root.id)), "a thread shouldn't be in its own writer's inbox")
+      } finally {
+        await leaveInbox(reader, [root.id])
+      }
+    },
+  },
+  {
+    group: 'inbox',
+    name: 'follows a thread for whoever a message in it mentions, from that message on, until they unfollow it',
+    run: async (ctx) => {
+      const inbox = await inboxOf(ctx)
+      if (typeof inbox === 'string') return inbox
+      const { reader, actor } = inbox
+      const root = await post(ctx, 'conformance: a thread its reader is named in')
+      try {
+        await reply(ctx, root.id, 'conformance: before the mention, for no one')
+        await reply(ctx, root.id, `conformance: can @[${actor}] look?`)
+        const named = await arrives(ctx, reader, root.id, () => true, `#${root.id} should be in the inbox of who a reply in it mentions`)
+        same(named.unread, 1, 'its unread: the mention, and not the reply written before it')
+        same((await reader.inbox.follows()).follows.find((follow) => follow.thread === root.id)?.by, 'mentioned', 'how a thread its reader was mentioned in is followed')
+        same((await reader.inbox.follow({ thread: root.id })).by, 'mentioned', 'how asking to follow it says it is followed')
+        await reply(ctx, root.id, 'conformance: after the mention, for who it named')
+        const next = await arrives(ctx, reader, root.id, (found) => found.unread === 2, `what's written in #${root.id} after a mention should reach who it mentioned`)
+        check(next.reasons.includes('mention') && next.reasons.includes('thread'), `its reasons should be the mention and the thread, got ${show(next.reasons)}`)
+        // Unfollowing is the way out, and a later mention follows it again.
+        same(await reader.inbox.unfollow({ thread: root.id }), true, 'unfollowing a thread a mention followed')
+        check(!(await reader.inbox.follows()).follows.some((follow) => follow.thread === root.id), "a thread its reader left shouldn't be among its follows")
+        await reply(ctx, root.id, 'conformance: after its reader left, for no one')
+        await reply(ctx, root.id, `conformance: and @[${actor}] again`)
+        await arrives(ctx, reader, root.id, (found) => found.unread === 3, `a later mention in #${root.id} should arrive, and not the reply written while its reader had left`)
+        await reply(ctx, root.id, 'conformance: after the second mention')
+        await arrives(ctx, reader, root.id, (found) => found.unread === 4, `a later mention should follow #${root.id} again`)
+      } finally {
+        await leaveInbox(reader, [root.id])
+      }
+    },
+  },
+  {
+    group: 'inbox',
+    name: "adds what's written in a channel its reader follows, and in a thread its reader posted in, but nothing its reader wrote",
+    run: async (ctx) => {
+      const inbox = await inboxOf(ctx)
+      if (typeof inbox === 'string') return inbox
+      const { reader } = inbox
+      const followed = await reader.inbox.follow({ channel: ctx.channel })
+      same(followed.channel, ctx.channel, 'the channel followed')
+      same(followed.by, 'asked', 'how a channel is followed')
+      const root = await post(ctx, 'conformance: written where its reader follows')
+      const mine: string[] = []
+      try {
+        const item = await arrives(ctx, reader, root.id, (found) => found.unread === 1, `#${root.id}, written in a followed channel, should be in the inbox`)
+        check(item.reasons.includes('channel'), `its reasons should include channel, got ${show(item.reasons)}`)
+        check((await reader.inbox.follows()).follows.some((follow) => follow.channel === ctx.channel && follow.by === 'asked'), 'its follows should list the channel')
+        same(await reader.inbox.unfollow({ channel: ctx.channel }), true, 'unfollowing a followed channel')
+        same(await reader.inbox.unfollow({ channel: ctx.channel }), false, 'unfollowing it again')
+        same(await reader.inbox.remove(root.id), true, 'removing its item')
+        // Posting in the thread follows it: its reader's own replies add nothing, the second in a thread it follows by then, and the next from someone else arrives.
+        mine.push((await reader.reply(root.id, { text: 'conformance: its reader, replying', noSync: true })).id)
+        mine.push((await reader.reply(root.id, { text: 'conformance: its reader, replying again', noSync: true })).id)
+        check(!(await inboxItem(reader, root.id)), "a reader's own replies shouldn't put their thread in its inbox")
+        await reply(ctx, root.id, 'conformance: for whoever follows the thread')
+        const back = await arrives(ctx, reader, root.id, (found) => found.unread >= 1, `#${root.id} should be back once someone replies in a thread its reader posted in`)
+        same(back.unread, 1, "its unread, which its reader's own replies add nothing to")
+        check(back.reasons.includes('thread') && !back.reasons.includes('channel'), `its reasons should be the thread and not the channel it unfollowed, got ${show(back.reasons)}`)
+        same((await reader.inbox.follows()).follows.find((follow) => follow.thread === root.id)?.by, 'posted', 'how a thread its reader posted in is followed')
+      } finally {
+        await reader.inbox.unfollow({ channel: ctx.channel }).catch(() => {})
+        await leaveInbox(reader, [root.id], mine)
+      }
+    },
+  },
+  {
+    group: 'inbox',
+    name: 'keeps an item until its reader removes it: reading leaves it, what arrives next brings a removed one back, and after unfollowing only a mention does',
+    run: async (ctx) => {
+      const inbox = await inboxOf(ctx)
+      if (typeof inbox === 'string') return inbox
+      const { reader, actor } = inbox
+      const root = await post(ctx, 'conformance: a thread to follow')
+      const mine: string[] = []
+      try {
+        mine.push((await reader.reply(root.id, { text: 'conformance: its reader, following', noSync: true })).id)
+        await reply(ctx, root.id, 'conformance: one')
+        await arrives(ctx, reader, root.id, (found) => found.unread === 1, `#${root.id} should be in the inbox of who posted in it`)
+        // Reading leaves it there.
+        same((await reader.inbox.mark(root.id)).unread, 0, 'its unread, once read')
+        check(await inboxItem(reader, root.id), 'a read item should stay in the inbox')
+        check(!(await inboxItem(reader, root.id, { unread: true })), "a read item shouldn't be among the unread ones")
+        check(await inboxItem(reader, root.id, { read: true }), 'a read item should be among the read ones')
+        check((await reader.inbox.mark(root.id, { unread: true })).unread > 0, 'an item marked unread should have something unread')
+        check(await inboxItem(reader, root.id, { unread: true }), 'an item marked unread should be among the unread ones')
+        check(!(await inboxItem(reader, root.id, { read: true })), "an item marked unread shouldn't be among the read ones")
+        await refused(reader.inbox.items({ unread: true, read: true }), 400, 'listing the items that are both read and unread')
+        // Removing isn't unfollowing.
+        same(await reader.inbox.remove(root.id), true, 'removing an item')
+        same(await reader.inbox.remove(root.id), false, 'removing it again')
+        check(!(await inboxItem(reader, root.id)), "a removed item shouldn't be in the inbox")
+        await reply(ctx, root.id, 'conformance: two')
+        same((await arrives(ctx, reader, root.id, () => true, `#${root.id} should be back with what arrived after it was removed`)).unread, 1, 'its unread, back after being removed')
+        // After unfollowing, a reply reaches no one, and a mention still does.
+        same(await reader.inbox.unfollow({ thread: root.id }), true, 'unfollowing a thread its reader posted in')
+        same(await reader.inbox.unfollow({ thread: root.id }), false, 'unfollowing it again')
+        same(await reader.inbox.remove(root.id), true, 'removing its item')
+        await reply(ctx, root.id, 'conformance: three, for no one')
+        await reply(ctx, root.id, `conformance: four, for @[${actor}]`)
+        const mentioned = await arrives(ctx, reader, root.id, () => true, `#${root.id} should be back with the mention`)
+        same(mentioned.unread, 1, "its unread: the mention, and not the reply before it in a thread it doesn't follow")
+        check(!mentioned.reasons.includes('thread'), `its reasons shouldn't include the thread it unfollowed, got ${show(mentioned.reasons)}`)
+        // Posting follows it again, and reads it up to the post.
+        mine.push((await reader.reply(root.id, { text: 'conformance: its reader, back', noSync: true })).id)
+        await reply(ctx, root.id, 'conformance: five')
+        const again = await arrives(ctx, reader, root.id, (found) => found.reasons.includes('thread'), `#${root.id} should be followed again once its reader posts in it`)
+        same(again.unread, 1, "its unread: what arrived after its reader's own post, which read it up to there")
+      } finally {
+        await leaveInbox(reader, [root.id], mine)
+      }
+    },
+  },
+  {
+    group: 'inbox',
+    name: "says where an item's unread messages start: at the first of them, further on as its reader reads, and nowhere once all are read",
+    run: async (ctx) => {
+      const inbox = await inboxOf(ctx)
+      if (typeof inbox === 'string') return inbox
+      const { reader } = inbox
+      const root = await post(ctx, 'conformance: a thread to read part of')
+      const mine: string[] = []
+      try {
+        mine.push((await reader.reply(root.id, { text: 'conformance: its reader, following', noSync: true })).id)
+        const one = await reply(ctx, root.id, 'conformance: one')
+        const two = await reply(ctx, root.id, 'conformance: two')
+        const item = await arrives(ctx, reader, root.id, (found) => found.unread === 2, `both replies in #${root.id} should reach who posted in it`)
+        same(item.unreadFrom, one.id, "where its unread starts: the first reply after its reader's own")
+        // Reading up to a message moves it past that one, and reading the thread leaves nowhere to start.
+        same((await reader.inbox.mark(one.id)).unreadFrom, two.id, 'where its unread starts, read up to the first of two')
+        same((await inboxItem(reader, root.id))?.unreadFrom, two.id, 'where its unread starts, as the inbox lists it')
+        same((await reader.inbox.mark(root.id)).unreadFrom, null, 'where its unread starts, once all of it is read')
+        same((await reader.inbox.mark(one.id, { unread: true })).unreadFrom, one.id, 'where its unread starts, marked unread from a message on')
+      } finally {
+        await leaveInbox(reader, [root.id], mine)
+      }
+    },
+  },
+  {
+    group: 'inbox',
+    name: 'adds a thread, or a reply by itself, by hand: each is an item of its own, and adding follows nothing',
+    run: async (ctx) => {
+      const inbox = await inboxOf(ctx)
+      if (typeof inbox === 'string') return inbox
+      const { reader, actor } = inbox
+      const root = await post(ctx, 'conformance: a thread its reader never posted in')
+      const answer = await reply(ctx, root.id, 'conformance: its reply')
+      try {
+        const thread = await reader.inbox.add(root.id)
+        same(thread.thread, root.id, "the item's thread")
+        same(thread.message, null, "a thread's item's message")
+        same(thread.last.id, answer.id, "a thread's item's last message")
+        same(thread.unread, 1, "a new item's unread")
+        same(thread.unreadFrom, answer.id, "where a new item's unread starts: its thread's last message")
+        check(thread.reasons.includes('added'), `its reasons should include added, got ${show(thread.reasons)}`)
+        // A reply by its own ID is that message, by itself. A thread's first message is never one by itself: it names its thread.
+        const alone = await reader.inbox.add(answer.id)
+        same(alone.thread, root.id, "a message's item's thread")
+        same(alone.message, answer.id, "a message's item's message")
+        same(alone.last.id, answer.id, "a message's item's last message")
+        same(alone.unreadFrom, answer.id, "where a message's item's unread starts: the message")
+        same((await reader.inbox.add(root.id)).message, null, "the item a thread's first message names, added again")
+        same((await reader.inbox.items({ limit: 100 })).items.filter((item) => item.thread === root.id).length, 2, 'the items of one thread: its own, and its reply by itself')
+        // Adding follows nothing: a reply reaches no one, and the mention after it is the second thing unread.
+        await reply(ctx, root.id, 'conformance: for no one')
+        await reply(ctx, root.id, `conformance: for @[${actor}]`)
+        same((await arrives(ctx, reader, root.id, (found) => found.reasons.includes('mention'), `#${root.id} should have the mention`)).unread, 2, "its unread: what it was added with and the mention, and not the reply between them")
+        // Each is its own to read and to remove: the reply's by its ID, the thread's by its first message.
+        const read = await reader.inbox.mark(answer.id)
+        same(read.message, answer.id, 'the item a message with one of its own names')
+        same(read.unread, 0, "a message's item's unread, once read")
+        const whole = await reader.inbox.mark(root.id)
+        same(whole.message, null, "the item a thread's first message names")
+        same(whole.unread, 0, "a thread's item's unread, once read")
+        same(await reader.inbox.remove(answer.id), true, "removing a message's own item")
+        check(await inboxItem(reader, root.id), "removing a message's own item should leave its thread's")
+      } finally {
+        await leaveInbox(reader, [root.id, answer.id])
+      }
+    },
+  },
+  {
+    group: 'inbox',
+    name: 'hides a snoozed item until something arrives in it, or its reader ends the snooze',
+    run: async (ctx) => {
+      const inbox = await inboxOf(ctx)
+      if (typeof inbox === 'string') return inbox
+      const { reader, actor } = inbox
+      const root = await post(ctx, `conformance: one to snooze, for @[${actor}]`)
+      try {
+        await arrives(ctx, reader, root.id, () => true, `#${root.id} should be in the inbox of who it mentions`)
+        const until = new Date(Date.now() + 3_600_000).toISOString()
+        same(Date.parse((await reader.inbox.snooze(root.id, until)).snoozed ?? ''), Date.parse(until), 'until when it is snoozed')
+        check(!(await inboxItem(reader, root.id)), "a snoozed item shouldn't be in the inbox")
+        check(await inboxItem(reader, root.id, { snoozed: true }), 'a snoozed item should be among the snoozed ones')
+        await reply(ctx, root.id, `conformance: and another for @[${actor}]`)
+        const woken = await arrives(ctx, reader, root.id, () => true, `#${root.id} should be back once something arrives in it`)
+        same(woken.snoozed, null, 'until when it is snoozed, once something arrived')
+        same(woken.unread, 2, 'its unread, back from a snooze')
+        await reader.inbox.snooze(root.id, until)
+        same((await reader.inbox.snooze(root.id, null)).snoozed, null, 'until when it is snoozed, once its reader ended it')
+        check(await inboxItem(reader, root.id), 'an item whose snooze was ended should be in the inbox')
+        await refused(reader.inbox.snooze(root.id, new Date(Date.now() - 60_000).toISOString()), 400, 'snoozing until a time that has passed')
+      } finally {
+        await leaveInbox(reader, [root.id])
+      }
+    },
+  },
+  {
+    group: 'inbox',
+    name: "lists an inbox by its threads' labels, a page at a time, the item that changed last first",
+    run: async (ctx) => {
+      const inbox = await inboxOf(ctx)
+      if (typeof inbox === 'string') return inbox
+      const { reader, actor } = inbox
+      const roots: MessageView[] = []
+      try {
+        for (const n of ['one', 'two', 'three']) {
+          const root = await post(ctx, `conformance: ${n} of three for @[${actor}]`)
+          roots.push(root)
+          // Each before the next, so their order in the inbox is the order they were written in.
+          await arrives(ctx, reader, root.id, () => true, `#${root.id} should be in the inbox of who it mentions`)
+        }
+        const order = roots.map((root) => root.id).reverse()
+        // A page may hold fewer items than it's asked for, even none, and not be the last: `older` says whether there's more.
+        const pages = async (query: InboxQuery) => {
+          const read: Awaited<ReturnType<Board['inbox']['items']>>[] = []
+          let before: string | undefined
+          do {
+            const page = await reader.inbox.items({ ...query, ...(before !== undefined ? { before } : {}) })
+            read.push(page)
+            before = page.older ?? undefined
+          } while (before !== undefined && read.length < 100)
+          return read
+        }
+        const threads = (read: Awaited<ReturnType<typeof pages>>) => read.flatMap((page) => page.items.map((item) => item.thread))
+        const all = await pages({ label: ctx.labels })
+        same(show(threads(all)), show(order), "the items of this run's threads, by its label")
+        same(all.at(-1)!.older, null, 'the page before the last')
+        isRef(all[0]!.cursor, "an inbox's cursor")
+        const two = await pages({ label: ctx.labels, limit: 2 })
+        same(show(threads(two)), show(order), 'the pages of two at most, each read from the `older` of the one before it')
+        check(two.every((page) => page.items.length <= 2), `no page should hold more than its limit, got ${show(two.map((page) => page.items.length))}`)
+        check(two.length > 1 && typeof two[0]!.older === 'string', `a page with more before it should say where, got ${show(two[0]!.older)}`)
+        same(threads(await pages({ label: { ...ctx.labels, 'conformance-none': 'yes' } })).length, 0, 'the items whose thread has a label none has')
+      } finally {
+        await leaveInbox(reader, roots.map((root) => root.id))
+      }
+    },
+  },
+  {
+    group: 'inbox',
+    name: 'says what changed in an inbox after a cursor: an item as it is now with what happened to it, an arrival whatever its reader did since, and one its reader removed',
+    run: async (ctx) => {
+      const inbox = await inboxOf(ctx)
+      if (typeof inbox === 'string') return inbox
+      const { reader, actor } = inbox
+      const { cursor } = await reader.inbox.items({ limit: 1 })
+      const root = await post(ctx, `conformance: one to hear of, for @[${actor}]`)
+      try {
+        const arrived = await changes(ctx, reader, cursor, (event) => event.type === 'inbox.item' && event.item.thread === root.id, `an inbox's changes should have #${root.id} arriving`)
+        check(arrived.event.type === 'inbox.item', 'an arrival should be an inbox.item')
+        same(arrived.event.change, 'arrived', 'what happened to an item a message arrived in')
+        same(arrived.event.item.reader, actor, "the changed item's reader")
+        same(arrived.event.item.unread, 1, "the changed item's unread")
+        isRef(arrived.event.cursor, "a change's cursor")
+        // The inbox counts it among its unread, whatever a page holds, until it's read: and each view of it is newer than the last.
+        const before = await reader.inbox.items({ limit: 1 })
+        const marked = await reader.inbox.mark(root.id)
+        check(marked.version > arrived.event.item.version, `an item's version should go up with a change to it, got ${marked.version} after ${arrived.event.item.version}`)
+        same((await reader.inbox.items({ limit: 1 })).unread, before.unread - 1, "an inbox's unread items, once one of them is read")
+        const read = await changes(ctx, reader, arrived.cursor, (event) => event.type === 'inbox.item' && event.item.thread === root.id, `an inbox's changes should have #${root.id} read`)
+        check(read.event.type === 'inbox.item', 'a read should be an inbox.item')
+        same(read.event.change, 'read', 'what happened to an item its reader read')
+        same(read.event.item.version, marked.version, "the version of an item an event tells, and of the write's answer it tells of")
+        // From the cursor before the message arrived, it's told as that, though its reader read it since: whoever waits from there still hears of it.
+        const both = await changes(ctx, reader, cursor, (event) => event.type === 'inbox.item' && event.item.thread === root.id, `an inbox's changes from before #${root.id} arrived should have it`)
+        check(both.event.type === 'inbox.item', 'an arrival its reader read since should be an inbox.item')
+        same(both.event.change, 'arrived', 'what happened to an item, read from before a message arrived in it, when its reader read it since')
+        await reader.inbox.remove(root.id)
+        const removed = await changes(ctx, reader, read.cursor, (event) => event.type === 'inbox.removed' && event.thread === root.id, `an inbox's changes should have #${root.id} removed`)
+        check(removed.event.type === 'inbox.removed', 'a removal should be an inbox.removed')
+        check(removed.event.version > marked.version, `a removal's version should be above the item's last, got ${removed.event.version} after ${marked.version}`)
+        same(removed.event.message, null, "the removed item's message")
+        same(removed.event.reader, actor, "the removed item's reader")
+        same((await reader.inbox.poll({ after: removed.cursor })).events.length, 0, 'the changes after the last one')
+      } finally {
+        await leaveInbox(reader, [root.id])
+      }
+    },
+  },
+  {
+    group: 'inbox',
+    name: "keeps a profile's inbox apart from its principal's",
+    run: async (ctx) => {
+      const inbox = await inboxOf(ctx)
+      if (typeof inbox === 'string') return inbox
+      const { reader, actor, principal } = inbox
+      if (ctx.me.actor !== ctx.me.principal) return "this run writes as a profile, so its inbox is no principal's own"
+      if (principal !== ctx.me.principal) return "this handle's profiles are principals of their own, so none has an inbox beside its principal's"
+      // The reader starts a thread, and the run answers it there with a mention of the reader: the profile's, and nothing of its principal's.
+      const root = await reader.post(ctx.channel, { text: 'conformance: a thread of a profile', labels: ctx.labels, noSync: true })
+      try {
+        const mine = (await ctx.board.inbox.items({ limit: 1 })).cursor
+        await reply(ctx, root.id, `conformance: one for @[${actor}]`)
+        await arrives(ctx, reader, root.id, () => true, `#${root.id} should be in the inbox of the profile it mentions`)
+        check(!(await inboxItem(ctx.board, root.id)), "what reaches a profile's inbox shouldn't be in its principal's")
+        // The profile's inbox is its own: what reached it is no change in its principal's.
+        const { events } = await ctx.board.inbox.poll({ after: mine })
+        check(!events.some((event) => (event.type === 'inbox.item' ? event.item.thread : event.thread) === root.id), "what reaches a profile's inbox shouldn't be told in its principal's")
+      } finally {
+        await leaveInbox(reader, [root.id], [root.id])
+      }
+    },
+  },
+  {
+    group: 'inbox',
+    name: "names an item by any message of its thread, and answers 404 for a message that names none, or that its reader can't read",
+    run: async (ctx) => {
+      const inbox = await inboxOf(ctx)
+      if (typeof inbox === 'string') return inbox
+      const { reader, actor } = inbox
+      const root = await post(ctx, `conformance: one to name, for @[${actor}]`)
+      const answer = await reply(ctx, root.id, 'conformance: its reply')
+      const elsewhere = await post(ctx, "conformance: one that isn't in the inbox")
+      try {
+        await arrives(ctx, reader, root.id, () => true, `#${root.id} should be in the inbox of who it mentions`)
+        const named = await reader.inbox.mark(answer.id)
+        same(named.thread, root.id, "the item a reply names: its thread's")
+        same(named.message, null, "the item a reply names: its thread's")
+        await rejects(reader.inbox.mark(elsewhere.id), 404, 'not_in_inbox', "reading a message that isn't in the inbox")
+        await rejects(reader.inbox.snooze(elsewhere.id, new Date(Date.now() + 3_600_000).toISOString()), 404, 'not_in_inbox', "snoozing a message that isn't in the inbox")
+        same(await reader.inbox.remove(elsewhere.id), false, "removing a message that isn't in the inbox")
+        if (!ctx.withHeaders) return NO_HEADERS
+        // The same reader, narrowed to another channel: what it can't read isn't in its inbox, and isn't there to add or follow.
+        const narrowed = ctx.withHeaders({ 'x-board-profile': 'conformance', 'x-board-can': `${ctx.channel}/elsewhere=read` })
+        check(!(await inboxItem(narrowed, root.id)), "an item whose thread its reader can't read shouldn't be in the inbox")
+        await rejects(narrowed.inbox.add(root.id), 404, 'message_not_found', "adding a message its reader can't read")
+        await rejects(narrowed.inbox.follow({ thread: root.id }), 404, 'message_not_found', "following a thread its reader can't read")
+      } finally {
+        await leaveInbox(reader, [root.id])
+      }
+    },
+  },
+  {
     group: 'grants',
     name: 'grants a principal, lists it, and revokes it',
     run: (ctx) =>
@@ -2289,6 +3027,61 @@ const CHECKS: Check[] = [
   },
   {
     group: 'sync',
+    name: "carries a file an import copied for a link: named as the board stored it, read by its ID, and let go with a links write without it",
+    run: async (ctx) => {
+      const key = SYNC_KEY
+      const thread = `${key}:${ctx.labels.conformance}:linked`
+      const author = { id: `${key}:user:${ctx.labels.conformance}`, handle: 'conformance', name: 'Conformance', avatar: null, isBot: false }
+      const origin = { thread, message: '1' }
+      const registered = await registerSync(ctx)
+      if ('skip' in registered) return registered.skip
+      const { where } = registered
+      try {
+        const bytes = new TextEncoder().encode(`conformance ${ctx.labels.conformance}: a linked message's file\n`)
+        let attachment: Awaited<ReturnType<typeof ctx.board.upload>>
+        try {
+          attachment = await ctx.board.upload({ data: bytes, name: 'conformance-linked.txt', type: 'text/plain' })
+        } catch (error) {
+          // A board that keeps no files says so, as the attachments group reports it.
+          if (error instanceof BoardError && error.status === 501) return `not kept here: ${error.message}`
+          throw error
+        }
+        const url = `https://conformance.invalid/${ctx.labels.conformance}/linked`
+        const links = (copied: boolean) => [{
+          url, message: null, unavailable: null,
+          snapshot: { author: 'Conformance', text: 'what it links to', createdAt: null, files: [{ name: 'conformance-linked.txt', url: null, ...(copied ? { attachment: attachment.id } : {}) }] },
+        }]
+        let imported: { message: string | null }
+        try {
+          imported = await ctx.board.syncImport({
+            op: 'post', author, from: key, channel: ctx.channel, text: `conformance: see ${url}`, labels: ctx.labels, noSync: true, links: links(true),
+            origin: { channel: `${key}:${ctx.labels.conformance}`, thread, subthread: null, message: '1', context: null },
+            id: `conformance-linked-${ctx.labels.conformance}`,
+          })
+        } catch (error) {
+          if (error instanceof BoardError && error.status === 403) return `this token can't sync in ${ctx.channel}`
+          throw error
+        }
+        const id = imported.message
+        isRef(id, "an import's message")
+        const file = async () => (await ctx.board.thread(id!)).message.links[0]?.snapshot?.files[0]
+        const stored = await file()
+        // Provenance is the board's: what it stored, not what the import said of it.
+        same(JSON.stringify(stored?.attachment), JSON.stringify({ id: attachment.id, name: attachment.name, type: attachment.type, size: attachment.size }), "the link's file, as the board stored it")
+        check((await ctx.board.thread(id!)).message.attachments.length === 0, "a link's file isn't one of the message's own")
+        const response = await ctx.board.download(attachment.id)
+        same(new TextDecoder().decode(await response.arrayBuffer()), new TextDecoder().decode(bytes), "the link's file's bytes")
+        // Its links, written again without the copy: the file is only a link.
+        await ctx.board.syncImport({ op: 'links', author, from: key, origin, links: links(false) })
+        same((await file())?.attachment, undefined, "the link's file, once its links no longer name the copy")
+      } finally {
+        await ctx.board.syncImport({ op: 'delete', author, from: key, origin }).catch(() => {})
+        await ctx.board.register({ ...where, watch: {} }).catch(() => {})
+      }
+    },
+  },
+  {
+    group: 'sync',
     name: "meets a platform user an import's text mentions: an actor as one who wrote would be, whom the text names by that actor's ID",
     run: async (ctx) => {
       const key = SYNC_KEY
@@ -2321,6 +3114,64 @@ const CHECKS: Check[] = [
         same(met?.name, cc.name, "the mentioned user's name")
       } finally {
         await ctx.board.syncImport({ op: 'delete', author, from: key, origin }).catch(() => {})
+        await ctx.board.register({ ...where, watch: {} }).catch(() => {})
+      }
+    },
+  },
+  {
+    group: 'sync',
+    name: 'shows the person a sync says a platform user is beside them, who stays the platform user, until an import of theirs says no one',
+    run: async (ctx) => {
+      const key = SYNC_KEY
+      const user = (name: string) => ({ id: `${key}:user:${ctx.labels.conformance}-${name}`, handle: `conformance-${name}`, name: `Conformance ${name}`, avatar: null, isBot: false })
+      // An ID shaped like a person's, and nobody's: who a platform user is is the sync's word, which no board looks up.
+      const person = 'vercel:user:conformance'
+      const origin = (name: string) => ({ thread: `${key}:${ctx.labels.conformance}:person-${name}`, message: '1' })
+      const post = (name: string) =>
+        ctx.board.syncImport({
+          op: 'post', author: { ...user(name), person }, from: key, channel: ctx.channel, text: `conformance: from ${name}, whom the sync knows`, labels: ctx.labels, noSync: true,
+          origin: { channel: `${key}:${ctx.labels.conformance}`, ...origin(name), subthread: null, context: null },
+          id: `conformance-person-${name}-${ctx.labels.conformance}`,
+        })
+      const registered = await registerSync(ctx)
+      if ('skip' in registered) return registered.skip
+      const { where } = registered
+      try {
+        let imported: { message: string | null }
+        try {
+          imported = await post('linked')
+        } catch (error) {
+          if (error instanceof BoardError && error.status === 403) return `this token can't sync in ${ctx.channel}`
+          throw error
+        }
+        isRef(imported.message, "an import's message")
+        const linked = (await ctx.board.thread(imported.message!)).message
+        same(linked.author?.person, person, "the author's person, as the import said")
+        // Naming a person gives the platform user nothing of theirs: the message is still the platform user's.
+        check(linked.by.actor !== person && linked.by.principal !== person, `the message should stay the platform user's, got ${show(linked.by)}`)
+        same(linked.author?.kind, 'external', "the author's kind")
+        same((await ctx.board.actors()).find((known) => known.id === linked.by.actor)?.person, person, 'their person in the actors list')
+        // Each import says who its author is anew: one that names no person ends it. It's another user's, whom
+        // nothing has read yet: a handle may keep who an actor is for a while.
+        const gone = await post('unlinked')
+        isRef(gone.message, "an import's message")
+        await ctx.board.syncImport({ op: 'edit', author: user('unlinked'), from: key, origin: origin('unlinked'), text: 'conformance: from someone the sync no longer knows' })
+        const unlinked = (await ctx.board.thread(gone.message!)).message
+        same(unlinked.text, 'conformance: from someone the sync no longer knows', "the import's edit")
+        same(unlinked.author?.person, undefined, "the author's person once an import of theirs names none")
+        // A change that brings no text says it as well: its author is who the sync says they are then.
+        for (const name of ['unfurled', 'deleted']) isRef((await post(name)).message, "an import's message")
+        await ctx.board.syncImport({ op: 'links', author: user('unfurled'), from: key, origin: origin('unfurled'), links: [] })
+        await ctx.board.syncImport({ op: 'delete', author: user('deleted'), from: key, origin: origin('deleted') })
+        const known = await ctx.board.actors()
+        for (const [name, change] of [['unfurled', 'links'], ['deleted', 'delete']] as const) {
+          // The platform user, or the importing principal's profile of them.
+          const actor = known.find(({ id }) => id === user(name).id || id.endsWith(`+${user(name).id}`))
+          check(actor !== undefined, `the actors list should have the platform user a ${change} import is by`)
+          same(actor?.person, undefined, `their person once a ${change} import of theirs names none`)
+        }
+      } finally {
+        for (const name of ['linked', 'unlinked', 'unfurled', 'deleted']) await ctx.board.syncImport({ op: 'delete', author: user(name), from: key, origin: origin(name) }).catch(() => {})
         await ctx.board.register({ ...where, watch: {} }).catch(() => {})
       }
     },

@@ -50,7 +50,7 @@ const usual: Record<string, (body: unknown) => Response> = {
   'GET /schedules': () => Response.json({ schedules: [] }),
 }
 
-let page: typeof import('../src/inspect/app/board.ts')
+let page: typeof import('../inspector/board.ts')
 
 beforeAll(async () => {
   // What a browser gives the page: where it is, its document, and a fetch, which here is the proxy.
@@ -72,7 +72,10 @@ beforeAll(async () => {
     const route = `${method} ${path}`
     return next.get(route)?.shift()?.() ?? usual[route]?.(body) ?? Response.json({ error: { code: 'not_found', message: `no ${route} here` } }, { status: 404 })
   })
-  page = await import('../src/inspect/app/board.ts')
+  page = await import('../inspector/board.ts')
+  // As the page's entry does: the handle `vb inspect` sets up, on its proxy.
+  const { team, shared } = (await import('../src/inspect/entry.ts')).entry()
+  page.connect(team, { shared })
 })
 
 const posts = (path: string) => asked.filter((request) => request.method === 'POST' && request.path === path).map((request) => request.body)
@@ -120,6 +123,29 @@ describe("the inspector's page, sending later", () => {
     expect(kept).toMatchObject({ text: 'Typo', error: 'durations look like 30s, 30m, 12h, or 1d' })
     page.discard(kept!.key)
     expect(page.getState().pending).toEqual([])
+  })
+})
+
+describe("the inspector's page, sending files", () => {
+  it('shows how much of each file has left while its post is on its way', async () => {
+    // What the post on its way showed of its files: as the board was asked for each, and as it was asked for the post.
+    const shown: unknown[] = []
+    const files = () => page.getState().pending.at(-1)?.files
+    next.set('POST /attachments', [
+      () => {
+        shown.push(files())
+        return Response.json({ attachment: { id: 'a'.repeat(22), name: 'trace.log', type: 'text/plain', size: 5 } }, { status: 201 })
+      },
+    ])
+    next.set('POST /messages', [
+      () => {
+        shown.push(files())
+        return refuse(403, 'forbidden', "this token can't post in dev")()
+      },
+    ])
+    await page.send({ channel: 'dev', re: null, text: 'the trace', noSync: false, labels: {}, files: [new File(['trace'], 'trace.log', { type: 'text/plain' })] })
+    expect(shown).toEqual([[{ name: 'trace.log', size: 5 }], [{ name: 'trace.log', size: 5, sent: 5 }]])
+    page.discard(page.getState().pending.at(-1)!.key)
   })
 })
 
