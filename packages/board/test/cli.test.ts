@@ -657,6 +657,11 @@ describe('cli', () => {
     expect(byLabel.stdout).toContain('still flaky')
     // A message that isn't the thread's is no place in it to read on from.
     expect(await vb(['read', second, '--after', first])).toMatchObject({ code: 2, stdout: '', stderr: expect.stringContaining(`--after ${first} isn't a message of this thread`) })
+    // A cursor, as wait and a channel's read on Vercel's board print one, is no message: the error says so and how to go on from it.
+    const cursor = 'mxdht9lt.x0bwlktd'
+    const fromCursor = await vb(['read', second, '--after', cursor])
+    expect(fromCursor).toMatchObject({ code: 2, stdout: '', stderr: expect.stringContaining(`--after ${cursor} is a cursor, and on one thread --after takes one of its messages`) })
+    expect(fromCursor.stderr).toContain(`wait --re ${second} --after ${cursor}`)
     // What finds threads doesn't narrow one: it's read whole.
     for (const flags of [['--by', '@u_julian/claude'], ['--text', 'note 2'], ['--mentions'], ['--source', 'board']])
       expect(await vb(['read', second, ...flags]), flags[0]).toMatchObject({ code: 2, stdout: '', stderr: expect.stringContaining(`Can't use ${flags[0]} on one thread`) })

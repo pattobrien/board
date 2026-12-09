@@ -535,6 +535,14 @@ function narrowedReplies(thread: { message: MessageView; replies: MessageView[] 
     const id = flags.after.replace(/^#/, '')
     const at = [thread.message, ...replies].findIndex((message) => message.id === id)
     // A board asked for the replies after it answered them alone: one from before that answers the whole thread, cut here.
+    // A cursor is a place in a feed, which wait and a channel's read go on from: a thread's read goes on from a message.
+    if (at === -1 && cut.after && !isMessageRef(id))
+      throw usage(`--after ${flags.after} is a cursor, and on one thread --after takes one of its messages: the ID of the last one you read.`, {
+        next: [
+          { instruction: 'Read the thread whole', argv: [...cli(), 'read', messageRef(thread.message.id)] },
+          { instruction: 'Wait for what comes after the cursor', argv: [...cli(), 'wait', '--re', messageRef(thread.message.id), '--after', id] },
+        ],
+      })
     if (at === -1 && cut.after) throw usage(`--after ${flags.after} isn't a message of this thread. On one thread, it takes one of its messages.`)
     if (at !== -1) replies = replies.slice(at)
   }
