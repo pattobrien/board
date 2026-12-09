@@ -425,10 +425,11 @@ The backend picks them; the protocol only says their shape:
   `core` check also reads that no `by` on a message or an event, and no `/me`,
   carries a `session`, and another that a profile changes only its own
   messages, and its principal all of them. It exits 1 when a check fails.
-  Vercel's API fails that one until it holds a profile to its own messages,
-  and the profile's and `x-board-avatar`'s checks until it reads who writes as the
-  protocol has it (`fakeMessageboard({ protocolProfile: true })` in board's tests is it
-  once it does). board's own tests run
+  Vercel's API fails `x-board-avatar`'s check: it reads the profile as the
+  protocol has it, and still reads an avatar from `x-board-avatar` where the
+  profile's header names none, for the clients that send it
+  (`fakeMessageboard({ protocolProfile: true })` in board's tests is an API
+  that ignores it). board's own tests run
   it against boards on its internal engine, one of them keeping no schedules or
   files (which reports those two as not kept here), and against boards broken
   on purpose, so the kit and the backends can't drift apart unnoticed.
@@ -1960,10 +1961,10 @@ in [Tasks](#tasks), a reader's inbox's (`/me/inbox…`) in [Inbox](#inbox), and 
   released `vb` sends for a person with a Vercel avatar, is ignored: an avatar
   comes only with a profile, from its header's parameter, so the old header
   changes no one's identity, and a board that refused it would refuse every
-  request from an older CLI. `vercel()` sends Vercel's API
-  the name alone in `x-board-profile` and the avatar in `x-board-avatar`, which
-  the API reads today, from one function (`apiProfileHeaders`) until it reads
-  the header as the protocol has it.
+  request from an older CLI. `vercel()` sends Vercel's API the same header
+  (`apiProfileHeaders`), with an avatar only when it's an https URL, which is
+  all the API takes. The API still reads an avatar from `x-board-avatar` where
+  the profile's header names none, for the clients that send it.
 - `x-board-session` is ignored: who writes is the principal and its profile,
   and nothing is kept per session. `vercel()` sends none.
 - `x-board-can` narrows the token's access for that request (see

@@ -5,6 +5,7 @@ import { sha256 } from '../client/ids.ts'
 import { IMPORT_BYTES_MAX, MESSAGE_TEXT_MAX, RemoteWatcherId, TASK_LABEL, type Attachment, type Author, type Labels, type TaskState } from '../contract/schemas.ts'
 import type { ExternalAuthor, Link, Origin } from '../contract/external.ts'
 import { blocksIn } from '../contract/blocks.ts'
+import { formatProfileHeader } from '../contract/profile-header.ts'
 import { mentionsIn, mentionTerm, meTerms, replaceMentions, type MentionMatch } from '../contract/mentions.ts'
 import { actorParts, importedHandle, platformProfile, underPrincipal, type Via } from '../contract/profiles.ts'
 import { VERSION } from '../version.ts'
@@ -351,15 +352,13 @@ const SANDBOX_TASK_ROUTES: readonly SandboxRoute[] = [
 ]
 
 /**
- * Who a request to Vercel's API writes as, as the API reads it today: the profile's name alone in
- * `x-board-profile`, and its avatar in `x-board-avatar`, which board's protocol refuses for the
- * avatar parameter of `x-board-profile` (`formatProfileHeader`). Every request and sandbox policy
- * for the API gets its profile from here, so this is the one place that changes once the API reads
- * the profile header as the protocol has it.
+ * Who a request to Vercel's API writes as: the profile in one `x-board-profile`, as board's protocol
+ * has it (`formatProfileHeader`). The API takes an avatar only as an https URL, so any other goes
+ * unsent. Every request and sandbox policy for the API gets its profile from here.
  */
 export function apiProfileHeaders(profile: { name: string; avatar?: string | undefined } | null): Record<string, string> {
   if (!profile) return {}
-  return { 'x-board-profile': profile.name, ...(profile.avatar?.startsWith('https://') ? { 'x-board-avatar': profile.avatar } : {}) }
+  return { 'x-board-profile': formatProfileHeader({ name: profile.name, avatar: profile.avatar?.startsWith('https://') ? profile.avatar : undefined }) }
 }
 const CLIENT_ID = /^[A-Za-z0-9_.:-]{1,128}$/
 const MESSAGE_ID = /^msg_([0-9a-f-]{36})_([1-9]\d*)$/
@@ -5155,7 +5154,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
      * profile as `apiProfileHeaders` sends it.
      */
     async sandbox({ profile, can, token }: SandboxInput): Promise<SandboxReach> {
-      // The API reads the avatar from its own header, which a sandbox could send when the policy sets none.
+      // The API still reads an avatar from x-board-avatar where the profile's header names none, which a sandbox could send when the policy sets none.
       if (profile.avatar !== undefined && !profile.avatar.startsWith('https://'))
         throw new HttpError(400, 'invalid_profile', `${profile.avatar} isn't an avatar Vercel's API takes: one is an https URL.`, { origin: 'handle' })
       const who = { profile: null }

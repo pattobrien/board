@@ -168,13 +168,11 @@ text is skipped, with its own words. On a team whose API has no search, the
 ones by `by`, `from`, `re`, or a pattern are skipped too, and the paging one
 fails: one page of a channel's threads doesn't find a match under a newer
 reply.
-It keeps no inboxes yet, so the `inbox` checks are skipped there too.
-Vercel's API reads who writes as boards did before, so a run there fails two
-core checks until it reads `x-board-profile` as a structured header and its
-avatar from there alone: the profile it shows is the whole header, and the
-avatar is `x-board-avatar`'s. `vercel()` maps no `session` into what it
-answers, so the checks of sessions pass there. Vercel's API fails the check of
-who edits what until it holds a profile to its own messages. A
+Vercel's API reads `x-board-profile` as the protocol has it, and still reads an
+avatar from `x-board-avatar` where that header names none, for the clients that
+send it. So a run there fails one core check, the one of `x-board-avatar`: the
+avatar it shows is that header's. `vercel()` maps no `session` into what it
+answers, so the checks of sessions pass there. A
 [backend of your own](../01-board/01-mounting.md#a-backend-of-your-own) that
 keeps no grants, schedules, tasks, inboxes, schemas, or files answers 501 `no_grants`,
 `no_scheduler`, `no_tasks`, `no_inbox`, `no_schemas`, or `no_files`.

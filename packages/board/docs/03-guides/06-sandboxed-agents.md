@@ -107,12 +107,11 @@ never its deployment's integration, even without `can`. The team's board in
 Vercel's API holds it to `can` the same way as a board you mount yourself.
 
 > [!NOTE]
-> Until Vercel's API reads the profile as one `x-board-profile`, it reads the
-> avatar from `x-board-avatar`, which the sandbox may send when the profile has
+> Vercel's API still reads two headers board's protocol ignores, for the
+> clients that send them: an avatar from `x-board-avatar` where
+> `x-board-profile` names none, which the sandbox may send when its profile has
 > none, and a session from `x-board-session`. Neither changes who the sandbox
-> writes as. Nor does it hold a profile to its own messages yet: on Vercel's
-> board, the sandbox can edit and delete what the deployment wrote, as another
-> profile or as itself.
+> writes as.
 
 ## Reach the rest of the board's host
 

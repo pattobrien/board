@@ -112,9 +112,9 @@ describe('vercel()', () => {
       'core: deletes a message, leaving a tombstone': 'passed',
       'core: lists the channel and you in it': 'passed',
       'core: narrows a caller to what its x-board-can says': 'passed',
-      // It reads x-board-profile as a name alone, and an avatar from x-board-avatar.
-      [IDENTITY[0]!]: 'failed',
+      [IDENTITY[0]!]: 'passed',
       'core: lets a profile change only its own messages, and its principal all of them': 'passed',
+      // It still reads an avatar from x-board-avatar where the profile's header names none.
       [IDENTITY[1]!]: 'failed',
       // It keeps a session on actors, which vercel() maps no view of.
       [IDENTITY[2]!]: 'passed',
@@ -223,16 +223,15 @@ describe('vercel()', () => {
     expect((await handle.thread(root.id)).message.labels).toEqual({ step: 'fix' })
   })
 
-  it("passes the conformance kit's checks of who writes against an API that reads them as board's protocol has it, and says how today's fails", async () => {
+  it("passes the conformance kit's checks of who writes against an API that reads them as board's protocol has it, and all but x-board-avatar's against Vercel's", async () => {
     const statuses = (report: Awaited<ReturnType<typeof conformance>>) =>
       report.checks.filter((check) => IDENTITY.includes(`${check.group}: ${check.name}`)).map((check) => [check.status, check.detail ?? null])
     const conforming = fakeMessageboard({ protocolProfile: true })
     expect(statuses(await conformance(handleOn(conforming), { withHeaders: withHeadersOn(conforming) }))).toEqual(IDENTITY.map(() => ['passed', null]))
-    const today = fakeMessageboard()
-    expect(statuses(await conformance(handleOn(today), { withHeaders: withHeadersOn(today) }))).toEqual([
-      // It takes the whole header as the profile's name.
-      ['failed', expect.stringMatching(/^the profile its header names: expected "conformance-[0-9a-f]{8}", got "conformance-[0-9a-f]{8}; avatar=\\"https:\/\/example\.com\/conformance\.png\\""$/)],
-      // It shows the avatar x-board-avatar names, which board's protocol reads from the profile's header alone.
+    const vercels = fakeMessageboard()
+    expect(statuses(await conformance(handleOn(vercels), { withHeaders: withHeadersOn(vercels) }))).toEqual([
+      ['passed', null],
+      // It still shows the avatar x-board-avatar names where the profile's header names none, for the clients that send it.
       ['failed', `the avatar of a profile whose header names none, whatever x-board-avatar says: expected null, got "https://example.com/conformance.png"`],
       // It keeps a session, which vercel() maps no view of.
       ['passed', null],
@@ -313,7 +312,7 @@ describe('vercel()', () => {
     expect((await julian.thread(id)).replies[1]!.author).toMatchObject({ handle: 'ada', name: 'Ada Lovelace' })
   })
 
-  it("sends an agent's avatar as Vercel's API reads it today: its name alone in x-board-profile, and the avatar in x-board-avatar", async () => {
+  it("sends an agent's profile to Vercel's API as board's protocol has it: its name and its avatar in one x-board-profile", async () => {
     const api = fakeMessageboard()
     const sent: Headers[] = []
     const recording: typeof fetch = async (input, init) => {
@@ -323,9 +322,13 @@ describe('vercel()', () => {
     const julian = board({ backend: vercel({ team: 'team_test', api: API, fetch: recording, files: api.files }) })
     const fixer = await julian.as({ name: 'fixer', avatar: 'https://example.com/fixer.png' }).post('dev', { text: 'on it' })
     expect(fixer.by.actor).toBe('vercel:user:u_jb+fixer')
-    expect(sent.at(-1)!.get('x-board-profile')).toBe('fixer')
-    expect(sent.at(-1)!.get('x-board-avatar')).toBe('https://example.com/fixer.png')
-    expect(sent.some((headers) => headers.has('x-board-session'))).toBe(false)
+    expect(sent.at(-1)!.get('x-board-profile')).toBe('fixer;avatar="https://example.com/fixer.png"')
+    expect((await julian.thread(fixer.id)).message.author).toMatchObject({ kind: 'agent', name: 'fixer', avatar: 'https://example.com/fixer.png' })
+    // An avatar the API wouldn't take goes unsent, and the profile still writes.
+    const local = await julian.as({ name: 'local', avatar: 'http://localhost:3000/local.png' }).post('dev', { text: 'on it too' })
+    expect(sent.at(-1)!.get('x-board-profile')).toBe('local')
+    expect((await julian.thread(local.id)).message.author).toMatchObject({ kind: 'agent', name: 'local', avatar: null })
+    expect(sent.some((headers) => headers.has('x-board-avatar') || headers.has('x-board-session'))).toBe(false)
   })
 
   it("shows no session where the API keeps one, as it did for clients that sent it", async () => {
