@@ -171,6 +171,9 @@ describe("the inspector's own helpers", () => {
       '```json#note@1\n{"text":"@ada"}\n```\nand @julian',
       '@slack:U0456 joined, @ada.b did not, @ada. did',
       'none here',
+      // An exact mention left open names nobody, and what follows it reads as it would alone.
+      '@[vercel:user:ada and nobody',
+      '@[( cc @[vercel:user:ada] and @[(@julian',
     ]
     for (const text of texts) {
       expect(pageMentionsMe(text, me), text).toBe(mentionsMe(text, me))
@@ -183,6 +186,14 @@ describe("the inspector's own helpers", () => {
       expect(written, text).toEqual(theirs)
     }
     // Some of them do mention her, so agreeing isn't both saying no.
-    expect(texts.filter((text) => pageMentionsMe(text, me))).toHaveLength(4)
+    expect(texts.filter((text) => pageMentionsMe(text, me))).toHaveLength(5)
+  })
+
+  it('read a text of exact mentions left open in one pass, however long it is', () => {
+    const text = `${'@[('.repeat(40_000)} @[vercel:user:ada]`
+    const started = performance.now()
+    expect(pageMentionsMe(text, { id: 'vercel:user:ada', handle: 'ada' })).toBe(true)
+    expect(pageReplaces(text, () => '@Ada')).toBe(`${'@[('.repeat(40_000)} @Ada`)
+    expect(performance.now() - started).toBeLessThan(1000)
   })
 })

@@ -38,7 +38,8 @@ export type RowOptions = {
 }
 
 // A mention is `@[actor-id]` or `@[email]`, as the board stores one: any other `@word` is text.
-const MENTIONS = /((?<![\w@.-])@\[[^\]\s]+\])/g
+// One left open is split off too, and is text: taken whole, a text of openers is read once.
+const MENTIONS = /((?<![\w@.-])@\[[^\]\s]+\]?)/g
 const MENTION = /^@\[([^\]\s]+)\]$/
 
 type MdNode = { type: string; value?: string; children?: MdNode[]; data?: unknown }

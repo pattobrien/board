@@ -8,8 +8,13 @@ const MENTION = new RegExp(
   `(?<![\\w@.-])@(${NAME}(?:/${NAME})?)(?!:\\S|[a-z0-9_/-]|\\.(?=[a-z0-9]))`,
   'gi',
 )
-// `@[slack:T0123:U0456]` names an exact actor.
-const EXACT = /(?<![\w@.-])@\[([^\]\s]+)\]/g
+// `@[slack:T0123:U0456]` names an exact actor. One left open (`@[slack:T0123`) names nobody and
+// matches too, with nothing in its second group: taken whole, a text of openers is read once, not
+// once for each of them.
+const EXACT = /(?<![\w@.-])@\[([^\]\s]+)(\]?)/g
+
+/** `prose` with each exact mention blanked out, so nothing inside one reads as a handle. */
+const withoutExact = (prose: string): string => prose.replace(EXACT, (match, _actor, closed) => (closed ? ' '.repeat(match.length) : match))
 
 /**
  * Blanks out code so mentions inside it never count. A block's fence is code whatever it's fenced
@@ -32,14 +37,14 @@ export function extractMentions(text: string): MentionToken[] {
   const found: { index: number; token: MentionToken; key: string }[] = []
   for (const match of prose.matchAll(EXACT)) {
     const actor = match[1]
-    if (actor !== undefined)
+    if (actor !== undefined && match[2])
       found.push({
         index: match.index,
         token: { kind: 'actor', actor },
         key: `actor:${actor}`,
       })
   }
-  for (const match of prose.replace(EXACT, (m) => ' '.repeat(m.length)).matchAll(MENTION)) {
+  for (const match of withoutExact(prose).matchAll(MENTION)) {
     const handle = match[1]?.toLowerCase()
     if (handle !== undefined)
       found.push({
@@ -93,8 +98,8 @@ export function replaceMentions(text: string, replace: (token: MentionToken, wri
   const prose = proseOnly(text)
   const found: { index: number; length: number; token: MentionToken }[] = []
   for (const match of prose.matchAll(EXACT))
-    found.push({ index: match.index, length: match[0].length, token: { kind: 'actor', actor: match[1]! } })
-  for (const match of prose.replace(EXACT, (m) => ' '.repeat(m.length)).matchAll(MENTION))
+    if (match[2]) found.push({ index: match.index, length: match[0].length, token: { kind: 'actor', actor: match[1]! } })
+  for (const match of withoutExact(prose).matchAll(MENTION))
     found.push({ index: match.index, length: match[0].length, token: { kind: 'handle', handle: match[1]!.toLowerCase() } })
   let out = ''
   let at = 0

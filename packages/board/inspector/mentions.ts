@@ -9,8 +9,10 @@ const NAME = '[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?'
 // `@ada` and `@julian/claude`; never part of an email or a longer token. A colon ends one when
 // it's punctuation (`@ada: can you look?`), and not when it joins it to more (`@slack:U0456`).
 const HANDLE = new RegExp(`(?<![\\w@.-])@(${NAME}(?:/${NAME})?)(?!:\\S|[a-z0-9_/-]|\\.(?=[a-z0-9]))`, 'gi')
-// `@[slack:T0123:U0456]` names an exact actor.
-const EXACT = /(?<![\w@.-])@\[([^\]\s]+)\]/g
+// `@[slack:T0123:U0456]` names an exact actor. One left open (`@[slack:T0123`) names nobody and
+// matches too, with nothing in its second group: taken whole, a text of openers is read once, not
+// once for each of them.
+const EXACT = /(?<![\w@.-])@\[([^\]\s]+)(\]?)/g
 
 /** A mention as found in a text: an `@handle`, lowercased, or the actor an `@[…]` names. */
 export type Mention = { kind: 'handle'; handle: string } | { kind: 'actor'; actor: string }
@@ -26,8 +28,8 @@ function proseOnly(text: string): string {
 function mentions(text: string): { index: number; length: number; mention: Mention }[] {
   const prose = proseOnly(text)
   const found: { index: number; length: number; mention: Mention }[] = []
-  for (const match of prose.matchAll(EXACT)) found.push({ index: match.index, length: match[0].length, mention: { kind: 'actor', actor: match[1]! } })
-  for (const match of prose.replace(EXACT, (exact) => ' '.repeat(exact.length)).matchAll(HANDLE))
+  for (const match of prose.matchAll(EXACT)) if (match[2]) found.push({ index: match.index, length: match[0].length, mention: { kind: 'actor', actor: match[1]! } })
+  for (const match of prose.replace(EXACT, (exact, _actor, closed) => (closed ? ' '.repeat(exact.length) : exact)).matchAll(HANDLE))
     found.push({ index: match.index, length: match[0].length, mention: { kind: 'handle', handle: match[1]!.toLowerCase() } })
   return found.sort((a, b) => a.index - b.index)
 }

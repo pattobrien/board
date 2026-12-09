@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { extractMentions, settleMentions } from '../src/contract/mentions.ts'
+import { extractMentions, mentionedActors, replaceMentions, settleMentions } from '../src/contract/mentions.ts'
 import { importedHandle, typableHandle } from '../src/contract/profiles.ts'
 import type { ActorsState, Message } from '../src/contract/folds.ts'
 import { compileFilter } from '../src/server/feed.ts'
@@ -39,6 +39,25 @@ describe('extractMentions', () => {
       { kind: 'actor', actor: 'slack:T0123:U0456' },
       { kind: 'handle', handle: 'ada' },
     ])
+  })
+
+  it('takes an exact mention left open as text: it names nobody, and a handle after it or in it still counts', () => {
+    expect(extractMentions('cc @[slack:T0123:U0456 and @ada')).toEqual([{ kind: 'handle', handle: 'ada' }])
+    expect(extractMentions('@[slack:T0123 @[slack:T0123:U0456]')).toEqual([{ kind: 'actor', actor: 'slack:T0123:U0456' }])
+    expect(extractMentions('@[(@bob')).toEqual([{ kind: 'handle', handle: 'bob' }])
+    // And is left as written by what rewrites mentions.
+    expect(replaceMentions('@[slack:T0123 @[slack:T0123:U0456] @[(@bob', (token) => (token.kind === 'actor' ? `<${token.actor}>` : `<@${token.handle}>`))).toBe(
+      '@[slack:T0123 <slack:T0123:U0456> @[(<@bob>',
+    )
+  })
+
+  it('reads a text of exact mentions left open in one pass, however long it is', () => {
+    // A scan that gives up on each opener at the text's end, and starts over at the next, reads the text once for each.
+    const text = `${'@[('.repeat(40_000)} @[slack:T0123:U0456]`
+    const started = performance.now()
+    expect(mentionedActors(text)).toEqual(['slack:T0123:U0456'])
+    expect(replaceMentions(text, () => '@ada')).toBe(`${'@[('.repeat(40_000)} @ada`)
+    expect(performance.now() - started).toBeLessThan(1000)
   })
 })
 
@@ -130,5 +149,12 @@ describe('settleMentions', () => {
   it('leaves exact mentions, emails, code, and addresses alone', () => {
     const text = 'cc @[vercel:user:u_x] and @[ada@acme.com], run `@ada` or mail ada@acme.com'
     expect(settleMentions(text, [ada])).toEqual({ text, mentions: [] })
+  })
+
+  it('settles a handle after an exact mention left open, which stays as typed', () => {
+    expect(settleMentions('@[vercel:user:u_x cc @ada', [ada])).toEqual({
+      text: '@[vercel:user:u_x cc @[vercel:user:u_ada]',
+      mentions: [{ written: '@ada', actor: ada, candidates: [] }],
+    })
   })
 })
