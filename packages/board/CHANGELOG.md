@@ -1,5 +1,12 @@
 # vboard
 
+## 0.71.2
+
+### Patch Changes
+
+- a1e0ecc: `vb inbox snooze --help` shows `--until <time>`, and `vb list --help` shows its second example as `board list --scope acme`. Both are what the Vercel CLI asks of every command it runs: `--until` names a time, which there is a date or how long from now, and an example uses a command's own name. With `<time|duration>` and `ls`, the Vercel CLI couldn't take board 0.65.0 or later as `vercel board`. What the commands take is the same: `--until 3h` snoozes for three hours, and `vb ls` lists.
+- 0291e15: `read <thread> --after <cursor>` says the value is a cursor, which a thread's read doesn't take, and how to go on from it: read the thread whole, or `wait --re <root> --after <cursor>`.
+
 ## 0.71.1
 
 ### Patch Changes
