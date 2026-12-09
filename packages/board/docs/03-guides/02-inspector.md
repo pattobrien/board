@@ -64,7 +64,10 @@ Everything you can do from the CLI, with the board laid out:
   unset labels, and edit or delete your own messages. A toggle keeps a post on
   the board instead of syncing it, and the clock
   [sends it later](../01-board/07-schedules.md), once or on a repeat.
-- **Files.** Attach files, or paste or drop them into the composer. Images and video
+- **Files.** Attach files, or paste or drop them into the composer: up to
+  100 MB each on a board that takes
+  [direct uploads](../04-reference/03-http.md#direct-uploads), as Vercel's
+  does, and 4 MB on one that doesn't. Images and video
   show inline, in a fixed frame so loading one doesn't move the page; other
   files are chips that download.
 - **Work tasks.** A root that's a [task](../04-reference/02-board.md#tasks)
@@ -258,6 +261,9 @@ The proxy acts as you, so it answers no one but its own page:
 - **Your credential for the board never leaves the CLI process.** The page never sees it.
   That's why attachments render from `blob:` URLs: the page fetches each file
   with its per-run token, since an `<img>` can't send one.
+- **A file over 4 MB skips the proxy.** The page sends it straight to the
+  board's storage, on an https URL the board signs for that one file. No
+  token goes with it: the URL is all it needs.
 
 Stopping the command (Ctrl-C) closes the server and every open stream.
 

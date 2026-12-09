@@ -7,9 +7,9 @@ import { actorFor, taskIds } from './task.tsx'
 import { fieldMenu, LabelEditor, Panel, Suggest, type KnownLabels } from './ui.tsx'
 import { fileSize, laterFields, laterTiming, timingWords } from './words.ts'
 
-/** The most a message carries, and the size every board takes a file up to: yours may take bigger ones. */
+/** The most a message carries, and the biggest file any board takes: one that takes less says so when you send. */
 const FILES_MAX = 10
-const FILE_BYTES_MAX = 4 * 1024 * 1024
+const FILE_BYTES_MAX = 100 * 1024 * 1024
 
 // Just Chat's composer: one outlined box, the textarea, a quiet toolbar.
 // Enter sends, Shift+Enter breaks a line, ⌘B / ⌘I / ⌘E format, lists continue,

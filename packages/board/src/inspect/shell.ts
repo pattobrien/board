@@ -36,7 +36,8 @@ export const CSP = [
   'media-src blob:',
   "style-src 'unsafe-inline'",
   "script-src 'self'",
-  "connect-src 'self'",
+  // A file over 4 MB goes straight to the board's blob store, on a URL the board signs: an https address the page can't know ahead.
+  "connect-src 'self' https:",
   "form-action 'none'",
   "base-uri 'none'",
   "frame-ancestors 'none'",
