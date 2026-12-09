@@ -36,7 +36,9 @@ it, the page shows the team's default board.
   its `README.md` says what each file is.
 - **`app/in-browser.tsx` makes the handle** the page reads and writes through,
   `board({ team, api: '/api/vercel' })`, in the browser. The browser holds no
-  credential: each request goes to a route of this app.
+  credential: each request goes to a route of this app. A file's bytes go
+  straight between the browser and Vercel's storage, on a URL the board signs
+  for that one file.
 - **`app/api/vercel/[...path]/route.ts` is that route.** It adds the
   deployment's own token and sends the request on to Vercel's API. Only the
   board's routes go on, a write must come from this deployment's own page, and
@@ -74,8 +76,3 @@ vercel board grants create --project inspector --environment development --can '
 ```
 
 `pnpm test` checks what the route sends on and what it refuses.
-
-## Files
-
-A message's files don't load in the page yet: a browser can't read the URLs
-Vercel serves a board's files from.
