@@ -426,7 +426,7 @@ function fakeBoard(shared: Shared, boardId: string) {
   const wakes = new Map<string, number>()
   const actors = new Map<string, ActorView>()
   const attachments = new Map<string, Attachment>()
-  type Filter = { channelIds?: string[]; channelTree?: string; threadId?: string; authors?: string[]; text?: string; labels?: { key: string; values?: string[] }[] }
+  type Filter = { channelIds?: string[]; channelTree?: string; threadId?: string; authors?: string[]; text?: string; mentions?: { terms?: string[]; prefixes?: string[] }; labels?: { key: string; values?: string[] }[] }
   type Registration = { owner: string; path?: string; branch?: string; watch: Record<string, { filter: Filter }>; sync: { key: string; platform: string }[]; hash: string }
   type Match = { id: string; watcher: string; threadId: string; change: Change; lease?: string; leaseUntil?: number; retryAt?: number; attempts: number }
   /** By principal, as the API keeps them: one each. */
@@ -648,6 +648,7 @@ function fakeBoard(shared: Shared, boardId: string) {
       (filter.threadId === undefined || filter.threadId === message.threadId) &&
       (filter.authors === undefined || filter.authors.includes(message.createdBy.id) || filter.authors.includes(principalId(message.createdBy.principal))) &&
       (filter.text === undefined || matchesText(message.text, filter.text)) &&
+      (filter.mentions === undefined || mentionsIn(message.text, { terms: filter.mentions.terms ?? [], prefixes: filter.mentions.prefixes ?? [] })) &&
       [after, before].some((root) => (filter.labels ?? []).every((label) => hasLabel(message.labels, label) || hasLabel(root, label)))
     // A sync gets every message change on the board as a match of its watcher `@sync`, and no task's.
     if (!ofTask)
@@ -2031,6 +2032,13 @@ function fakeBoard(shared: Shared, boardId: string) {
       if (sync.length > 0 && principal.type !== 'project') throw new Refused(403, 'sync_needs_project')
       // Watchers are for waking a deployment: only its own credentials register them.
       if (principal.type !== 'project') throw new Refused(403, 'watchers_need_project', 'Only a deployment can register watchers.')
+      // A filter's mentions are a search's: 1 to 50 terms, 1 to 50 prefixes that end in `/` or `+`, or both.
+      for (const { filter } of Object.values(body.watch)) {
+        if (filter.mentions === undefined) continue
+        const { terms, prefixes } = filter.mentions
+        const fits = (list: string[] | undefined, each: RegExp) => list === undefined || (list.length >= 1 && list.length <= 50 && list.every((term) => term.length <= 600 && each.test(term)))
+        if ((terms === undefined && prefixes === undefined) || !fits(terms, /^[^\s\]]+$/) || !fits(prefixes, /^[^\s\]]+[/+]$/)) throw new Refused(400, 'invalid_request')
+      }
       // A key is one registrant's in its project: production takes it from a preview or development, and otherwise
       // whoever registered it first keeps it, and the rest hear who has it. With `boardWideKeys`, one's on the board, and a second's 409.
       const scope = scopeOf(principal)

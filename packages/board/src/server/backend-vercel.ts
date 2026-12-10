@@ -210,6 +210,8 @@ type ApiWatcherFilter = {
   threadId?: string
   authors?: string[]
   text?: string
+  /** As a search's: a message that mentions one of these terms, or a term under one of these prefixes. */
+  mentions?: { terms?: string[]; prefixes?: string[] }
   labels?: { key: string; values?: string[] }[]
 }
 type ApiWatcherSpec = { filter: ApiWatcherFilter }
@@ -3414,9 +3416,22 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
   }
 
   /**
-   * A tail as the filter the API matches. The API reads no tails: channels, people, and threads are
-   * looked up here, now, and what it can't match (mentions) is refused rather than left to match
-   * nothing. It matches no `--source` either: that's filtered here, where `fromHere` says it is.
+   * A tail's `--mentions` as the API matches it: `mentionMatchOf`'s terms and prefixes, as of now, so who goes by a
+   * handle is who does when the watcher registers. More than the API takes is refused, as a search's are.
+   */
+  async function mentionsWatched(who: Who, id: string, value: string): Promise<NonNullable<ApiWatcherFilter['mentions']>> {
+    const bad = (message: string) => new HttpError(400, 'bad_watcher', `watch ${id}: --mentions ${value} ${message}`)
+    const match = await mentionMatchOf(who, value)
+    if (match === null) throw bad('names nothing a message can mention')
+    if (match.terms.length > SEARCH_MENTIONS_MAX || match.prefixes.length > SEARCH_MENTIONS_MAX) throw bad('names more than 50 actors here: name one of them by their actor ID')
+    if ([...match.terms, ...match.prefixes].some((term) => term.length > SEARCH_MENTION_MAX)) throw bad('is longer than the 600 characters a mention holds')
+    return { ...(match.terms.length > 0 ? { terms: [...match.terms] } : {}), ...(match.prefixes.length > 0 ? { prefixes: [...match.prefixes] } : {}) }
+  }
+
+  /**
+   * A tail as the filter the API matches. The API reads no tails: channels, people, threads, and who a
+   * mention names are looked up here, now. It matches no `--source`: that's filtered here, where
+   * `fromHere` says it is, and refused elsewhere rather than left to match nothing.
    */
   function checkedTail(id: string, spec: { tail: string }, fromHere: boolean) {
     const bad = (message: string) => new HttpError(400, 'bad_watcher', `watch ${id}: ${message}`)
@@ -3427,7 +3442,6 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     } catch (error) {
       throw new HttpError(400, 'bad_watcher', (error as Error).message)
     }
-    if (compiled.filters.mentions !== undefined) throw bad("Vercel's boards can't match mentions yet")
     if (compiled.filters.from !== undefined && !fromHere) {
       throw bad("Vercel's API can't match --source: put the watcher in the board's config, which filters its matches itself")
     }
@@ -3453,6 +3467,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     }
     if (filters.by !== undefined) filter.authors = await authorsOf(who, filters.by)
     if (filters.text !== undefined) filter.text = filters.text
+    if (filters.mentions !== undefined) filter.mentions = await mentionsWatched(who, id, filters.mentions)
     if (filters.label?.length) filter.labels = filters.label.map(([key, values]) => (values === null ? { key } : { key, values: [...values] }))
     return { filter }
   }
@@ -3465,6 +3480,8 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     if (filter.threadId !== undefined) parts.push(`--re ${idAt(filter.threadId, 1)}`)
     if (filter.authors?.[0]) parts.push(`--by ${filter.authors[0]}`)
     if (filter.text !== undefined) parts.push(`--text ${JSON.stringify(filter.text)}`)
+    const mentioned = filter.mentions?.terms?.[0] ?? filter.mentions?.prefixes?.[0]
+    if (mentioned !== undefined) parts.push(`--mentions=${mentioned}`)
     for (const { key, values } of filter.labels ?? []) parts.push(`--label ${values ? `${key}=${values.join('|')}` : key}`)
     return parts.join(' ')
   }

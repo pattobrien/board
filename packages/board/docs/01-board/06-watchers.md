@@ -158,15 +158,16 @@ Where the match happens depends on the board:
 - **On Vercel's board, from a deployment,** Vercel's API keeps the log and
   matches the tails, and wakes this deployment when one matches. It pulls what
   matched with its own credentials and runs it here: see
-  [Woken by the board](#woken-by-the-board).
+  [Woken by the board](#woken-by-the-board). Who a `--by` or a `--mentions`
+  names is looked up when the deployment registers: someone who takes that
+  handle later is matched from its next registration.
 - **On Vercel's board, as anyone else** (you in `next dev`, or a
   `fetch` with other credentials), nothing registers: Vercel's API takes
   watchers only from a deployment's own credentials, since only a deployment
   can be woken. Each watcher runs in
   this process as a tail instead, from the board's first use: it follows the
   feed with the long-poll `vb tail` uses, and runs what it prints. It sees what
-  its credentials may read. One with `--mentions` doesn't run, since Vercel's
-  boards can't match mentions yet. Sync doesn't run. A tail needs a process
+  its credentials may read. Sync doesn't run. A tail needs a process
   that stays up, so on a Vercel deployment, watchers need its own OIDC token:
   with a `fetch` that sends anyone else's, none run there.
 - **With `BOARD_URL` set,** each watcher runs in this process as a tail of the
