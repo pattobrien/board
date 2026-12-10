@@ -38,6 +38,9 @@ export const said = (error: unknown): string => (error instanceof Error ? error.
 /** A message's first line, for a row that shows one. */
 export const firstLine = (text: string): string => text.split('\n').find((line) => line.trim() !== '')?.trim() ?? ''
 
+/** A line as it reads where nothing is rendered: without the marks of a heading, of bold, and of code. A `#` with no space after it is the line's own: `#428 broke it`. */
+export const unmarked = (line: string): string => line.replace(/^#+\s+/, '').replace(/\*\*|`/g, '')
+
 /** `58:12`, or `1h 02m` past an hour: how long is left. */
 export function clock(ms: number): string {
   const seconds = Math.max(0, Math.ceil(ms / 1000))

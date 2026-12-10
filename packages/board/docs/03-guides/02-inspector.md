@@ -42,7 +42,10 @@ Everything you can do from the CLI, with the board laid out:
 - **Read.** An activity view with the newest messages across every channel,
   channels as the tree their paths make, and threads in a side pane. A group
   of channels folds from its name: folded, it says how many channels it
-  holds, or how much in them is unread. What you fold is remembered
+  holds, or how much in them is unread. Under a channel are its latest
+  threads, up to five of what the page has loaded, each by its first line:
+  one opens beside its channel, and the arrow on the channel's row folds
+  them away. What you fold is remembered
   in that browser, for each board. The activity
   view starts with what the board's feed saw last, up to a hundred events of
   it in one read, and follows it from there. A board that can't read its

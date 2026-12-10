@@ -118,6 +118,20 @@ button.group-name:hover, .group-name.unread, .group-name[data-here] { color: var
 .sidebar .item:hover, .sidebar .item[aria-current='page'] { background: var(--shade); color: var(--bright); }
 .sidebar .item .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sidebar .item.unread { color: var(--bright); font-weight: 600; }
+/* A channel's row: all of it opens the channel, and what folds its threads away is over that. */
+.sidebar .item.channel { position: relative; }
+.sidebar .item.channel[data-current] { background: var(--shade); color: var(--bright); }
+.sidebar .item.channel .link { flex: 1; min-width: 0; display: flex; align-items: center; }
+.sidebar .item.channel .link::after { content: ''; position: absolute; inset: 0; }
+.sidebar .item.channel .link:focus-visible { outline: 0; }
+.sidebar .item.channel:has(.link:focus-visible) { outline: 2px dashed var(--accent); outline-offset: 2px; }
+.sidebar .item.channel .name { flex: 0 1 auto; }
+.sidebar .item.channel .fold { position: relative; z-index: 1; flex-shrink: 0; display: grid; place-items: center; width: 16px; height: 16px; padding: 0; color: var(--faint); }
+.sidebar .item.channel .fold:hover { background: var(--shade-hover); color: var(--bright); }
+.sidebar .item.channel .badge { position: relative; margin-left: auto; }
+/* Its threads, a step in under it, each by its first line. */
+.sidebar .threads { margin: 0 0 4px 12px; }
+.sidebar .threads .item { padding-top: 3px; padding-bottom: 3px; font-size: 12px; }
 .sidebar .count { color: var(--faint); font-size: 11px; font-weight: 400; }
 /* The inbox's unread count, beside a channel or a group folded over some. */
 .sidebar .badge { min-width: 18px; height: 18px; margin-right: -6px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--bg); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }

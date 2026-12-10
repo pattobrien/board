@@ -48,9 +48,9 @@ export function App({ team, base = '', shared = false }: { team: Board; base?: s
   const [failed, setFailed] = useState<string | null>(null)
   const sidebar = useSidebar()
   const pane = usePane()
-  // On a narrow page the sidebar is out of the way until it's asked for, and goes again once you've picked.
+  // On a narrow page the sidebar is out of the way until it's asked for, and goes again once you've picked: a view, or a thread under the channel that's open, which moves the page nowhere.
   const [nav, setNav] = useState(false)
-  useEffect(() => setNav(false), [where.path])
+  useEffect(() => setNav(false), [where.path, where.thread])
   // Cmd+K or Cmd+P goes somewhere by name, and so does the sidebar's search.
   const [jumping, setJumping] = useJump()
 
