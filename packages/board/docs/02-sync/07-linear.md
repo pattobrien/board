@@ -71,7 +71,7 @@ the board follows the team it's in now. The old thread stays as it was.
 | Event | What the mirror does |
 | --- | --- |
 | `issue.created` | A root with the description, labeled `issue=ENG-123`, `state=<type>`, and the issue's properties |
-| `issue.updated` | A new state sets `state`, and properties update their labels; a new title or description edits a root Linear opened. A person's edit to an issue the board hasn't seen opens its root, so older issues come in when they're next touched (a bulk edit brings in a whole view). Automations and archiving don't |
+| `issue.updated` | A new state sets `state`, and properties update their labels; a new title or description edits a root Linear opened. A person's edit to an issue the board hasn't seen opens its root, so older issues come in when they're next touched (a bulk edit brings in a whole view). Automations and archiving don't. A link or a document added to an issue, changed, or removed is an `issue.updated` too: it opens no root and leaves the labels as they are, and a function's [`root`](./02-functions.md#overrides) draws a root Linear opened again |
 | `comment` | A reply. Edits and deletes sync too |
 
 `state` is the workflow state's type: `triage`, `backlog`, `unstarted`,
@@ -143,7 +143,7 @@ It lands [an issue's life](#an-issues-life-in-one-thread), with the same
 - **Nothing is asked of Linear.** A comment on an issue the board hasn't seen
   opens its thread from the comment's own webhook: the issue's ID, title, and
   link. Its description, state, and properties come with the issue's next
-  change.
+  change. A link or a document on an issue is no event.
 - **A thread goes by its issue's ID alone,** so an issue that moves to another
   team keeps its thread, and its root and its `issue` label say the new ID.
 - **A comment is a reply in its issue's thread.** Comment threads aren't
@@ -155,6 +155,8 @@ It lands [an issue's life](#an-issues-life-in-one-thread), with the same
    Connect or by hand, with the `read`, `write`, `comments:create`, and
    `issues:create` scopes, installed as the app (`actor=app`).
 2. Subscribe its webhook to **Issues** and **Comments**, for the teams you map.
+   Add **Issue attachments** and **Documents** for a root drawn from an issue's
+   links and documents.
 3. Point the webhook at `https://<host>/api/board/webhooks/linear`: Connect's
    trigger path, or the app's webhook URL with its signing secret.
 
