@@ -34,6 +34,26 @@ A value is a board channel or a [function](./02-functions.md) for the repo's PRs
 and issues alike, or `{ pulls, issues }` to send each somewhere else. Leave one out
 to skip it.
 
+## On Vercel's board
+
+```bash
+# in a terminal:
+vb sync prs github/acme
+```
+
+Vercel's board runs the sync itself, with no deployment and no code of yours:
+see [Syncs the board runs](./05-managed.md#github). It lands what
+[`githubEvents`](#events-only) does: [a PR's life](#a-prs-whole-life-in-one-thread)
+and an issue's, with their [labels](#state-labels), for every repo the
+connector's app is installed on, all in the one channel. The connector needs
+its triggers on in Connect, and its GitHub App subscribed to the events in
+[Setup](#setup). It needs no project.
+
+Events only come in, and no function of yours runs there. To post back to
+GitHub, or to route each repo with a map or a function, run `github()` in a
+deployment. With `--raw`, each event lands as a message of its own with the
+event attached, in place of a thread for each PR and issue.
+
 ## What goes back to GitHub
 
 A board channel brings PRs and issues in, and sends nothing back: GitHub is often

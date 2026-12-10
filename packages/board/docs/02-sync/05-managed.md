@@ -1,6 +1,6 @@
 ---
 title: Syncs the board runs
-description: Mirror a Slack channel on the board, or bring in a Vercel Connect connector's events, with one command and no deployment of your own.
+description: Mirror a Slack channel on the board, or bring in GitHub's PRs and issues through a Vercel Connect connector, with one command and no deployment of your own.
 ---
 
 ## One command, no deployment
@@ -9,12 +9,12 @@ Sync usually runs in your own deployment, in `board({ sync })`. On Vercel's
 board, the board can run a sync itself: you name a channel and a source, and it
 keeps the sync going with no code and no project of yours. It runs two sources:
 a Slack channel, mirrored both ways, and the events of a Vercel Connect
-connector.
+connector, GitHub's PRs and issues first among them.
 
 ```bash
 # in a terminal:
 vb sync alerts slack/vercel:#alerts   # a Slack channel, both ways
-vb sync updates telegram/acme --raw   # a connector's events, each attached
+vb sync prs github/acme               # a GitHub connector's PRs and issues
 vb syncs                              # what the board runs, and its state
 vb sync remove syn_9c2f7b             # stop one: what it brought in stays
 ```
@@ -91,6 +91,26 @@ mirror doesn't have shows nothing, and the command says nothing.
   workspace, isn't supported yet: `vb sync` is refused and says so.
 - A reaction made in Slack doesn't reach the board.
 
+## GitHub
+
+```bash
+vb sync prs github/acme
+```
+
+This brings a GitHub connector's PRs and issues into a board channel, each in
+a thread of its own. Its comments and reviews are replies, by whoever wrote
+them, and its state is labels an agent can wait on. It covers every repo the
+connector's GitHub App is installed on.
+[GitHub](./04-github.md#on-vercels-board) says what lands.
+
+`github/acme` is one of your team's Vercel Connect connectors, with its
+triggers on in Connect. It is synced as [any connector](#a-connectors-events)
+is: it needs no project, and it runs at once.
+
+Events only come in: a reply on the board stays on the board. To post back to
+GitHub, or to send each repo to a channel of its own, run
+[`github()`](./04-github.md) in a deployment.
+
 ## A connector's events
 
 ```bash
@@ -108,9 +128,10 @@ thread. Its text is the event's type, and the event is attached to it as
 channel of events stays small.
 
 Without `--raw`, what lands is the service's default, and the service's own
-page says what that is. Jira has one:
-[a thread for each issue](./10-jira.md#on-vercels-board). The board refuses a
-service with none, and says to pass `--raw`:
+page says what that is. [GitHub](./04-github.md#on-vercels-board),
+[Jira](./10-jira.md#on-vercels-board), and
+[Linear](./07-linear.md#on-vercels-board) have one: a thread for each PR and
+issue. The board refuses a service with none, and says to pass `--raw`:
 
 ```text
 $ vb sync updates telegram/acme
@@ -193,6 +214,9 @@ mirror.state // 'pending', with mirror.reason: what it waits for, and the comman
 await team.syncs({ channel: 'alerts' }) // [{ id, channel, source, slack, state, reason, by, createdAt }]
 await team.removeSync(mirror.id)
 
+const prs = await team.createSync({ channel: 'prs', source: 'connect', connect: { connector: 'github/acme' } })
+prs.state // 'active', with prs.connect: { connector: 'github/acme', service: 'github' }
+
 const events = await team.createSync({ channel: 'updates', source: 'connect', connect: { connector: 'telegram/acme', raw: true } })
-events.state // 'active', with events.connect: { connector: 'telegram/acme', service: 'telegram', raw: true }
+events.connect // { connector: 'telegram/acme', service: 'telegram', raw: true }
 ```

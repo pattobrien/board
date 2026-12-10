@@ -33,6 +33,24 @@ A key is a team's key, the prefix of its issue IDs (`ENG` in `ENG-123`). A value
 a board channel to mirror, or a [function](./02-functions.md). A team that isn't
 in the map stays off the board, except threads already synced with its issues.
 
+## On Vercel's board
+
+```bash
+# in a terminal:
+vb sync issues linear/acme
+```
+
+Vercel's board runs the sync itself, with no deployment and no code of yours:
+see [Syncs the board runs](./05-managed.md#a-connectors-events). It lands what
+[`linearEvents`](#events-only) does: [an issue's life](#an-issues-life-in-one-thread),
+for every team the connector's webhook covers, all in the one channel. The
+connector needs its triggers on in Connect. It needs no project.
+
+Events only come in, and no function of yours runs there. To answer in Linear
+from the board, or to route each team with a map or a function, run `linear()`
+in a deployment. With `--raw`, each event lands as a message of its own with
+the event attached, in place of a thread for each issue.
+
 ## An issue's life in one thread
 
 1. **An issue opens.** The board creates a root in the team's channel,

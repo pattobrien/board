@@ -3927,13 +3927,18 @@ describe('vercel()', () => {
   })
 
   it("has Vercel's API sync a channel with a connector's events, named as the connector is and sent as it's asked for", async () => {
-    const api = fakeMessageboard()
+    const api = fakeMessageboard({ connectors: { scl_jira1: { uid: 'jira/acme', service: 'jira' }, scl_tg1: { uid: 'telegram/acme', service: 'telegram' } } })
     const team = handleOn(api)
     await team.post('issues', 'the channel is there')
-    // What the API says of one it has no default for is its refusal, and nothing is made.
-    await expect(team.createSync({ channel: 'issues', source: 'connect', connect: { connector: 'jira/acme' } })).rejects.toMatchObject({ status: 400, code: 'connect_no_default' })
+    // What the API says of a service it has no default for is its refusal, and nothing is made.
+    await expect(team.createSync({ channel: 'issues', source: 'connect', connect: { connector: 'telegram/acme' } })).rejects.toMatchObject({ status: 400, code: 'connect_no_default' })
     await expect(team.createSync({ channel: 'issues', source: 'connect', connect: { connector: 'jira/nope', raw: true } })).rejects.toMatchObject({ status: 404, code: 'connector_not_found' })
     expect(await team.syncs()).toEqual([])
+    // A service it has a default for is synced as asked, with no `raw`: neither sent nor answered.
+    const defaulted = await team.createSync({ channel: 'issues', source: 'connect', connect: { connector: 'jira/acme' } })
+    expect(defaulted.connect).toStrictEqual({ connector: 'jira/acme', service: 'jira' })
+    expect(api.managedSyncs.get(defaulted.id)?.connect).toStrictEqual({ id: 'scl_jira1', connector: 'jira/acme', service: 'jira' })
+    expect(await team.removeSync(defaulted.id)).toEqual(defaulted)
     // By its ID: the sync is answered with the connector's name and its service, and nothing of its ID.
     const made = await team.createSync({ channel: 'issues', source: 'connect', connect: { connector: 'scl_jira1', raw: true } })
     expect(made).toEqual({

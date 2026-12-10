@@ -488,15 +488,21 @@ describe('the embedded CLI', () => {
       const run = (...argv: string[]) => capture(() => app.run([...argv, '--scope', 'acme']))
       const syncsMade = () => api.requests.filter((request) => request.startsWith('POST ') && request.includes('/syncs')).length
       expect((await run('channels', 'create', 'issues')).code).toBe(0)
-      // The board has no default for what Jira's events land as: it says so, and the way out is the same command with --raw.
-      const refused = await run('sync', 'issues', 'jira/acme')
+      // The board has no default for what Telegram's events land as: it says so, and the way out is the same command with --raw.
+      const refused = await run('sync', 'issues', 'telegram/bot')
       expect([refused.code, refused.stdout]).toEqual([2, ''])
-      expect(refused.stderr).toContain("Can't sync issues with jira/acme.")
-      expect(refused.stderr).toContain("Nothing says yet what `jira`'s events land as.")
-      expect(refused.stderr).toContain('  vercel board sync issues jira/acme --scope acme --raw')
+      expect(refused.stderr).toContain("Can't sync issues with telegram/bot.")
+      expect(refused.stderr).toContain("Nothing says yet what `telegram`'s events land as.")
+      expect(refused.stderr).toContain('  vercel board sync issues telegram/bot --scope acme --raw')
       expect(api.managedSyncs.size).toBe(0)
-      const refusedJson = JSON.parse((await run('sync', 'issues', 'jira/acme', '--json')).stderr)
+      const refusedJson = JSON.parse((await run('sync', 'issues', 'telegram/bot', '--json')).stderr)
       expect(refusedJson).toMatchObject({ reason: 'connect_no_default' })
+      // A service the board has a default for is synced with no --raw, and its row says none.
+      const defaulted = await run('sync', 'issues', 'jira/acme')
+      const [, defaultId] = /^syncing (syn_\w+)  issues  jira\/acme\n$/.exec(defaulted.stdout) ?? []
+      expect([defaulted.code, defaulted.stderr, typeof defaultId]).toEqual([0, '', 'string'])
+      expect((await run('syncs')).stdout).toBe(`${defaultId}  issues  jira/acme\n`)
+      expect((await run('sync', 'remove', defaultId!)).stdout).toBe(`removed ${defaultId}  issues  jira/acme\n`)
       // With --raw it runs at once: nobody has to agree, as someone in a Slack channel does.
       const made = await run('sync', 'issues', 'jira/acme', '--raw')
       const [, id] = /^syncing (syn_\w+)  issues  jira\/acme --raw\n$/.exec(made.stdout) ?? []

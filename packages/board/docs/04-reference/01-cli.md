@@ -1427,8 +1427,8 @@ the sync's reason gives. `slack/vercel` names the app as a connector is named:
 it is the one the board takes so far, and a sync is listed with the app it
 goes through. Or the source is a Vercel Connect connector, as Connect names it
 (`jira/acme`) or by its ID: what its service sends lands in the channel as the
-service's default says. Jira's is a thread for each issue, and it is the one
-service with a default so far. The board refuses any other without `--raw`,
+service's default says. GitHub, Jira, and Linear have one, a thread for each
+PR and issue. The board refuses any other service without `--raw`,
 which lands each event as a message of its own, with the event attached as
 `event.json` under the event's type. Each takes `sync` in the channel, and a
 connector being allowed to change it in Connect.

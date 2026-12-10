@@ -323,6 +323,8 @@ const PROJECTS: Record<string, string> = { prj_board: 'board', prj_pong: 'pong',
 const REPOSITORIES: Record<string, string> = { 'acme/web': '700001', 'acme/api': '700002' }
 /** The team's Vercel Connect connectors, by ID. */
 const CONNECTORS: Record<string, Connector> = { scl_jira1: { uid: 'jira/acme', service: 'jira' } }
+/** The services Vercel's API has a default for: what their events land as without `raw`. */
+const CONNECT_DEFAULTS = new Set(['github', 'jira', 'linear'])
 /** Apps installed on the team, by client ID, with their slugs. */
 const APPS: Record<string, string> = { oac_1: 'ship', oac_2: 'deploy' }
 
@@ -2270,15 +2272,16 @@ function fakeBoard(shared: Shared, boardId: string) {
         const named = String(body.connect.connector)
         const [connectorId, connector] = Object.entries(shared.directory.connectors).find(([id, { uid }]) => id === named || uid === named) ?? []
         if (!connectorId || !connector) throw new Refused(404, 'connector_not_found', `This team has no connector \`${named}\`.`)
-        // No service has a default for what its events land as yet: each is asked for with `raw`.
-        if (body.connect.raw !== true)
+        // A service with a default lands it. Any other is asked for with `raw`.
+        const raw = body.connect.raw === true
+        if (!raw && !CONNECT_DEFAULTS.has(connector.service))
           throw new Refused(400, 'connect_no_default', `Nothing says yet what \`${connector.service}\`'s events land as. Sync it with \`raw\`, which attaches each event to its message as a file.`)
         if ([...managedSyncs.values()].some((sync) => sync.connect?.id === connectorId)) throw new Refused(409, 'sync_exists', 'This board already syncs that connector.')
         const sync: ManagedSync = {
           id: `syn_${randomUUID().replaceAll('-', '').slice(0, 24)}`,
           channelId: body.channelId,
           source: 'connect',
-          connect: { id: connectorId, connector: connector.uid, service: connector.service, raw: true },
+          connect: { id: connectorId, connector: connector.uid, service: connector.service, ...(raw ? { raw: true as const } : {}) },
           state: 'active',
           createdBy: actor.id,
           createdAt: now(),
