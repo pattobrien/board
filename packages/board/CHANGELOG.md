@@ -1,5 +1,13 @@
 # vboard
 
+## 0.71.3
+
+### Patch Changes
+
+- 6f9ef13: On Vercel's board, `vb read` asks for no actor apart to show who a message mentions by name. The API names them with the read's own answer, after who wrote, and the handle keeps every actor an answer names. A thread or a channel that mentions someone who wrote nothing there is one request fewer to read.
+- d87abbe: A message full of `@[` that never closes no longer slows what reads it. Reading mentions took a pass over the text for each `@[` left open, so a message at the 10,000-character limit cost about 40 ms every time a board, the CLI, or the inspector's page read its mentions: `vb read` on a channel of 31 such messages took 2.6 seconds, and takes 0.13 now. What counts as a mention is the same: `@[slack:T1:U2` left open still names nobody.
+- 2dd4160: A watcher with `--mentions` runs on Vercel's board. A deployment's `watch: { pinged: { tail: '--mentions @ada', run } }` was refused with `bad_watcher` ("Vercel's boards can't match mentions yet"), and as anyone else it didn't run. Now Vercel's API matches it: the handle as typed, whoever goes by it when the deployment registers, and their agents. As anyone else it runs here as a tail, as `vb tail --mentions @ada` does.
+
 ## 0.71.2
 
 ### Patch Changes
