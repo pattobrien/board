@@ -3,17 +3,18 @@
 // the whole of it for `connector()`.
 import { slug, tagOf } from './tags.ts'
 import type { ExternalAuthor, ExternalEvent } from '../contract/external.ts'
+import { z } from 'zod'
 import type { ConnectDelivery } from './connect.ts'
 
-export type User = { id?: string; name?: string; displayName?: string; url?: string; avatarUrl?: string | null; type?: string }
+export type User = { id?: string; name?: string; displayName?: string; url?: string; avatarUrl?: string | null; type?: string; service?: string }
 
 /** A person's handle, the end of their profile URL (`…/profiles/ada`), as the adapter reads it. */
 export const handleOf = (user: User | undefined) => /\/profiles\/([^/?#]+)/.exec(user?.url ?? '')?.[1] ?? user?.displayName ?? user?.name
 
 export const author = (user: User | undefined, isBot: boolean): ExternalAuthor => ({
   id: `linear:user:${user?.id ?? 'unknown'}`,
-  handle: handleOf(user) ?? 'unknown',
-  name: user?.name ?? user?.displayName ?? 'unknown',
+  handle: handleOf(user) ?? user?.service ?? 'unknown',
+  name: user?.name ?? user?.displayName ?? user?.service ?? 'unknown',
   avatar: user?.avatarUrl ?? null,
   // A webhook's actor is a person (`user`) or an app (`OauthClient`, `Integration`).
   isBot: isBot || (user?.type !== undefined && user.type !== 'user'),
@@ -112,6 +113,186 @@ export function issueLifecycle(payload: IssuePayload, bot: string | null): { lif
       createRoot: opens,
       ...(retitled ? { retitled: true } : {}),
     },
+  }
+}
+
+const Actor = z.object({
+  id: z.string(),
+  name: z.string(),
+  displayName: z.string(),
+  url: z.string(),
+  avatarUrl: z.string().nullable(),
+  type: z.string(),
+  service: z.string(),
+}).partial()
+
+const Webhook = z.object({
+  action: z.enum(['create', 'update', 'remove']),
+  actor: Actor.optional(),
+})
+
+const AttachmentData = z.object({
+  id: z.string(),
+  issueId: z.string(),
+  title: z.string(),
+  url: z.string(),
+  sourceType: z.string().nullish(),
+  metadata: z.unknown().optional(),
+})
+
+const AttachmentPayload = Webhook.extend({
+  type: z.literal('Attachment'),
+  data: AttachmentData,
+  updatedFrom: AttachmentData.pick({ title: true, url: true, metadata: true }).partial().optional(),
+})
+type AttachmentPayload = z.infer<typeof AttachmentPayload>
+
+const DocumentData = z.object({
+  id: z.string(),
+  issueId: z.string(),
+  title: z.string(),
+})
+
+const DocumentPayload = Webhook.extend({
+  type: z.literal('Document'),
+  url: z.string().optional(),
+  data: DocumentData,
+  updatedFrom: DocumentData.pick({ title: true }).partial().optional(),
+})
+type DocumentPayload = z.infer<typeof DocumentPayload>
+
+const OnIssuePayload = z.discriminatedUnion('type', [
+  AttachmentPayload,
+  DocumentPayload,
+])
+
+export const LinearPullRequest = z.object({
+  repo: z.string(),
+  number: z.number(),
+  status: z.string(),
+  draft: z.boolean(),
+})
+export type LinearPullRequest = z.infer<typeof LinearPullRequest>
+
+const Attachment = z.object({
+  attachmentId: z.string(),
+  title: z.string(),
+  url: z.string(),
+  pullRequest: LinearPullRequest.nullable(),
+})
+
+export const AttachmentAdded = Attachment.extend({
+  type: z.literal('attachment.added'),
+})
+
+export const AttachmentUpdated = Attachment.extend({
+  type: z.literal('attachment.updated'),
+  previous: z.object({
+    title: z.string().optional(),
+    url: z.string().optional(),
+    pullRequest: LinearPullRequest.nullable().optional(),
+  }),
+})
+type AttachmentUpdated = z.infer<typeof AttachmentUpdated>
+
+export const AttachmentRemoved = Attachment.extend({
+  type: z.literal('attachment.removed'),
+})
+
+const AttachmentChange = z.discriminatedUnion('type', [
+  AttachmentAdded,
+  AttachmentUpdated,
+  AttachmentRemoved,
+])
+type AttachmentChange = z.infer<typeof AttachmentChange>
+
+const Document = z.object({
+  documentId: z.string(),
+  title: z.string(),
+  url: z.string().nullable(),
+})
+
+export const DocumentAdded = Document.extend({
+  type: z.literal('document.added'),
+})
+
+export const DocumentUpdated = Document.extend({
+  type: z.literal('document.updated'),
+  previous: z.object({
+    title: z.string().optional(),
+  }),
+})
+
+export const DocumentRemoved = Document.extend({
+  type: z.literal('document.removed'),
+})
+
+const DocumentChange = z.discriminatedUnion('type', [
+  DocumentAdded,
+  DocumentUpdated,
+  DocumentRemoved,
+])
+type DocumentChange = z.infer<typeof DocumentChange>
+
+const GitHubPullRequest = z.object({
+  repoLogin: z.string(),
+  repoName: z.string(),
+  number: z.number(),
+  status: z.string(),
+  draft: z.boolean(),
+}).transform(({ repoLogin, repoName, ...rest }): LinearPullRequest => ({ repo: `${repoLogin}/${repoName}`, ...rest }))
+
+function pullRequestOf(sourceType: string | null | undefined, metadata: unknown): LinearPullRequest | null {
+  if (sourceType !== 'github') return null
+  return GitHubPullRequest.safeParse(metadata).data ?? null
+}
+
+function previousAttachment({ data, updatedFrom = {} }: AttachmentPayload): AttachmentUpdated['previous'] {
+  const { title, url, metadata } = updatedFrom
+  if (metadata === undefined) return { title, url }
+  return { title, url, pullRequest: pullRequestOf(data.sourceType, metadata) }
+}
+
+function attachmentOf(payload: AttachmentPayload): AttachmentChange {
+  const { id, title, url, sourceType, metadata } = payload.data
+  const attachment = { attachmentId: id, title, url, pullRequest: pullRequestOf(sourceType, metadata) }
+  switch (payload.action) {
+    case 'create': return { type: 'attachment.added', ...attachment }
+    case 'update': return { type: 'attachment.updated', ...attachment, previous: previousAttachment(payload) }
+    case 'remove': return { type: 'attachment.removed', ...attachment }
+  }
+}
+
+function documentOf(payload: DocumentPayload): DocumentChange {
+  const document = { documentId: payload.data.id, title: payload.data.title, url: payload.url ?? null }
+  switch (payload.action) {
+    case 'create': return { type: 'document.added', ...document }
+    case 'update': return { type: 'document.updated', ...document, previous: { title: payload.updatedFrom?.title } }
+    case 'remove': return { type: 'document.removed', ...document }
+  }
+}
+
+/** An attachment or a document on an issue, as its webhook says it. Null for any other webhook. */
+export function changeOf(raw: unknown): AttachmentChange | DocumentChange | null {
+  const { data: payload } = OnIssuePayload.safeParse(raw)
+  if (!payload) return null
+  return payload.type === 'Attachment' ? attachmentOf(payload) : documentOf(payload)
+}
+
+type OnIssue = { lifecycle: Lifecycle; author: ExternalAuthor; issue: string }
+
+/**
+ * An attachment's or a document's event. Its webhook names the issue by ID alone, so it opens no
+ * root, and it labels nothing: what one shows is its sync function's to say.
+ */
+export function changeLifecycle(raw: unknown, bot: string | null): OnIssue | null {
+  const { data: payload } = OnIssuePayload.safeParse(raw)
+  if (!payload) return null
+  const { type, title, url } = payload.type === 'Attachment' ? attachmentOf(payload) : documentOf(payload)
+  return {
+    issue: payload.data.issueId,
+    author: author(payload.actor, payload.actor?.id !== undefined && payload.actor.id === bot),
+    lifecycle: { type, title, url, labels: {}, unset: [], reply: null, createRoot: false },
   }
 }
 
