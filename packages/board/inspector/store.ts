@@ -1,7 +1,7 @@
 import type { ActorView, BlockView, BoardEventView, ChannelView, Discovery, FollowView, GrantView, InboxEventView, InboxItemView, InboxPage, Me, MessageView, RegistrationView, ScheduleTiming, ScheduleView, SchemaView, TaskView, ThreadsPage } from '@vercel/board'
 import { findBlocks } from '@vercel/board/schemas'
 import { canonicalEmoji } from './emoji.ts'
-import { mentionsMe } from './mentions.ts'
+import { mentionsMe, typable } from './mentions.ts'
 import { shownName } from './words.ts'
 
 // The board, as this page knows it. Pure functions over plain state: the page
@@ -572,6 +572,42 @@ export function namesOf(state: State): Record<string, string> {
   let names = NAMES.get(state.actors)
   if (!names) NAMES.set(state.actors, (names = Object.fromEntries(Object.entries(state.actors).map(([id, actor]) => [id, actor.name]))))
   return names
+}
+
+// --- who a message can mention -----------------------------------------------------------------
+
+/** Someone a message can mention, as a list of them shows: who they are, and the handle that's typed for them. */
+export type Mentionable = { id: string; handle: string; name: string; avatar: string | null }
+
+const MENTIONABLE = new WeakMap<State['actors'], Mentionable[]>()
+/**
+ * Everyone the page knows that a message can mention, by handle: each actor whose `@handle` reads as
+ * a mention, and whose ID an `@[…]` can hold. The same list until one of them changes.
+ */
+export function mentionables(state: State): Mentionable[] {
+  let list = MENTIONABLE.get(state.actors)
+  if (!list) {
+    list = Object.entries(state.actors)
+      .filter(([id, actor]) => typable(actor.handle) && /^[^\]\s]+$/.test(id))
+      .map(([id, actor]) => ({ id, handle: actor.handle, name: shownName(actor), avatar: actor.avatar }))
+      .sort((a, b) => a.handle.localeCompare(b.handle) || a.id.localeCompare(b.id))
+    MENTIONABLE.set(state.actors, list)
+  }
+  return list
+}
+
+/**
+ * How well what's typed after an `@` finds someone, and 0 when it doesn't: the start of their handle
+ * first, then the start of a part of it or of a word of their name (`cl` for `julian/claude`), then
+ * anywhere in either.
+ */
+export function mentionRank(who: Pick<Mentionable, 'handle' | 'name'>, typed: string): number {
+  const query = typed.toLowerCase()
+  const handle = who.handle.toLowerCase()
+  const name = who.name.toLowerCase()
+  if (handle.startsWith(query)) return 3
+  if ([...handle.split('/'), ...name.split(/\s+/)].some((part) => part.startsWith(query))) return 2
+  return handle.includes(query) || name.includes(query) ? 1 : 0
 }
 
 // --- mentions of you ---------------------------------------------------------------------------

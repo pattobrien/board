@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { BoardEventView, MessageView } from '../src/api/routes.ts'
+import { withPicked } from '../inspector/mentions.ts'
 import * as store from '../inspector/store.ts'
 import { notice } from '../inspector/words.ts'
 
@@ -94,5 +95,57 @@ describe('a post on its way, when the feed brings it first', () => {
     // Saying something else, it's another post.
     const other = store.applyEvent(state, event('message.posted', message(2, `@[${ADA}] can you look now?`, { by: mine })))
     expect(other.pending).toEqual([pending])
+  })
+})
+
+describe('who an `@` offers to mention', () => {
+  const actors: store.State['actors'] = {
+    'vercel:user:u_julian': { kind: 'person', handle: 'julian', name: 'Julian', avatar: 'https://example.com/julian.png' },
+    'vercel:user:u_julian+claude': { kind: 'agent', handle: 'julian/claude', name: 'claude', avatar: null, via: { name: 'Julian', environment: null } },
+    'slack:T1:U_julian': { kind: 'external', handle: 'julian', name: 'Julian B', avatar: null },
+    'vercel:user:u_ada': { kind: 'person', handle: 'ada', name: 'Ada', avatar: null },
+    // No `@…` written in a message names either of these: a handle with a space ends at it, and an `@[…]` ends at the ID's.
+    'slack:T1:U_grace': { kind: 'external', handle: 'Grace Hopper', name: 'Grace Hopper', avatar: null },
+    'email:lin smith': { kind: 'external', handle: 'lin', name: 'Lin', avatar: null },
+  }
+  const state: store.State = { ...store.initialState, actors }
+
+  it('lists everyone a message can name, by handle, as they show on the page', () => {
+    expect(store.mentionables(state)).toEqual([
+      { id: 'vercel:user:u_ada', handle: 'ada', name: 'Ada', avatar: null },
+      { id: 'slack:T1:U_julian', handle: 'julian', name: 'Julian B', avatar: null },
+      { id: 'vercel:user:u_julian', handle: 'julian', name: 'Julian', avatar: 'https://example.com/julian.png' },
+      { id: 'vercel:user:u_julian+claude', handle: 'julian/claude', name: 'claude via Julian', avatar: null },
+    ])
+  })
+
+  it('finds them by what is typed: the start of a handle, then of a part of it or of the name, then anywhere', () => {
+    const found = (typed: string) =>
+      [
+        { handle: 'acl-bot', name: 'Access bot' },
+        { handle: 'ada', name: 'Ada' },
+        { handle: 'ada/claude', name: 'claude via Ada' },
+        { handle: 'claire', name: 'Claire' },
+        { handle: 'slackbot', name: 'Cleo' },
+      ]
+        .map((who) => ({ who: who.handle, rank: store.mentionRank(who, typed) }))
+        .filter(({ rank }) => rank > 0)
+        .sort((a, b) => b.rank - a.rank)
+        .map(({ who }) => who)
+    expect(found('cl')).toEqual(['claire', 'ada/claude', 'slackbot', 'acl-bot'])
+    expect(found('CL')).toEqual(found('cl'))
+    expect(found('ada/cl')).toEqual(['ada/claude'])
+    // Nothing typed yet: everyone, in the order they're listed.
+    expect(found('')).toEqual(['acl-bot', 'ada', 'ada/claude', 'claire', 'slackbot'])
+    expect(found('zed')).toEqual([])
+  })
+
+  it('sends a picked handle as the actor that was picked, and leaves a typed one to the board', () => {
+    const picked = { julian: 'slack:T1:U_julian' }
+    expect(withPicked('@Julian can you look? cc @ada', picked)).toBe('@[slack:T1:U_julian] can you look? cc @ada')
+    // Their agent has another handle, and code names no one.
+    expect(withPicked('@julian/claude ran `vb read --mentions @julian`', picked)).toBe('@julian/claude ran `vb read --mentions @julian`')
+    // A handle that's also a name every object has is still only a handle.
+    expect(withPicked('@constructor', picked)).toBe('@constructor')
   })
 })

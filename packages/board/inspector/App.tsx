@@ -15,7 +15,7 @@ import { actorFor, TaskCard, taskIds } from './task.tsx'
 import { Tasks } from './tasks.tsx'
 import { FilterButton, FilterChips } from './filters.tsx'
 import { FollowToggle, Inbox } from './inbox.tsx'
-import { arriving, byWritten, channelRows, channelThreads, filtering, isTask, knownLabels, listingOf, lookedAt, matches, namesOf, newFromFor, profilesOf, recent, thread as threadOf, threadItem, threadSchedules, type Filter, type State, type Viewer } from './store.ts'
+import { arriving, byWritten, channelRows, channelThreads, filtering, isTask, knownLabels, listingOf, lookedAt, matches, mentionables, namesOf, newFromFor, profilesOf, recent, thread as threadOf, threadItem, threadSchedules, type Filter, type State, type Viewer } from './store.ts'
 import { Ask, Header, nativeMenu, ResizeHandle, type KnownLabels } from './ui.tsx'
 import { boardWords, cadence, firstLine, until } from './words.ts'
 
@@ -340,6 +340,7 @@ function Activity(props: { state: State; options: RowOptions; known: KnownLabels
         role="main"
         placeholder="start a thread…"
         known={known}
+        people={mentionables(state)}
         channels={Object.keys(state.channels).sort()}
         tasks={{ state }}
         onSend={({ text, noSync, channel, labels, files, task, later }) => void board.send({ channel, re: null, text, noSync, labels, files, ...(task ? { task } : {}), ...(later ? { later } : {}) })}
@@ -404,6 +405,7 @@ function Channel(props: { channel: string; state: State; options: RowOptions; kn
         role="main"
         placeholder={`message #${channel}…`}
         known={props.known}
+        people={mentionables(state)}
         tasks={{ state }}
         onSend={({ text, noSync, labels, files, task, later }) => void board.send({ channel, re: null, text, noSync, labels, files, ...(task ? { task } : {}), ...(later ? { later } : {}) })}
         onEditLast={() => {
@@ -547,6 +549,7 @@ function ThreadPane(props: { id: string; target: Where['target']; state: State; 
           role="thread"
           placeholder="reply to thread…"
           known={props.known}
+          people={mentionables(state)}
           // The inbox's item is acted on by keys, which a field with focus would take: typing starts the reply.
           unfocused={props.one !== undefined}
           onSend={({ text, noSync, labels, files, later }) => void board.send({ channel: t.root.channel, re: id, text, noSync, labels, files, ...(later ? { later } : {}) })}

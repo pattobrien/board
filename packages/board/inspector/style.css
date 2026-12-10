@@ -377,6 +377,9 @@ button.file:hover { background: var(--shade-hover); color: var(--bright); }
 .item.danger, .item.danger[data-highlighted] { color: var(--red); }
 /* A hint (a message's ID) gives way first: a long one ends in an ellipsis, not a wide menu. */
 .item .hint { margin-left: 12px; min-width: 0; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; }
+/* Who an `@` can mention: each by name, then the handle that's written for them. */
+.mentions { width: min(340px, calc(100vw - 32px)); }
+.mentions .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .separator { height: 1px; margin: 4px 0; background: var(--hairline); }
 .empty-item { padding: 6px 8px; color: var(--faint); }
 .emoji-row { display: grid; grid-template-columns: repeat(6, 1fr); }

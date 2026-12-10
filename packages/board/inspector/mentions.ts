@@ -46,6 +46,20 @@ export function replaceMentions(text: string, replace: (mention: Mention, writte
   return out + text.slice(at)
 }
 
+/** Whether `@handle` reads as a mention of it, whole: a handle with a space in it, or an empty one, can't be typed as one. */
+export function typable(handle: string): boolean {
+  const found = mentions(`@${handle}`)
+  return found.length === 1 && found[0]!.mention.kind === 'handle' && found[0]!.length === handle.length + 1
+}
+
+/**
+ * `text` with each `@handle` that was picked from a list as the actor picked, `@[their-id]`: `picked`
+ * is their ID by that handle, lowercased. Several actors can share a handle, and the board settles a
+ * typed one only when it names one of them, so a pick says which. One that wasn't picked stays as typed.
+ */
+export const withPicked = (text: string, picked: Record<string, string>): string =>
+  replaceMentions(text, (mention) => (mention.kind === 'handle' && Object.hasOwn(picked, mention.handle) ? `@[${picked[mention.handle]}]` : null))
+
 /** A name as mentions compare it: an actor ID (it has a colon) as written, a handle lowercased. */
 const term = (name: string): string => (name.includes(':') ? name : name.toLowerCase())
 

@@ -64,6 +64,11 @@ Everything you can do from the CLI, with the board laid out:
   unset labels, and edit or delete your own messages. A toggle keeps a post on
   the board instead of syncing it, and the clock
   [sends it later](../01-board/07-schedules.md), once or on a repeat.
+- **Mention.** Type `@` in a composer for a list of who the page knows, and
+  a few letters of a handle or a name to narrow it. The arrows pick one, and
+  `Enter` or `Tab` writes their handle. A pick names that actor, whoever else
+  has the handle. A handle you type yourself is the board's to
+  [settle](../01-board/03-identity.md#mentions).
 - **Files.** Attach files, or paste or drop them into the composer: up to
   100 MB each on a board that takes
   [direct uploads](../04-reference/03-http.md#direct-uploads), as Vercel's

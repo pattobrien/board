@@ -1,8 +1,11 @@
+import { TriggerMenu, TriggerMenuContent, TriggerMenuInput, TriggerMenuItem, TriggerMenuList, type TriggerDefinition, type TriggerMenuDataItem } from '@ui-sdk/react/trigger-menu'
 import { Clock, CloudOff, FileText, ListTodo, Paperclip, Tag, X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ScheduleTiming } from '@vercel/board'
 import { toast } from './chrome.ts'
-import { profilesOf, type State } from './store.ts'
+import { withPicked } from './mentions.ts'
+import { Avatar } from './message.tsx'
+import { mentionRank, profilesOf, type Mentionable, type State } from './store.ts'
 import { actorFor, taskIds } from './task.tsx'
 import { fieldMenu, LabelEditor, Panel, Suggest, type KnownLabels } from './ui.tsx'
 import { fileSize, laterFields, laterTiming, timingWords } from './words.ts'
@@ -14,6 +17,12 @@ const FILE_BYTES_MAX = 100 * 1024 * 1024
 // Just Chat's composer: one outlined box, the textarea, a quiet toolbar.
 // Enter sends, Shift+Enter breaks a line, ⌘B / ⌘I / ⌘E format, lists continue,
 // ↑ in an empty box edits your last message, and every place keeps its draft.
+// An `@` lists who it can mention, at the caret: the arrows pick one, and Enter or Tab writes their handle.
+
+/** What a handle is made of: letters, digits, and `.`, `_`, `-`, with a `/` before a profile's name. */
+const HANDLE_CHARS = /[\p{L}\p{N}._/-]/u
+/** The keys that are the list's while it's open. */
+const LIST_KEYS = ['Enter', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown']
 
 const MAX_HEIGHT = 160
 
@@ -61,6 +70,8 @@ export function Composer(props: {
   role: string
   placeholder: string
   known: KnownLabels
+  /** Who an `@` offers to mention. */
+  people: Mentionable[]
   channels?: string[]
   /** The channel it starts on, where it picks one. */
   channel?: string
@@ -88,6 +99,22 @@ export function Composer(props: {
   const [files, setFiles] = useState<File[]>([])
   const area = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
+  // Who an `@` lists, as the list takes them: found by handle and by name, and written as `@handle`.
+  const people = useMemo(() => new Map(props.people.map((who) => [who.id, who])), [props.people])
+  const mention = useMemo(
+    (): TriggerDefinition[] => [
+      {
+        char: '@',
+        pattern: HANDLE_CHARS,
+        items: props.people.map((who) => ({ value: who.id, label: who.handle })),
+        filter: (item, typed) => mentionRank(people.get(item.value) ?? { handle: item.label ?? '', name: '' }, typed),
+      },
+    ],
+    [props.people, people],
+  )
+  const listing = useRef(false)
+  // Who each handle picked from the list is, by the handle lowercased: what's sent names that actor, whoever else has the handle.
+  const picked = useRef<Record<string, string>>({})
 
   /** Adds files from the picker, a paste or a drop, up to what a message can carry. */
   const attach = (added: File[]) => {
@@ -106,6 +133,7 @@ export function Composer(props: {
 
   useEffect(() => {
     setText(readDraft(props.scope))
+    picked.current = {}
     if (!props.unfocused && !matchMedia('(max-width: 900px)').matches && !props.channels) area.current?.focus({ preventScroll: true })
   }, [props.scope])
 
@@ -128,7 +156,7 @@ export function Composer(props: {
     if (props.channels && !target) return toast('pick a channel to post in')
     const me = tasking?.state.me
     props.onSend({
-      text: text.trim(),
+      text: withPicked(text.trim(), picked.current),
       noSync,
       channel: target,
       labels,
@@ -137,6 +165,7 @@ export function Composer(props: {
       ...(later && !asTask ? { later } : {}),
     })
     setLater(null)
+    picked.current = {}
     change('')
     setLabels({})
     setFiles([])
@@ -155,6 +184,8 @@ export function Composer(props: {
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     const el = event.currentTarget
     const mod = event.metaKey || event.ctrlKey
+    // Alone, they're the list's. Held with another key they're the composer's still: ⌘Enter sends, Shift+Enter breaks a line.
+    if (listing.current && LIST_KEYS.includes(event.key) && !mod && !event.shiftKey && !event.altKey) return
     if (event.key === 'Escape') return el.blur()
     if (mod && !event.shiftKey && ['b', 'i', 'e'].includes(event.key.toLowerCase())) {
       event.preventDefault()
@@ -255,22 +286,52 @@ export function Composer(props: {
             ))}
           </div>
         )}
-        <textarea
-          ref={area}
-          data-composer={props.role}
-          rows={2}
-          maxLength={10_000}
-          value={text}
-          placeholder={props.placeholder}
-          onChange={(event) => change(event.target.value)}
-          onKeyDown={onKeyDown}
-          onPaste={(event) => {
-            const pasted = [...event.clipboardData.files]
-            if (pasted.length === 0) return
-            event.preventDefault()
-            attach(pasted)
+        <TriggerMenu
+          triggers={mention}
+          onOpenChange={(open) => {
+            listing.current = open
           }}
-        />
+          onSelect={(id) => {
+            const who = people.get(id)
+            if (who) picked.current[who.handle.toLowerCase()] = who.id
+          }}
+        >
+          <TriggerMenuInput
+            ref={area}
+            data-composer={props.role}
+            rows={2}
+            maxLength={10_000}
+            value={text}
+            placeholder={props.placeholder}
+            onChange={(event) => change(event.target.value)}
+            onKeyDown={onKeyDown}
+            onPaste={(event) => {
+              const pasted = [...event.clipboardData.files]
+              if (pasted.length === 0) return
+              event.preventDefault()
+              attach(pasted)
+            }}
+          />
+          <TriggerMenuContent className="popup" side="top" align="start" sideOffset={6}>
+            <div className="menu list mentions">
+              <TriggerMenuList>
+                {(list) =>
+                  (list.items as TriggerMenuDataItem[]).map((item) => {
+                    const who = people.get(item.value)
+                    return who ? (
+                      <TriggerMenuItem key={who.id} className="item" value={who.id} label={who.handle}>
+                        <Avatar name={who.name} url={who.avatar} size={18} />
+                        <span className="name">{who.name}</span>
+                        <span className="hint">@{who.handle}</span>
+                      </TriggerMenuItem>
+                    ) : null
+                  })
+                }
+              </TriggerMenuList>
+            </div>
+            <i className="dots" aria-hidden />
+          </TriggerMenuContent>
+        </TriggerMenu>
         {files.length > 0 && (
           <div className="chips composer-files">
             {files.map((file, i) => (

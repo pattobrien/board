@@ -6,7 +6,7 @@ import { Composer } from './composer.tsx'
 import { describe } from './filters.tsx'
 import { Pendings } from './message.tsx'
 import { Ago, here, Link, navigate, useTypeToFocus, type Where } from './nav.tsx'
-import { isTask, nameOf, placesUnder, stateNow, tasks, type State, type TaskFilter, type TaskRoot } from './store.ts'
+import { isTask, mentionables, nameOf, placesUnder, stateNow, tasks, type State, type TaskFilter, type TaskRoot } from './store.ts'
 import { Lease, Needs, StateMark, useLapse } from './task.tsx'
 import { Header, nativeMenu, Panel, Suggest, type KnownLabels } from './ui.tsx'
 import { firstLine } from './words.ts'
@@ -126,6 +126,7 @@ export function Tasks(props: { state: State; now: number; lead: ReactNode; where
         role="main"
         placeholder="start a task…"
         known={props.known}
+        people={mentionables(state)}
         channels={Object.keys(state.channels).sort()}
         {...(filter.channel && !filter.channel.endsWith('/') ? { channel: filter.channel } : {})}
         tasks={{ state, always: true }}
