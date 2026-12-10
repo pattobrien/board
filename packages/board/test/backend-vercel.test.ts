@@ -4245,15 +4245,33 @@ describe('vercel()', () => {
   it("turns a tail into the API's filter, and refuses what the API can't match", async () => {
     const api = fakeMessageboard()
     const team = handleOn(api, 'project:prj_pong:production')
+    await handleOn(api).post('general', { text: 'hi' })
     await handleOn(api).as('claude/812').post('general', { text: 'hi' })
-    await team.register({ url: null, watch: { open: { tail: 'dev/ --label status=open|draft --text "is failing"' }, mine: { tail: 'general --by me' }, session: { tail: 'general --by julian/claude/812' }, agent: { tail: 'general --by julian/claude/' } } })
+    const tails = {
+      open: 'dev/ --label status=open|draft --text "is failing"',
+      mine: 'general --by me',
+      session: 'general --by julian/claude/812',
+      agent: 'general --by julian/claude',
+      agentAndUnder: 'general --by julian/claude/',
+      person: 'general --by julian',
+      personAndUnder: 'general --by julian/',
+      byId: 'general --by vercel:user:u_jb+claude',
+      byIdAndUnder: 'general --by vercel:user:u_jb+claude/',
+    }
+    await team.register({ url: null, watch: Object.fromEntries(Object.entries(tails).map(([id, tail]) => [id, { tail }])) })
+    const authors = (...ids: string[]) => ({ filter: { channelIds: ['general'], authors: ids } })
     expect(api.registrations.get('vercel:project:prj_pong:production')?.watch).toEqual({
       open: { filter: { channelTree: 'dev', text: 'is failing', labels: [{ key: 'status', values: ['open', 'draft'] }] } },
-      mine: { filter: { channelIds: ['general'], authors: ['vercel:project:prj_pong:production'] } },
+      mine: authors('vercel:project:prj_pong:production'),
       // A profile under an agent, by the ID it has under it: the API lists none of those.
-      session: { filter: { channelIds: ['general'], authors: ['vercel:user:u_jb+claude/812'] } },
-      // A trailing / names the same actor to the API, which matches what is under an author with it or without.
-      agent: { filter: { channelIds: ['general'], authors: ['vercel:user:u_jb+claude'] } },
+      session: authors('vercel:user:u_jb+claude/812'),
+      // The API reads an author as board reads a name: that actor alone, and with a trailing /, everyone under it too.
+      agent: authors('vercel:user:u_jb+claude'),
+      agentAndUnder: authors('vercel:user:u_jb+claude/'),
+      person: authors('vercel:user:u_jb'),
+      personAndUnder: authors('vercel:user:u_jb/'),
+      byId: authors('vercel:user:u_jb+claude'),
+      byIdAndUnder: authors('vercel:user:u_jb+claude/'),
     })
     await expect(team.register({ url: null, watch: { w: { tail: 'general --source slack' } } })).rejects.toMatchObject({ status: 400, code: 'bad_watcher' })
   })

@@ -4,7 +4,7 @@
 // or another issuer's caller, `oidc:gitlab.com:project_path:acme/api`.
 import { createHash, randomUUID } from 'node:crypto'
 import { fakeGrants, GrantRefused, type Role, type Who } from './messageboard-grants.ts'
-import { actorAbove, importedHandle, isOrUnder, profileShownName, userIdOf } from '../src/contract/profiles.ts'
+import { actorAbove, importedHandle, isOrUnder, nameOrUnder, profileShownName, userIdOf } from '../src/contract/profiles.ts'
 import { parseProfileHeader } from '../src/contract/profile-header.ts'
 import { compileAccess, parseCan } from '../src/server/access.ts'
 import { findBlocks } from '../src/contract/blocks.ts'
@@ -198,6 +198,15 @@ const principalId = (p: Principal) =>
             ? `oidc:${issuerName(p.issuer)}:${p.subject}`
             : `vercel:project:${p.projectId}:${p.environment}`
 const samePrincipal = (a: Principal, b: Principal) => principalId(a) === principalId(b)
+/**
+ * Whether a filter's `name` names an actor, as the API reads one: an ID is that actor alone, and with a
+ * trailing `/`, everyone under it too (a principal's every actor, a profile's every profile).
+ */
+const namesActor = (name: string, id: string): boolean => {
+  const { name: above, under } = nameOrUnder(name)
+  return id === above || (under && isOrUnder(above, id))
+}
+
 /** Whether `actor` may change what `by` wrote: its principal did, and when it writes as a profile, as that one or as one above it. */
 const owns = (actor: Actor, by: Actor) => samePrincipal(by.principal, actor.principal) && (!actor.profile || isOrUnder(actor.id, by.id))
 
@@ -655,7 +664,7 @@ function fakeBoard(shared: Shared, boardId: string) {
       (filter.channelIds === undefined && filter.channelTree === undefined ? true : (filter.channelIds?.includes(channel.id) ?? false) ||
         (filter.channelTree !== undefined && (channel.name === filter.channelTree || channel.name.startsWith(`${filter.channelTree}/`)))) &&
       (filter.threadId === undefined || filter.threadId === message.threadId) &&
-      (filter.authors === undefined || filter.authors.includes(message.createdBy.id) || filter.authors.includes(principalId(message.createdBy.principal))) &&
+      (filter.authors === undefined || filter.authors.some((name) => namesActor(name, message.createdBy.id))) &&
       (filter.text === undefined || matchesText(message.text, filter.text)) &&
       (filter.mentions === undefined || mentionsIn(message.text, { terms: filter.mentions.terms ?? [], prefixes: filter.mentions.prefixes ?? [] })) &&
       [after, before].some((root) => (filter.labels ?? []).every((label) => hasLabel(message.labels, label) || hasLabel(root, label)))
@@ -2001,8 +2010,8 @@ function fakeBoard(shared: Shared, boardId: string) {
         (tree === null || tree.has(t.channelId)) &&
         (states === null || states.includes(live(t.task!))) &&
         labels.every(([key, value]) => Object.hasOwn(wears(t), key) && (value === undefined || wears(t)[key] === value)) &&
-        (query('owner') === null || t.task!.owner === query('owner')) &&
-        (query('for') === null || (t.task!.for !== null && isOrUnder(query('for')!, t.task!.for))) &&
+        (query('owner') === null || namesActor(query('owner')!, t.task!.owner)) &&
+        (query('for') === null || (t.task!.for !== null && namesActor(query('for')!, t.task!.for))) &&
         (needs === null || t.task!.needs.includes(needs)),
     )
     return {
@@ -2265,7 +2274,7 @@ function fakeBoard(shared: Shared, boardId: string) {
         (query('channelId') === undefined || s.channelId === query('channelId')) &&
         (named === undefined || s.channelId === named) &&
         (query('threadId') === undefined || s.threadId === query('threadId')) &&
-        (createdBy === undefined || isOrUnder(createdBy, s.createdBy.id) || principalId(s.createdBy.principal) === createdBy)
+        (createdBy === undefined || namesActor(createdBy, s.createdBy.id))
       // It reads on past the schedules a filter leaves out until its page is full, up to a bound, so a page can still come back short with a cursor to the rest.
       let at = Number(url.searchParams.get('cursor') ?? 0)
       const bound = Math.min(listed.length, at + 6)

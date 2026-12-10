@@ -47,10 +47,7 @@ A channel (or `prefix/` for a subtree) and the shared
   `--mentions=slack:user:U0456`, with the `=`, since a word without an `@` is a
   channel. It matches the text, as `vb tail` does.
 - **`--by` is one actor, or with a trailing `/`, everyone under it too,** as
-  in a read: `--by julian/claude/` is the agent and its sessions. A watcher
-  that Vercel's API matches, a deployment's own on Vercel's board, is read as
-  the API reads it: a person with their agents and an agent with the profiles
-  under it, with the `/` or without.
+  in a read: `--by julian/claude/` is the agent and its sessions.
 - **A bad id or expression fails the boot** with the CLI's error:
   `watch triage: --after isn't a filter`.
 - **Ids** are lowercase letters, numbers, `-`, and `_`.

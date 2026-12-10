@@ -3491,20 +3491,21 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
 
   /**
    * Who `--by` names, as the API's authors: an actor, a principal, or everyone here with that handle or profile, as of
-   * now. The API matches a principal with its agents and an agent with the profiles under it, with a trailing `/` or
-   * without.
+   * now. The API reads each as a channel is read, as board does: an ID is that actor alone, and with a trailing `/`,
+   * everyone under it too.
    */
   async function authorsOf(who: Who, value: string): Promise<string[]> {
-    const by = nameOrUnder(value).name
+    const { name: by, under } = nameOrUnder(value)
     if (by === 'me') return [await actorOf(who)]
-    if (by.startsWith('vercel:')) return [by]
+    const asked = (id: string) => (under ? `${id}/` : id)
+    if (by.startsWith('vercel:')) return [asked(by)]
     const listed = await all<ApiActorView>(who, await onBoard(who, '/actors'), 'actors')
     const views = listed.map((actor) => [actor.id, actor] as const)
     // As the API names them, or as board shows them: a deployment by its project's name.
     const shown = new Set(goingBy(views, projectNamesOf(views), by.toLowerCase()))
     const named = [...listed.filter((actor) => shown.has(actor.id) || (!by.includes(':') && actor.id.endsWith(`+${by.toLowerCase()}`))).map((actor) => actor.id), ...underBy(listed, by.toLowerCase())]
     if (named.length === 0) throw new HttpError(400, 'bad_watcher', `--by ${by}: nobody here goes by that yet: name them by their actor ID`)
-    return named
+    return named.map(asked)
   }
 
   /**
@@ -4049,8 +4050,8 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     reason: null,
   })
 
-  /** The ID a `--owner` or a `--for` value names, when it names one, with or without a trailing `/`. */
-  const idIn = (value: string | undefined): string | undefined => (value !== undefined && isId(nameOrUnder(value).name) ? nameOrUnder(value).name : undefined)
+  /** A `--owner` or a `--for` value that names an ID, as typed: the API reads its trailing `/` as board does. */
+  const idIn = (value: string | undefined): string | undefined => (value !== undefined && isId(nameOrUnder(value).name) ? value : undefined)
 
   /**
    * Whether a task's owner or assignee is one a `--owner` or a `--for` value names, read as a channel is: that actor
@@ -4871,9 +4872,9 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
         if (!found) return { schedules: [] }
         filter.threadId = found.thread.id
       }
-      // `by` names who a read's does. An actor ID narrows the list on the API's side, which lists what's under it too, and naming the caller does.
+      // `by` names who a read's does. An actor ID narrows the list on the API's side, which reads it as board does (alone, or with a trailing `/`, with what's under it), and naming the caller does.
       const made = query.by === undefined ? null : nameOrUnder(query.by).name
-      if (made?.startsWith('vercel:')) filter.createdBy = made
+      if (made?.startsWith('vercel:')) filter.createdBy = query.by
       if (made === 'me') filter.createdBy = await actorOf(who)
       const by = await byOf(who, query.by)
       const created = (actor: ApiActor) => by === undefined || by(actor)
@@ -4968,7 +4969,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
         channel: query.channel,
         // The API narrows by a label, or by one value of it: a choice of values is checked here.
         label: labels.map(([key, values]) => (values === null || values.length !== 1 ? key : `${key}=${values[0]}`)),
-        // An ID narrows the list on the API's side, which lists what's for the profiles under it too.
+        // An ID narrows the list on the API's side, which reads it as board does: alone, or with a trailing `/`, with what's under it.
         owner: idIn(query.owner),
         for: idIn(query.for),
         needs: needed?.threadId,

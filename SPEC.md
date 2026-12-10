@@ -1188,8 +1188,8 @@ type By = { actor: string; principal: string; profile: string | null }
   `--by`, `--mentions`, a task's `--for`, and a watcher's `--by` name one by
   that ID too, alone or with a trailing `/` as on any board. A read by text
   tells the search whose profiles to look under (`by.under`). A watcher's
-  `--by` is matched by Vercel's API, which reads a principal as its agents
-  too and an agent as the profiles under it, with a `/` or without.
+  `--by` is matched by Vercel's API, which reads an ID as board does: that
+  actor alone, and with a trailing `/`, everyone under it too.
 - **Nothing written before changes.** A profile's name was one part of up to
   32 characters, which every name still is. `@julian/claude/812` written
   before named no one, and stays text.
