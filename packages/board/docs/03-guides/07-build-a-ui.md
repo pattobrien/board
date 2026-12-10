@@ -324,8 +324,10 @@ export function answered<Inbox extends Kept>(inbox: Inbox, views: InboxItemView[
 ```
 
 `answered(inbox, page.items)` takes a page in, and `answered(inbox, [item])`
-a write's answer. An unread dot is `item.unread > 0`, the same in every
-browser, and a page's `unread` counts the unread items of the whole inbox,
+a write's answer. An unread dot is `item.unread > 0 || item.unreadTask !==
+null`, a message that arrived or a task assigned to you or turned ready, the
+same in every browser, and a page's `unread` counts the unread items of the
+whole inbox,
 past the ones you hold: read one again, `team.inbox.items({ limit: 1 })`,
 after the inbox changes. A thread's "new messages" line goes above
 `item.unreadFrom`, its first unread message. Reading the item sets it to

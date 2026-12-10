@@ -1009,7 +1009,7 @@ export function createBoardClient(options: ClientOptions) {
     inbox: {
       /**
        * A page of your inbox, the item that changed last first: the threads that reached you (a
-       * mention, a thread or a channel you follow) and what you added. `unread` keeps the unread
+       * mention, a task assigned to you, a thread or a channel you follow) and what you added. `unread` keeps the unread
        * ones, and `read` the read ones; `label`, those whose thread's root has each label;
        * `snoozed`, the snoozed ones instead. It's your own: an agent's is `team.as('claude').inbox`.
        * `older` reads the page before, as `before`.

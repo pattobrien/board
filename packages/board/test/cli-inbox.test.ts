@@ -143,6 +143,22 @@ describe('vb inbox', () => {
     expect(await vb(['inbox', '--under'])).toMatchObject({ code: 2, stdout: '', stderr: expect.stringContaining('Unknown option --under') })
   })
 
+  it('says what a task did in the row of who it reached: assigned, then ready once what it waited for completes', async () => {
+    const fix = said(await vb(['tasks', 'create', 'inbox-task', 'fix CVE-123 in acme/web']))
+    const review = said(await vb(['tasks', 'create', 'inbox-task', 'review the fix', '--needs', fix, '--for', 'claude']))
+    // Made for Claude: it's in Claude's inbox with nothing posted to it, and unread though no message is.
+    expect(listed(await vb(['inbox', '--as', 'claude']))).toBe(`#${review}  inbox-task  u_julian: review the fix  task · assigned`)
+    expect(listed(await vb(['inbox', '--as', 'claude', '--unread']))).toBe(`#${review}  inbox-task  u_julian: review the fix  task · assigned`)
+    expect(said(await vb(['inbox', 'mark', review, '--as', 'claude']))).toBe(`read ${review}`)
+    expect(listed(await vb(['inbox', '--as', 'claude']))).toBe(`#${review}  inbox-task  u_julian: review the fix  task`)
+    // A wait hears it turn ready, as it would a message.
+    const waiting = vb(['inbox', '--as', 'claude', '--wait', '20s'])
+    said(await vb(['tasks', 'claim', fix]))
+    expect(said(await vb(['tasks', 'complete', fix]))).toBe(`completed ${fix}`)
+    expect(said(await waiting).split('\n')[0]).toBe(`#${review}  inbox-task  u_julian: review the fix  task · ready`)
+    expect((JSON.parse((await vb(['inbox', '--as', 'claude', '--json'])).stdout) as { items: { unread: number; unreadFrom: string | null; unreadTask: string | null }[] }).items).toMatchObject([{ unread: 0, unreadFrom: null, unreadTask: 'ready' }])
+  })
+
   it('says where the rest is when a page holds none of what it was narrowed to, and isn’t the last', async () => {
     // 502 threads in a channel Julian follows, written over HTTP as Ada: the oldest is the only one with the label, and a read looks at 500.
     const ada = createBoardClient({ url, token: await personToken('u_ada', url) })

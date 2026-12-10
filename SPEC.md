@@ -4465,7 +4465,9 @@ for await (const event of claude.inbox.events()) {
   was added by itself (null for a thread), its `reader`, the thread's `first`
   message and its `last` (the newest, or the message itself), how many of the
   messages that arrived are `unread`, the first of them by its ID as
-  `unreadFrom` (null when nothing is), its `reasons`, until when it's
+  `unreadFrom` (null when nothing is), what its task did that they haven't
+  read as `unreadTask` (`assigned`, `ready`, or null), its `reasons`, until
+  when it's
   `snoozed`, `at`, when something last arrived in it or its snooze ran
   out, and its `version`,
   higher with every change to it: of two views of one item, a page's, a
@@ -4475,6 +4477,12 @@ for await (const event of claude.inbox.events()) {
   on as its reader reads, and back when they mark it unread. The messages
   after it aren't all unread: the reader's own never are, nor is what was
   written while they didn't follow the thread.
+- **`unreadTask` is a task's news,** kept apart from the messages, since no
+  message carries it: the thread's task was `assigned` to its reader, or it
+  waited and turned `ready` ([What reaches one](#what-reaches-one)). An item
+  is unread with either, a message or a task's news: `unread` and `read`
+  list by both, and so does the page's count. `unread` and `unreadFrom` say
+  messages only, so a page's "new messages" line stays where it was.
 - **A page says** how many of the inbox's items are `unread`, the snoozed
   ones aside, whatever the page holds or was narrowed to.
 - **It stays until its reader removes it,** read or not. Nothing lapses: an
@@ -4488,6 +4496,7 @@ posted since it last did for them, in the board's order, and takes in each
 message that's theirs. So a post costs the same whoever follows its channel
 or is named in it, and a reader who never asks costs nothing. A reader's
 first request goes back to the first message they wrote or that names them,
+or the first task assigned to them,
 as every later one goes back to their last: what was written to them before
 they ever asked is there when they do, and nothing before that message can
 be theirs, so none of it is read. A message is a reader's for each of these
@@ -4496,6 +4505,7 @@ that holds:
 | Reason | When |
 | --- | --- |
 | `mention` | its text mentions the reader, as `@[actor-id]` (see [Handles and mentions](#handles-and-mentions)) |
+| `task` | the thread's [task](#tasks) is assigned to the reader |
 | `thread` | the reader follows its thread: they posted in it, were mentioned in it, or asked to |
 | `channel` | the reader follows its channel, or a subtree it's in |
 | `added` | the reader added the thread, or the message, by hand |
@@ -4512,12 +4522,37 @@ that holds:
   they don't follow.
 - **A followed channel adds everything written there** from the follow on: new
   threads, and replies in threads that were there before it.
-- **Only a post arrives.** A reaction, a label, an edit, a delete, and a
-  task's changes add nothing. A message deleted after it arrived still counts
-  as unread until its item is read.
+- **A task assigned to a reader arrives,** with nothing posted: as it's made
+  for them (`for`), and when it's assigned to them later. Its thread's item
+  gets the reason `task`, and `unreadTask: 'assigned'`. One they assigned to
+  themselves adds nothing, as their own writes never do.
+- **So does a task that turns ready,** when the board says so (`task.ready`):
+  it waited for other tasks, and the last of them completed, or its hold was
+  lifted or its needs changed once they had. It reaches who it's assigned to
+  as it turns ready, with `task`, whoever it's assigned to after: one put
+  back in the pool before they look is still theirs to hear of. It reaches
+  whoever follows its thread or its channel, with `thread` and `channel`, as
+  a reply nobody wrote would: its item's `unreadTask` is `ready`. A reader
+  whose own write to the task readied it, a change to what
+  it needs, a hold they lifted, or making it with needs that had completed,
+  isn't told what they did. One who completed what it waited for is: that
+  the next task can start is news to them like to anyone.
+- **A task's news is read with its item.** Reading the thread's root, or a
+  message written after the news, clears `unreadTask`, and so does the
+  reader's own reply. A later news replaces the one before: an item says the
+  last. It wakes a wait, ends a snooze, and brings back a removed item, as a
+  message does, and its event's `change` is `arrived`.
+- **Being assigned follows nothing.** `for` says who may claim a task, and
+  what's written in its thread reaches them once they follow it, by posting
+  there or asking.
+- **Nothing else arrives.** A reaction, a label, an edit, a delete, and a
+  task's other changes (a claim, a hold, how it ended, being returned to the
+  pool) add nothing: those are the feed's. A message deleted after it
+  arrived still counts as unread until its item is read.
 - **A message kept on the board arrives like any other.** `noSync` keeps a
   message off synced platforms, and says nothing of whose inbox it's for.
-- **What a reader can't read isn't theirs.** A request takes in a message
+- **What a reader can't read isn't theirs.** A request takes in a message,
+  or a task's news,
   only if its reader may read the message's channel then: by the board's
   grants as they are, with any token of the reader's actor, whatever narrows
   the request and whenever it began. One they can't is passed over for good,
@@ -4611,14 +4646,16 @@ next: vb inbox --wait 1m --as claude --after 2
   is, `(more not shown: …)`. `nothing in your inbox` is the last page's to say.
 - **A row** is the ID that names the item, its channel, who wrote its
   thread's first message and that message's first line (for a message added
-  by itself, its own), then why it's there, how much is new, and for a snoozed
+  by itself, its own), then why it's there, what its task did (`assigned` or
+  `ready`), how much is new, and for a snoozed
   one how long until it's back. The text is what's cut to fit 80 columns.
 - **The list ends with where to wait from:** `new since then:` and the
   `--wait --after <cursor>` command, without the list's filters, as `read`
   ends with its own. A list and then a wait miss nothing between them, in
   text as with `--json`'s `cursor`. A page back (`--before`) isn't where the
   inbox is now, and prints none.
-- **`--wait <duration>`** blocks for the next thing to arrive, a message or a
+- **`--wait <duration>`** blocks for the next thing to arrive, a message, a
+  task's news, or a
   snoozed item coming back, and prints it, then the command that waits on
   from there, as `wait` does. What its reader does to the inbox, here or in
   another session, wakes no wait: an agent that marks what it handled isn't
@@ -4658,7 +4695,7 @@ cursor, version, thread, message, reader }` for one its reader removed, told
 only to a caller that may read where it was. A removal has a `version` as an
 item has, above every one the item had and below any it has when it's back,
 so a page that holds an answer from before it knows not to show it. `change` is what last happened to the
-item: a message `arrived` in it, its reader `added` it, `read` it, made it
+item: a message or a task's news `arrived` in it, its reader `added` it, `read` it, made it
 `unread`, or `snoozed` it, or a snooze ended and it `woke`. So a reader that
 waits for news tells an arrival from its own read. Several changes to one
 item between two reads are one event, with the last of them, unless a message
@@ -4704,6 +4741,12 @@ and names `vb sources <word> events`.
   read now moves into `reader:<actor>` (`item.arrived`), with the time it was
   written, under an ID derived from the reader and the post, so two requests
   at once add it once. One none may is passed over, and nothing is kept of it.
+  A task's events are looked at as posts are: a `task.created` or
+  `task.assigned` that names the reader and that another actor wrote, and a
+  `task.ready`, which says who the task is assigned to as it turns ready
+  (`for`), and the event just before it whether the reader's own write
+  readied it. Each moves into `reader:<actor>` the same way (`item.arrived`
+  with `task`), under an ID derived from the reader and the event.
   Then the request says how far it got (`log.taken`), with the follows its
   reader's posts and mentions began: of two requests that say so, the further
   stands. A stretch under 200 events with nothing of the reader's, and nothing
@@ -4726,7 +4769,9 @@ and names `vb sources <word> events`.
   meanwhile shows what it lets in, and one that ended shows nothing more. A
   reader nothing was written for yet starts just
   before the first message they wrote or that names them, which the board's
-  tables find, and where the tables are when there's neither: a made-up
+  tables find, or the first task assigned to them, which a reducer over the
+  board's log keeps for each actor (`board.assigned.v1`), whichever is first,
+  and where the tables are when there's none: a made-up
   profile's request reads none of the log and writes nothing. The board's own
   code writes as `board:client`, and each `as(profile)` there is a principal
   of its own: nothing is under `board:client`.
@@ -4773,6 +4818,12 @@ their own inbox.
   the snooze.
 - An inbox lists by its threads' labels, a page at a time, the item that
   changed last first.
+- A task that waited reaches whoever follows its thread when it turns ready,
+  and one made for a profile reaches it, each with nothing posted: the item
+  says which, has no unread message, lists among the unread ones, and is
+  read like any. A task its reader makes for itself adds nothing. One that
+  turns ready while it's assigned to a profile reaches it as ready, though
+  it's back in the pool by the time the profile looks.
 - Its changes after a cursor say an item as it is now, and one its reader
   removed.
 - A profile's inbox is apart from its principal's.
@@ -4821,6 +4872,14 @@ tests check.
   takes in what no token may read. It's kept, and shown to no one.
 - A deleted message still counts as unread until its item is read.
 - An edit that adds a mention reaches no one: only a post arrives.
+- Only a task that waited for others arrives as ready. One with nothing to
+  wait for is ready as it's made, unblocked, or reopened, with no
+  `task.ready` in the log, so it reaches its `for` as assigned and no one
+  after that.
+- An item says what its task did, and not who did it. A task's view has who
+  made it one (`by`), and not who assigned it or set what it waits for.
+- Whether more of a task should arrive: how it ended, for whoever made it,
+  and a hold, for its owner.
 - A first request looks for where to start in messages as they read then, not
   as they were posted: a mention edited out or deleted before the one it named
   ever asked, with nothing of theirs before it, isn't taken in. Any later

@@ -366,7 +366,7 @@ const Reader = ActorId
 /** An inbox item: a thread by its root, or with `message`, that one message by itself. */
 const Item = { reader: Reader, thread: MessageId, message: MessageId.nullable() }
 /** Why an item is in an inbox. */
-const Reason = z.enum(['mention', 'channel', 'thread', 'added'])
+const Reason = z.enum(['mention', 'task', 'channel', 'thread', 'added'])
 /** A channel, or with a trailing `/` it and every channel under it. */
 const Followed = z.string().min(1).max(CHANNEL_PATTERN_MAX)
 /** A board log index. */
@@ -409,9 +409,11 @@ export const readersContract = contract({
     'log.taken': z.object({ reader: Reader, through: At }),
     /**
      * (server) Message `arrived` reached `reader`, in the thread rooted at `thread`, for `reasons`:
-     * the item is there, unread, and no longer snoozed. `at` is when it was written.
+     * the item is there, unread, and no longer snoozed. `at` is when it was written. With `task`,
+     * what reached them is the thread's task, and `arrived` is the board index of the event that
+     * says so: it was assigned to them, or it waited and turned ready.
      */
-    'item.arrived': z.object({ ...Item, channel: ChannelPath, arrived: MessageId, reasons: z.array(Reason).min(1), at: Millis.optional() }),
+    'item.arrived': z.object({ ...Item, channel: ChannelPath, arrived: MessageId, reasons: z.array(Reason).min(1), at: Millis.optional(), task: z.enum(['assigned', 'ready']).optional() }),
     /** `reader` added it by hand. `last` is the thread's newest message then, which a new item has unread. */
     'item.added': z.object({ ...Item, channel: ChannelPath, last: MessageId }),
     /** Its reader took it out of their inbox: `channel` is where its thread is, so only a reader of it is told. */

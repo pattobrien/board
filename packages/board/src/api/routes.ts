@@ -1350,8 +1350,11 @@ export type SourceJoin = {
   joined: boolean
 }
 
-/** Why an item is in an inbox: its thread mentioned the reader, is in a channel they follow, is one they follow, or they added it. */
-export type InboxReason = 'mention' | 'channel' | 'thread' | 'added'
+/** Why an item is in an inbox: its thread mentioned the reader, its task is assigned to them, it's in a channel they follow, is one they follow, or they added it. */
+export type InboxReason = 'mention' | 'task' | 'channel' | 'thread' | 'added'
+
+/** What a thread's task did that reached a reader: it was `assigned` to them, made for them or given to them later, or it waited and turned `ready`. */
+export type InboxTaskNews = 'assigned' | 'ready'
 
 /**
  * One item of an inbox: a thread, however many of its messages arrived, or one message its reader
@@ -1370,8 +1373,14 @@ export type InboxItemView = {
   last: MessageView
   /** How many of the messages that arrived in it its reader hasn't read. */
   unread: number
-  /** The first of them, by its ID: where what's new starts in its thread. Null when nothing is unread. */
+  /** The first of them, by its ID: where what's new starts in its thread. Null when no message is unread. */
   unreadFrom: string | null
+  /**
+   * What its task last did that reached its reader and that they haven't read: null when nothing
+   * has, and once they read the item. An item with it is unread, whatever `unread` counts: `first`
+   * has the task as it is now.
+   */
+  unreadTask: InboxTaskNews | null
   reasons: InboxReason[]
   /** Until when it's snoozed: null for one that isn't. */
   snoozed: string | null
@@ -1392,8 +1401,8 @@ export type InboxItemView = {
 export type InboxPage = { items: InboxItemView[]; cursor: string; older: string | null; unread: number }
 
 /**
- * What last happened to an item: a message `arrived` in it, its reader `added` it, read it
- * (`read`), made it `unread`, or `snoozed` it, or a snooze ended and it `woke`.
+ * What last happened to an item: a message or its task's news `arrived` in it, its reader `added`
+ * it, read it (`read`), made it `unread`, or `snoozed` it, or a snooze ended and it `woke`.
  */
 export type InboxChange = 'arrived' | 'added' | 'read' | 'unread' | 'snoozed' | 'woke'
 

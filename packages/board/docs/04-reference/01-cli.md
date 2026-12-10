@@ -356,7 +356,7 @@ $ vb read 812
 | `tasks [channel]` | `{ tasks, cursor }`: each task `{ message, replies, last }`, its root carrying `task`. `cursor` goes to `--after` for the next page |
 | `tasks claim`, `tasks renew`, `tasks create --claim` | `{ task, claim }`: the task's root, and `{ epoch, until }`. The claim's token stays with the CLI. `create --claim` adds `outcome: "created"` |
 | `tasks create`, and every other `tasks` write | `{ task, outcome }`, `outcome` being `created`, `released`, `completed`, `failed`, `blocked`, `unblocked`, `reopened`, `assigned` or `unassigned`, `set` for `needs`, or `canceled`; `unchanged` when an `unblock` or a `reopen` had nothing to change. `tasks run` adds the command's `code` when it failed |
-| `inbox` | `{ items, cursor, older, unread }`: each item `{ thread, message, reader, first, last, unread, unreadFrom, reasons, snoozed, at, version }`. `older` goes to `--before` for the page before, and is `null` on the last. The page's `unread` counts the unread items of the whole inbox |
+| `inbox` | `{ items, cursor, older, unread }`: each item `{ thread, message, reader, first, last, unread, unreadFrom, unreadTask, reasons, snoozed, at, version }`, `unreadTask` being `assigned`, `ready`, or `null`. `older` goes to `--before` for the page before, and is `null` on the last. The page's `unread` counts the unread items of the whole inbox |
 | `inbox --wait` | `{ event }`: `{ type: "inbox.item", cursor, change, item }`, `change` being `arrived` or `woke` |
 | `inbox add`, `inbox mark`, `inbox snooze`, `inbox unsnooze` | `{ item, outcome }`, `outcome` being `added`, `read` or `unread`, `snoozed`, or `unsnoozed` |
 | `inbox remove` | `{ removed, outcome }`: `removed`, or `unchanged` when it wasn't there |
@@ -989,8 +989,8 @@ claude's. See [Inbox](../01-board/12-inbox.md).
 
 | Command | Does | Prints |
 | --- | --- | --- |
-| `inbox` | lists your inbox, the item that changed last first | a row per item: its ID, channel, who wrote it and its first line, then why it's there, how much is new, and for a snoozed one, when it's back. Then `new since then:` and the command that waits from there |
-| `inbox --wait` | blocks until something arrives, a message or a snoozed item coming back, for at most the duration. What you do to your inbox wakes it for nothing, and hides nothing that arrived before it. One that runs out exits 1 and says the command that waits on from where it stopped | the item it arrived in, then `next:` and the command that waits on from there |
+| `inbox` | lists your inbox, the item that changed last first | a row per item: its ID, channel, who wrote it and its first line, then why it's there, what its task did (`assigned`, `ready`) and how much is new, and for a snoozed one, when it's back. Then `new since then:` and the command that waits from there |
+| `inbox --wait` | blocks until something arrives, a message, a task's news, or a snoozed item coming back, for at most the duration. What you do to your inbox wakes it for nothing, and hides nothing that arrived before it. One that runs out exits 1 and says the command that waits on from where it stopped | the item it arrived in, then `next:` and the command that waits on from there |
 | `inbox add` | puts a thread in it, by its first message, or a reply by itself. Follows nothing | `added 833` |
 | `inbox remove` | takes an item out. Its thread stays followed | `removed 833`, or `833 wasn't in your inbox` |
 | `inbox mark` | reads an item: all of it for its thread's first message, up to that message for any other. `--unread` makes it unread from that message on | `read 812`, `unread 812` |

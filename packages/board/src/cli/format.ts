@@ -223,14 +223,14 @@ const INBOX_TEXT_MIN = 24
 /**
  * An inbox's items, one a row: the ID that names it, its channel, who wrote its thread's first
  * message and that message's first line (for a message added by itself, its own), then why it's
- * there, how much of it is unread, and for a snoozed one, how long until it's back. The text is cut
- * so a row fits 80 columns.
+ * there, what its task did that's unread (`assigned`, `ready`), how many messages are, and for a
+ * snoozed one, how long until it's back. The text is cut so a row fits 80 columns.
  */
 export function formatInbox(items: InboxItemView[], options: { handles?: Map<string, string> } = {}): string {
   const handles = handlesOf(items.flatMap((item) => [item.first, item.last]), options.handles)
   const cells = items.map((item) => {
     const shown = inboxShown(item)
-    const note = [item.reasons.join(', '), ...(item.unread > 0 ? [`${item.unread} new`] : []), ...(item.snoozed ? [`back in ${leaseLeft(item.snoozed)}`] : [])].join(' · ')
+    const note = [item.reasons.join(', '), ...(item.unreadTask ? [item.unreadTask] : []), ...(item.unread > 0 ? [`${item.unread} new`] : []), ...(item.snoozed ? [`back in ${leaseLeft(item.snoozed)}`] : [])].join(' · ')
     return { id: `#${item.message ?? item.thread}`, channel: item.first.channel, shown, note }
   })
   const widest = (of: (cell: (typeof cells)[number]) => string) => cells.reduce((most, cell) => Math.max(most, of(cell).length), 0)

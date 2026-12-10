@@ -103,7 +103,8 @@ link to its copy on each platform, and what's scheduled to reply in it.
 The page opens on your [inbox](../01-board/12-inbox.md), at `/`. Its list
 runs down the left, the item something last arrived in first: who wrote it
 and where, what it says, the newest reply, why it's there (`mention`,
-`thread`, `channel`, `added`), and how much is new. `all`, `unread`, `read`,
+`task`, `thread`, `channel`, `added`), and what's new: its task `assigned` to
+you or `ready`, and how many messages. `all`, `unread`, `read`,
 and `snoozed` narrow it (`/?show=unread`).
 
 The item the page is at shows beside the list, with its thread and a reply

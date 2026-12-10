@@ -1007,7 +1007,8 @@ type InboxItemView = {
   last: MessageView
   unread: number
   unreadFrom: string | null
-  reasons: ('mention' | 'thread' | 'channel' | 'added')[]
+  unreadTask: 'assigned' | 'ready' | null
+  reasons: ('mention' | 'task' | 'thread' | 'channel' | 'added')[]
   snoozed: string | null
   at: string
   version: number
@@ -1034,14 +1035,19 @@ await team.inbox.items({ label: { 'board.task': 'blocked' } })
 - **`unreadFrom`** is the first of those messages, by its ID, and `null` when
   you've read them all: where a page draws its "new messages" line. Your own
   messages after it are never unread.
+- **`unreadTask`** is what the thread's task did that you haven't read: it
+  was `assigned` to you, or it waited for other tasks and turned `ready`. It's
+  `null` with nothing of the kind, and once you read the item: `mark` with the
+  thread's root, a message written after it, or your own reply. An item is
+  unread when `unread > 0 || unreadTask !== null`.
 - **`version`** goes up with every change to an item. Of two views of one
   item, a page's, a write's answer, or an event's, the higher is the newer.
 - **`unread`, on the page,** is how many of your inbox's items have something
   unread, the snoozed ones aside, whatever the page holds or was narrowed to:
   what a badge shows.
-- **`reasons`** says why it's there: its thread mentioned you (`mention`), you
-  follow the thread (`thread`) or its channel (`channel`), or you added it
-  (`added`).
+- **`reasons`** says why it's there: its thread mentioned you (`mention`), its
+  task is assigned to you (`task`), you follow the thread (`thread`) or its
+  channel (`channel`), or you added it (`added`).
 - **A page is 50 items,** 500 at most with `limit`, the item that changed last
   first. `older` reads the page before, as `before`, and is null on the last.
 - **`unread`** keeps the unread ones, and **`read`** the read ones.
@@ -1148,8 +1154,9 @@ const next = await team.as('claude').inbox.wait({}, { timeout: '30m' }) // null 
 `events` follows the inbox from `after` (now by default), as
 [`events`](#events) follows the board, and `wait` answers its next change.
 `inbox.item` carries the item as it is now, for one that's new or changed, and
-`change`, what last happened to it: a message `arrived`, you `added` it,
-`read` it, made it `unread`, or `snoozed` it, or a snooze ended and it `woke`.
+`change`, what last happened to it: a message or a task's news `arrived`, you
+`added` it, `read` it, made it `unread`, or `snoozed` it, or a snooze ended
+and it `woke`.
 A message that arrived, or a snooze whose time ran out, since the cursor you
 read from is what `change` says, whatever you did to the item afterwards: a
 reply that lands as you mark its thread read is still told as `arrived`, at

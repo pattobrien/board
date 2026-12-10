@@ -175,6 +175,7 @@ describe('vercel()', () => {
       "inbox: adds a thread, or a reply by itself, by hand: each is an item of its own, and adding follows nothing": 'passed',
       "inbox: hides a snoozed item until something arrives in it, or its reader ends the snooze": 'passed',
       "inbox: lists an inbox by its threads' labels, a page at a time, the item that changed last first": 'passed',
+      "inbox: puts a task in the inbox of whoever follows its thread when it waited and turns ready, and of who it's assigned to, with nothing posted": 'passed',
       "inbox: says what changed in an inbox after a cursor: an item as it is now with what happened to it, an arrival whatever its reader did since, and one its reader removed": 'passed',
       "inbox: keeps a profile's inbox apart from its principal's": 'passed',
       "inbox: keeps the inbox of a profile under another apart from the one above it": 'passed',

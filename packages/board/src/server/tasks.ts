@@ -406,7 +406,7 @@ export function createTasks(options: { store?: A2Store | undefined; scheduler?: 
   async function readied(id: number, position: number): Promise<Events> {
     const events: Events = []
     for await (const root of rootsAt({}, ['waiting'], position))
-      if (root.task.needs.includes(id) && (await satisfied(root.task, position, id))) events.push({ type: 'task.ready', payload: { id: root.id, thread: root.thread } })
+      if (root.task.needs.includes(id) && (await satisfied(root.task, position, id))) events.push({ type: 'task.ready', payload: { id: root.id, thread: root.thread, for: root.task.for } })
     return events
   }
 
@@ -527,7 +527,7 @@ export function createTasks(options: { store?: A2Store | undefined; scheduler?: 
           events: (root) => {
             const about = { id: root.id, thread: root.thread }
             const events: Events = [{ type: 'task.created', payload: { ...about, needs: needs.ids, for: assigned, by: author } }]
-            if (needs.ids.length > 0 && !waits) events.push({ type: 'task.ready', payload: about })
+            if (needs.ids.length > 0 && !waits) events.push({ type: 'task.ready', payload: { ...about, for: assigned } })
             if (input.claim) events.push(...claiming(root, null, identity, input.lease, token).events)
             return events
           },
@@ -572,7 +572,7 @@ export function createTasks(options: { store?: A2Store | undefined; scheduler?: 
             roots.map((root, at): Events => {
               const about = { id: root.id, thread: root.thread }
               const waitsFor = [...needs[at]!.ids, ...inside[at]!.map((other) => roots[other]!.id)]
-              return [{ type: 'task.created', payload: { ...about, needs: waitsFor, for: assigned[at]!, by: author } }, ...(readied[at] ? [{ type: 'task.ready' as const, payload: about }] : [])]
+              return [{ type: 'task.created', payload: { ...about, needs: waitsFor, for: assigned[at]!, by: author } }, ...(readied[at] ? [{ type: 'task.ready' as const, payload: { ...about, for: assigned[at]! } }] : [])]
             }),
         }
       }
@@ -599,7 +599,7 @@ export function createTasks(options: { store?: A2Store | undefined; scheduler?: 
         if (input.claim && assigned !== null && assigned !== actor.id) throw conflict('task_assigned', `#${id} would be assigned to ${assigned}: it wasn't made a task`)
         const about = { id, thread: found.thread }
         const events: Events = [{ type: 'task.created', payload: { ...about, needs: needs.ids, for: assigned, by: author } }]
-        if (needs.ids.length > 0 && !waits) events.push({ type: 'task.ready', payload: about })
+        if (needs.ids.length > 0 && !waits) events.push({ type: 'task.ready', payload: { ...about, for: assigned } })
         if (input.claim) {
           const claimed = claiming(found, null, identity, input.lease, token)
           events.push(...claimed.events)
@@ -764,7 +764,7 @@ export function createTasks(options: { store?: A2Store | undefined; scheduler?: 
         const about = { id, thread: found.thread }
         // The fold puts a task that needs any back to waiting: what it needs may have completed while it was held.
         const ready = found.task.needs.length > 0 && (await satisfied(found.task, position))
-        return [{ type: 'task.unblocked', payload: { ...about, by: identity.author } }, ...(ready ? [{ type: 'task.ready' as const, payload: about }] : [])]
+        return [{ type: 'task.unblocked', payload: { ...about, by: identity.author } }, ...(ready ? [{ type: 'task.ready' as const, payload: { ...about, for: found.task.for } }] : [])]
       })
       return { task: await shown(identity, root) }
     },
@@ -813,7 +813,7 @@ export function createTasks(options: { store?: A2Store | undefined; scheduler?: 
         return [
           ...(over ? [{ type: 'task.expired' as const, payload: { ...about, epoch: task.epoch } }] : []),
           { type: 'task.needs_changed', payload: { ...about, needs: needs.ids, by: identity.author } },
-          ...(needs.ids.length > 0 && needs.completed && task.state !== 'blocked' ? [{ type: 'task.ready' as const, payload: about }] : []),
+          ...(needs.ids.length > 0 && needs.completed && task.state !== 'blocked' ? [{ type: 'task.ready' as const, payload: { ...about, for: task.for } }] : []),
         ]
       })
       return { task: await shown(identity, root) }

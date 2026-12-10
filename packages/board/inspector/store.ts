@@ -1003,12 +1003,18 @@ export const snoozedAt = (item: InboxItemView, now: number) => item.snoozed !== 
 /** The board's order for an inbox: the item something last arrived in first. Negative when `a` comes before `b`. */
 const byArrival = (a: Pick<InboxItemView, 'at' | 'thread'>, b: Pick<InboxItemView, 'at' | 'thread'>) => Date.parse(b.at) - Date.parse(a.at) || (a.thread < b.thread ? 1 : -1)
 
+/** Whether an item has something its reader hasn't read: a message that arrived, or what its task did, assigned to them or ready. */
+export const itemUnread = (item: Pick<InboxItemView, 'unread' | 'unreadTask'>) => item.unread > 0 || Boolean(item.unreadTask)
+
+/** What an item's row says is new in it: what its task did, then how many messages. */
+export const itemNews = (item: Pick<InboxItemView, 'unread' | 'unreadTask'>): string[] => [...(item.unreadTask ? [item.unreadTask] : []), ...(item.unread > 0 ? [`${item.unread} new`] : [])]
+
 /** One of the inbox's lists as the board orders it: the item something last arrived in first. */
 export function inboxRows(state: State, list: InboxList, now: number): InboxItemView[] {
   const { reader, items } = state.inbox
   return Object.values(items)
     .filter((item) => item.reader === reader && snoozedAt(item, now) === (list === 'snoozed'))
-    .filter((item) => (list === 'unread' ? item.unread > 0 : list === 'read' ? item.unread === 0 : true))
+    .filter((item) => (list === 'unread' ? itemUnread(item) : list === 'read' ? !itemUnread(item) : true))
     .sort(byArrival)
 }
 

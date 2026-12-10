@@ -3,6 +3,7 @@ import { board } from '../src/server/index.ts'
 import { http } from '../src/backend-http/index.ts'
 import { conformance } from '../src/conformance/index.ts'
 import type { GrantInput } from '../src/api/routes.ts'
+import { parseProfileHeader } from '../src/contract/profile-header.ts'
 import { bearer, BOARD_URL, caller, deploymentToken, personToken, testBoard, workflowToken } from './harness.ts'
 import { fakeQueue } from './queue.ts'
 
@@ -101,6 +102,8 @@ const TASKS_FOR_UNDER = 'lists the tasks for an actor alone, and with a trailing
 /** The inbox checks, which a board's own code skips too: what a run posts is kept on the board, and reaches only a profile's inbox. */
 /** The inbox checks a board's own handle skips: its profiles are principals of their own, and it sends no headers. */
 const INBOX_NAMED = "names an item by any message of its thread, and answers 404 for a message that names none, or that its reader can't read"
+/** The inbox check whose second half a board's own handle skips: no task of its own is for a profile there, so it checks only a follower's. */
+const INBOX_TASK = ["puts a task in the inbox of whoever follows its thread when it waited and turns ready, and of who it's assigned to, with nothing posted", "this handle's profiles are principals of their own, so no task of its own is for one"]
 const INBOX_APART = ["keeps a profile's inbox apart from its principal's", "this handle's profiles are principals of their own, so none has an inbox beside its principal's"]
 /** The inbox check of a profile under another, which a board's own handle skips as it does the others of one. */
 const INBOX_UNDER = 'keeps the inbox of a profile under another apart from the one above it'
@@ -180,7 +183,13 @@ vi.setConfig({ testTimeout: 30_000 })
 describe('the conformance kit', () => {
   it('passes a board on a2(), checking the whole protocol, and deletes what it posted', async () => {
     const board = testBoard({ scheduler: fakeQueue().scheduler })
-    const client = await clientOf(board.fetch)
+    // The profiles the run writes as, as its handle names each: its own under `conformance` is one, named by the run.
+    const profiles = new Set<string>()
+    const client = await clientOf((request) => {
+      const named = request.headers.get('x-board-profile')
+      if (named) profiles.add(parseProfileHeader(named).name)
+      return board.fetch(request)
+    })
     const report = await conformance(client, { withHeaders: withHeaders(board.fetch) })
     expect(report.checks.filter((check) => check.status === 'failed')).toEqual([])
     // withHeaders stands in for withCan, so the narrowing checks run too.
@@ -192,13 +201,19 @@ describe('the conformance kit', () => {
     expect((await client.grants()).map((grant) => grant.id)).toEqual(['g1', 'g2', 'g3'])
     expect([...new Set(report.checks.map((check) => check.group))]).toEqual(['core', 'paging', 'search', 'schedules', 'tasks', 'inbox', 'grants', 'schemas', 'attachments', 'watchers', 'sync'])
     expect(report.checks.filter((check) => check.group === 'tasks').map((check) => check.status)).toEqual(Array.from({ length: 26 }, () => 'passed'))
-    expect(report.checks.filter((check) => check.group === 'inbox').map((check) => check.status)).toEqual(Array.from({ length: 12 }, () => 'passed'))
+    expect(report.checks.filter((check) => check.group === 'inbox').map((check) => check.status)).toEqual(Array.from({ length: 13 }, () => 'passed'))
     expect(report.checks.filter((check) => [...PATHS, TASK_UNDER, TASKS_FOR_UNDER, LISTED_UNDER, 'lists actors a page at a time, by handle, and the ones a prefix reaches or a handle names', SEARCH_UNDER].includes(check.name)).map((check) => check.status)).toEqual(Array(8).fill('passed'))
     // Its reader's inbox is as it found it: nothing in it, and nothing followed.
     const reader = client.as('conformance')
     expect((await reader.inbox.items({ snoozed: true })).items).toEqual([])
     expect((await reader.inbox.items()).items).toEqual([])
     expect((await reader.inbox.follows()).follows).toEqual([])
+    // So is the inbox of the run's profile under that one, which it assigned two tasks to.
+    const below = [...profiles].filter((name) => name.startsWith('conformance/'))
+    expect(below).toHaveLength(1)
+    const under = client.as(below[0]!)
+    expect((await under.inbox.items()).items).toEqual([])
+    expect((await under.inbox.follows()).follows).toEqual([])
     const { messages } = await client.channel('conformance').messages({ limit: 500 })
     expect(messages.filter((message) => !message.deleted)).toEqual([])
     // Every task it made went with its root: none is left open, and none still wears a state.
@@ -226,6 +241,7 @@ describe('the conformance kit', () => {
       [TASKS_OWNED, NO_HEADERS],
       [NARROWED[1], NO_CAN],
       [NARROWED[2], NO_CAN],
+      INBOX_TASK,
       INBOX_APART,
       [INBOX_UNDER, NONE_UNDER],
       [INBOX_NAMED, NO_HEADERS],

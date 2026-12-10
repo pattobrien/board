@@ -629,6 +629,7 @@ describe("the inspector's inbox", () => {
     last: message(thread),
     unread: 1,
     unreadFrom: String(thread),
+    unreadTask: null,
     reasons: ['mention'],
     snoozed: null,
     at: `2026-10-01T00:00:${String(thread).padStart(2, '0')}.000Z`,
@@ -726,6 +727,15 @@ describe("the inspector's inbox", () => {
     state = store.merge(state, [message(1, { text: 'said better', version: 2 }), message(11, { re: '1', deleted: true, text: '', version: 12 })])
     expect(store.threadItem(state, '1')).toMatchObject({ first: { text: 'message 1' }, last: { deleted: false } })
     expect(store.itemShows(state, store.threadItem(state, '1')!)).toMatchObject({ first: { text: 'said better' }, last: { deleted: true } })
+  })
+
+  it('counts an item whose task was assigned or turned ready as unread, though no message in it is, and says which in its row', () => {
+    const state = store.takeInbox(mine, [item(1, { unread: 0, unreadFrom: null, unreadTask: 'ready' }), item(2, { unread: 0, unreadFrom: null }), item(3, { unread: 2, unreadTask: 'assigned' })])
+    expect(threads(state, 'unread')).toEqual(['3', '1'])
+    expect(threads(state, 'read')).toEqual(['2'])
+    expect(store.unreadIn(state, NOW).total).toBe(2)
+    expect(store.nextUnread(state, store.threadItem(state, '3')!, NOW)?.thread).toBe('1')
+    expect(['1', '2', '3'].map((thread) => store.itemNews(store.threadItem(state, thread)!))).toEqual([['ready'], [], ['assigned', '2 new']])
   })
 
   it('lists what is unread, read, or snoozed, the item something last arrived in first, and a snoozed one again once its time comes', () => {

@@ -532,6 +532,225 @@ describe('what reaches an inbox', () => {
   })
 })
 
+/** An inbox at a glance, with what each item's task did that its reader hasn't read. */
+const tasks = async (reader: BoardClient, query: Parameters<BoardClient['inbox']['items']>[0] = {}) =>
+  (await reader.inbox.items(query)).items.map((item) => ({ thread: item.thread, reasons: item.reasons, unread: item.unread, unreadTask: item.unreadTask }))
+
+describe('a task reaches an inbox', () => {
+  it('when it is made for an agent, wherever its thread is, as an unread item that holds no unread message', async () => {
+    const { julian, ada, claude } = await people()
+    const { task } = await julian.tasks.create('work', { text: 'fix CVE-123 in acme/web', for: CLAUDE })
+    const page = await claude.inbox.items()
+    expect(page.items).toMatchObject([{ thread: task.id, message: null, reader: CLAUDE, reasons: ['task'], unread: 0, unreadFrom: null, unreadTask: 'assigned', first: { id: task.id, task: { state: 'ready', for: CLAUDE } }, last: { id: task.id } }])
+    // It's unread, by the count and by both lists, though no message in it is.
+    expect(page.unread).toBe(1)
+    expect(await tasks(claude, { unread: true })).toEqual([{ thread: task.id, reasons: ['task'], unread: 0, unreadTask: 'assigned' }])
+    expect(await tasks(claude, { read: true })).toEqual([])
+    // And nobody else's: not its maker's, who wrote it, nor a teammate's who follows nothing there.
+    expect(await tasks(julian)).toEqual([])
+    expect(await tasks(ada)).toEqual([])
+  })
+
+  it('when a thread that was there is made a task for an agent, or a task is assigned later, with nothing posted', async () => {
+    const { julian, ada, claude } = await people()
+    const asked = await ada.post('dev', 'the refresh endpoint 500s on an expired token')
+    await julian.tasks.create({ re: asked.id }, { for: CLAUDE })
+    expect(await tasks(claude)).toEqual([{ thread: asked.id, reasons: ['task'], unread: 0, unreadTask: 'assigned' }])
+    // One made for nobody reaches nobody, until it's assigned.
+    const { task } = await julian.tasks.create('work', 'review the fix')
+    expect((await tasks(claude)).map((item) => item.thread)).toEqual([asked.id])
+    await julian.tasks.assign(task.id, CLAUDE)
+    expect(await tasks(claude)).toEqual([
+      { thread: task.id, reasons: ['task'], unread: 0, unreadTask: 'assigned' },
+      { thread: asked.id, reasons: ['task'], unread: 0, unreadTask: 'assigned' },
+    ])
+    // Back in the pool, nothing more arrives, and what arrived stays.
+    await julian.tasks.assign(task.id, null)
+    expect((await tasks(claude)).map((item) => item.unreadTask)).toEqual(['assigned', 'assigned'])
+  })
+
+  it('not when the agent assigns it to itself: what a reader does adds nothing', async () => {
+    const { julian, claude } = await people()
+    await claude.tasks.create('work', { text: 'mine, by my own word', for: CLAUDE })
+    const { task } = await julian.tasks.create('work', 'for whoever takes it')
+    await claude.tasks.assign(task.id, CLAUDE)
+    expect(await tasks(claude)).toEqual([])
+  })
+
+  it('when it waited and turns ready: for who it is assigned to, and for whoever follows its thread or its channel', async () => {
+    const { board, julian, ada, claude } = await people()
+    const grace = await as(board, 'u_grace')
+    const bo = await as(board, 'u_bo')
+    const { task: fix } = await julian.tasks.create('work', 'fix CVE-123 in acme/web')
+    const { task: review } = await julian.tasks.create('work', { text: 'review the fix for CVE-123', needs: [fix.id], for: CLAUDE })
+    expect(await tasks(claude)).toEqual([{ thread: review.id, reasons: ['task'], unread: 0, unreadTask: 'assigned' }])
+    await claude.inbox.mark(review.id)
+    await ada.inbox.follow({ thread: review.id })
+    await grace.inbox.follow({ channel: 'work' })
+    const claim = await julian.tasks.claim(fix.id)
+    await claim.complete('fixed in a1b2c3')
+    // It's the agent's because it's assigned to it, and unread again.
+    expect((await claude.inbox.items()).items).toMatchObject([{ thread: review.id, reasons: ['task'], unread: 0, unreadTask: 'ready', first: { task: { state: 'ready' } } }])
+    // A follower's as a reply nobody wrote would be: by the thread, and by the channel.
+    expect(await tasks(ada)).toEqual([{ thread: review.id, reasons: ['thread'], unread: 0, unreadTask: 'ready' }])
+    expect(await tasks(grace)).toEqual([{ thread: review.id, reasons: ['channel'], unread: 0, unreadTask: 'ready' }])
+    // Its maker follows it by having posted it. Completing what it waited for changed another task, so this one's news is theirs to hear.
+    expect(await tasks(julian)).toEqual([{ thread: review.id, reasons: ['thread'], unread: 0, unreadTask: 'ready' }])
+    // And nobody's who follows neither and isn't who it's for.
+    expect(await tasks(bo)).toEqual([])
+    // The task that completed reaches no one: only ready does.
+    expect((await tasks(grace)).map((item) => item.thread)).not.toContain(fix.id)
+  })
+
+  it('goes by who it was assigned to as it turned ready, though it is back in the pool by the time they look', async () => {
+    const { julian, claude } = await people()
+    const { task: fix } = await julian.tasks.create('work', 'fix CVE-123 in acme/web')
+    const { task: review } = await julian.tasks.create('work', { text: 'review the fix for CVE-123', needs: [fix.id], for: CLAUDE })
+    await claude.inbox.mark(review.id)
+    await (await julian.tasks.claim(fix.id)).complete('fixed in a1b2c3')
+    await julian.tasks.assign(review.id, null)
+    expect(await tasks(claude)).toEqual([{ thread: review.id, reasons: ['task'], unread: 0, unreadTask: 'ready' }])
+  })
+
+  it('is the agent’s wherever it turns ready: a thread made a task, one of a batch, a hold lifted, or its needs set', async () => {
+    const { julian, claude } = await people()
+    const { task: done } = await julian.tasks.create('work', 'already done')
+    await (await julian.tasks.claim(done.id)).complete()
+    const ready = (thread: string) => ({ thread, reasons: ['task'], unread: 0, unreadTask: 'ready' })
+    // Each is assigned to the agent first, and read: what's unread after is that it turned ready.
+    const root = await julian.post('work', 'to be made a task')
+    const { task: adopted } = await julian.tasks.create({ re: root.id }, { needs: [done.id], for: CLAUDE })
+    const [batched] = await julian.tasks.createMany('work', [{ text: 'one of a batch', needs: [done.id], for: CLAUDE }])
+    const { task: held } = await julian.tasks.create('work', { text: 'held', for: CLAUDE })
+    await julian.tasks.block(held.id, 'hold on')
+    await julian.tasks.needs(held.id, [done.id])
+    const { task: rewired } = await julian.tasks.create('work', { text: 'waits for nothing yet', for: CLAUDE })
+    await claude.inbox.mark(held.id)
+    await claude.inbox.mark(rewired.id)
+    await julian.tasks.unblock(held.id)
+    await julian.tasks.needs(rewired.id, [done.id])
+    expect((await tasks(claude)).sort((a, b) => Number(a.thread) - Number(b.thread))).toEqual([adopted.id, batched!.id, held.id, rewired.id].map(ready))
+  })
+
+  it('not when its reader readied it by their own change to it, in the same write', async () => {
+    const { julian, claude } = await people()
+    const { task: done } = await julian.tasks.create('work', 'already done')
+    await (await julian.tasks.claim(done.id)).complete()
+    // Made when all it needs has completed, it's ready in the write that made it: its maker follows it, and is told nothing.
+    const { task: made } = await julian.tasks.create('work', { text: 'made ready', needs: [done.id], for: CLAUDE })
+    expect(await tasks(julian)).toEqual([])
+    // Who it's for didn't make it: it's assigned to them, and ready, as one item that says the last of the two.
+    expect(await tasks(claude)).toEqual([{ thread: made.id, reasons: ['task'], unread: 0, unreadTask: 'ready' }])
+    // The same for needs set to ones that have completed, and for a hold lifted.
+    const { task: waits } = await julian.tasks.create('work', 'waits for nothing yet')
+    await julian.tasks.block(waits.id, 'hold on')
+    await julian.tasks.needs(waits.id, [done.id])
+    await julian.tasks.unblock(waits.id)
+    const { task: later } = await julian.tasks.create('work', 'waits for nothing yet, too')
+    await julian.tasks.needs(later.id, [done.id])
+    expect(await tasks(julian)).toEqual([])
+  })
+
+  it('not when their own change readied it, however much was written before it since they last looked', async () => {
+    // The log is gone through a stretch at a time, and the change sits right before the task turning ready: wherever a stretch ends between them.
+    for (const written of [197, 198, 199, 200, 201]) {
+      const { julian, ada } = await people()
+      const { task: done } = await julian.tasks.create('work', 'already done')
+      await (await julian.tasks.claim(done.id)).complete()
+      const root = await julian.post('work', 'to be made a task')
+      await ada.post('noise', 'the first there')
+      // Following says how far the log was gone through for him: the next look starts here.
+      await julian.inbox.follow({ channel: 'elsewhere' })
+      for (let post = 0; post < written; post++) await ada.post('noise', `${post}`)
+      await julian.tasks.create({ re: root.id }, { needs: [done.id] })
+      expect(await tasks(julian), `after ${written} posts`).toEqual([])
+    }
+  })
+
+  it('is read as its item is: by its thread’s first message, by a message written after it, and by its reader’s own reply', async () => {
+    const { julian, ada, claude } = await people()
+    const { task } = await julian.tasks.create('work', { text: 'fix CVE-123 in acme/web', for: CLAUDE })
+    const before = await ada.reply(task.id, 'which branch?')
+    const { task: other } = await julian.tasks.create('work', 'something else')
+    await julian.tasks.assign(other.id, CLAUDE)
+    await julian.tasks.assign(task.id, null)
+    await julian.tasks.assign(task.id, CLAUDE)
+    // Read up to a message written before it was assigned again: the task's news is still unread.
+    expect(await claude.inbox.mark(before.id)).toMatchObject({ unread: 0, unreadTask: 'assigned' })
+    // By the thread's first message, all of it is read.
+    expect(await claude.inbox.mark(task.id)).toMatchObject({ unread: 0, unreadTask: null })
+    expect(await tasks(claude, { unread: true })).toEqual([{ thread: other.id, reasons: ['task'], unread: 0, unreadTask: 'assigned' }])
+    // A reply of the reader's own reads its item up to itself, the task's news with it.
+    await claude.reply(other.id, 'on it')
+    expect(await tasks(claude, { unread: true })).toEqual([])
+    expect((await claude.inbox.items()).unread).toBe(0)
+    // Marked unread, it's unread from that message on: what its task did before isn't brought back.
+    expect(await claude.inbox.mark(task.id, { unread: true })).toMatchObject({ unread: 2, unreadTask: null })
+  })
+
+  it('wakes a wait, and is told as an arrival', async () => {
+    const { julian, claude } = await people()
+    const { cursor } = await claude.inbox.items()
+    const held = claude.inbox.poll({ after: cursor, wait: 2 })
+    const { task } = await julian.tasks.create('work', { text: 'fix CVE-123 in acme/web', for: CLAUDE })
+    const woke = await held
+    expect(woke.events).toMatchObject([{ type: 'inbox.item', change: 'arrived', item: { thread: task.id, unread: 0, unreadTask: 'assigned' } }])
+    // Read since, a wait from before it still hears that it arrived, as it would of a message.
+    await claude.inbox.mark(task.id)
+    expect((await claude.inbox.poll({ after: cursor })).events).toMatchObject([{ type: 'inbox.item', change: 'arrived', item: { thread: task.id, unreadTask: null } }])
+  })
+
+  it('ends a snooze, and brings back an item its reader removed', async () => {
+    const { julian, claude } = await people()
+    const { task: fix } = await julian.tasks.create('work', 'fix CVE-123 in acme/web')
+    const { task: review } = await julian.tasks.create('work', { text: 'review the fix', needs: [fix.id], for: CLAUDE })
+    const { task: ship } = await julian.tasks.create('work', { text: 'ship it', needs: [fix.id], for: CLAUDE })
+    await claude.inbox.snooze(review.id, new Date(Date.now() + 3_600_000).toISOString())
+    expect(await claude.inbox.remove(ship.id)).toBe(true)
+    expect(await tasks(claude)).toEqual([])
+    await (await julian.tasks.claim(fix.id)).complete()
+    expect((await claude.inbox.items()).items).toMatchObject([
+      { thread: ship.id, unreadTask: 'ready', snoozed: null },
+      { thread: review.id, unreadTask: 'ready', snoozed: null },
+    ])
+  })
+
+  it('not where its reader can’t read: what a task does in a channel they’re kept out of is passed over, for good', async () => {
+    const board = testBoard()
+    const repo = { kind: 'github', repository: 'acme/web' } as const
+    await board.createGrant({ principals: [repo], can: { open: ['read', 'post', 'label'] } })
+    const secret = await board.createGrant({ principals: [repo], can: { 'secret/': ['read', 'post', 'label'] } })
+    const fetch = ((input: RequestInfo | URL, init?: RequestInit) => board.fetch(new Request(input, init))) as typeof globalThis.fetch
+    const runs = createBoardClient({ url: BOARD_URL, token: await workflowToken(), fetch, profile: null })
+    const fixer = createBoardClient({ url: BOARD_URL, token: await workflowToken(), fetch, profile: 'fixer' })
+    const { julian } = await people(board)
+    const FIXER = (await fixer.me()).actor
+    // The repository's runs own a task in each channel, and follow both. Two more wait there for one of Julian's.
+    const { task: hidden } = await runs.tasks.create('secret', 'out of sight')
+    const { task: shown } = await runs.tasks.create('open', 'in the open')
+    await runs.inbox.follow({ channel: 'secret/' })
+    await runs.inbox.follow({ channel: 'open' })
+    const { task: fix } = await julian.tasks.create('work', 'fix CVE-123 in acme/web')
+    const { task: waitsHidden } = await julian.tasks.create('secret', { text: 'review it, out of sight', needs: [fix.id] })
+    const { task: waitsShown } = await julian.tasks.create('open', { text: 'review it, in the open', needs: [fix.id] })
+    expect((await tasks(runs)).map((item) => item.thread)).toEqual([waitsShown.id, waitsHidden.id])
+    // Kept out of `secret`, then each task is assigned to the runs' agent, and the two that waited turn ready.
+    await board.revokeGrant(secret.grant.id)
+    await julian.tasks.assign(hidden.id, FIXER)
+    await julian.tasks.assign(shown.id, FIXER)
+    await (await julian.tasks.claim(fix.id)).complete()
+    expect(await tasks(fixer)).toEqual([{ thread: shown.id, reasons: ['task'], unread: 0, unreadTask: 'assigned' }])
+    expect(await tasks(runs)).toEqual([{ thread: waitsShown.id, reasons: ['channel'], unread: 1, unreadTask: 'ready' }])
+    // Let in again, they find none of what was passed over: not the task assigned there, nor that the one they follow turned ready.
+    await board.createGrant({ principals: [repo], can: { 'secret/': ['read'] } })
+    expect(await tasks(fixer)).toEqual([{ thread: shown.id, reasons: ['task'], unread: 0, unreadTask: 'assigned' }])
+    expect(await tasks(runs)).toEqual([
+      { thread: waitsShown.id, reasons: ['channel'], unread: 1, unreadTask: 'ready' },
+      { thread: waitsHidden.id, reasons: ['channel'], unread: 1, unreadTask: null },
+    ])
+  })
+})
+
 /** A store that says each write it takes: which session, and what kind of events. */
 function tallying() {
   const store = memory()

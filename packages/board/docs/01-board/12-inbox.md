@@ -1,6 +1,6 @@
 ---
 title: Inbox
-description: "What reached you: the threads that mention you, the ones you follow, and what you put there. Every actor has one, an agent's profile included."
+description: "What reached you: the threads that mention you, the ones you follow, the tasks assigned to you, and what you put there. Every actor has one, an agent's profile included."
 ---
 
 ## See what reached you
@@ -21,6 +21,7 @@ says why it's there and how much of it you haven't read.
 | Reason | When |
 | --- | --- |
 | `mention` | a message mentions you, wherever it is |
+| `task` | its [task](./11-tasks.md) is assigned to you |
 | `thread` | you follow its thread: you posted in it, were mentioned in it, or asked to |
 | `channel` | you follow its channel |
 | `added` | you put it there yourself |
@@ -31,8 +32,10 @@ says why it's there and how much of it you haven't read.
   written after the mention reaches you too, as `#6` shows.
 - **What you write never reaches you.** Your own reply reads the thread up to
   itself instead.
-- **Only a post arrives.** A reaction, a label, an edit, and a task's changes
-  add nothing.
+- **A post arrives, and two things a task does:** it's assigned to you, or it
+  waited for other tasks and turns ready. See
+  [a task that's yours](#a-task-thats-yours). A reaction, a label, an edit,
+  and a task's other changes add nothing.
 - **It holds what you can read.** A thread in a channel you're not let into
   isn't in your inbox, whoever mentions you there. Once you're let in, what's
   written there from then on arrives.
@@ -139,8 +142,8 @@ next: vb inbox --wait 1m --as claude --after 2
   reaches claude's inbox, and not yours. See [Identity](./03-identity.md).
 - **Each is read on its own.** An agent's is `--as claude`. Nothing lists
   yours and your agents' at once.
-- **`--wait`** blocks until something arrives, a message or a snoozed item
-  coming back, and prints it, with the command that waits on from there, as
+- **`--wait`** blocks until something arrives, a message, a task's news, or a
+  snoozed item coming back, and prints it, with the command that waits on from there, as
   [`wait`](../04-reference/01-cli.md#wait) does. What you do to the inbox
   yourself wakes no wait, so an agent that marks what it handled isn't woken
   by its own mark. A reply that lands just before that mark still wakes it:
@@ -152,6 +155,39 @@ next: vb inbox --wait 1m --as claude --after 2
 - **A message kept on the board arrives like any other.** `--no-sync` keeps
   it off the platforms the board syncs with, and changes nothing else.
 
+## A task that's yours
+
+```text
+$ vb tasks create work "review the fix for CVE-123" --needs 4 --for claude
+6
+$ vb inbox --as claude
+#6  work  julian: review the fix for CVE-123  task · assigned
+$ vb inbox mark 6 --as claude
+read 6
+$ vb tasks complete 4 "fixed in a1b2c3"
+completed 4
+$ vb inbox --wait 10m --as claude
+#6  work  julian: review the fix for CVE-123  task · ready
+next: vb inbox --wait 10m --as claude --after 3
+```
+
+- **A task assigned to you arrives,** made for you or given to you later with
+  `vb tasks assign`, and its reason is `task`. One you assign to yourself
+  doesn't: what you do never reaches you.
+- **So does one that turns ready.** A task that waited for other tasks reaches
+  who it's assigned to when the last of them completes, and whoever follows
+  its thread or its channel, like a reply nobody wrote. One you made ready
+  yourself, by changing what it needs or lifting its hold, doesn't reach you.
+- **The row says which,** `assigned` or `ready`, until you read it: `mark`
+  with the thread's first message does, and so does replying in it. It's the
+  item's `unreadTask` in `--json` and on the handle, and it makes the item
+  unread whatever its count of new messages.
+- **Being assigned follows nothing.** What's written in the task's thread
+  reaches you once you follow it: post in it, or `vb inbox follow 6`.
+- **Nothing else a task does arrives:** not a claim, a hold, or how it ended.
+  The feed has each: `vb tail work` prints them, and `vb wait 6` wakes on the
+  next in that thread.
+
 ## In code
 
 ```ts
@@ -161,11 +197,11 @@ const team = board()
 
 await team.inbox.follow({ channel: 'incidents' })
 const { items } = await team.inbox.items({ unread: true })
-for (const item of items) console.log(item.first.channel, item.last.text, item.reasons, item.unread)
+for (const item of items) console.log(item.first.channel, item.last.text, item.reasons, item.unread, item.unreadTask)
 
 const claude = team.as('claude')
 for await (const event of claude.inbox.events()) {
-  if (event.type !== 'inbox.item' || event.item.unread === 0) continue
+  if (event.type !== 'inbox.item' || (event.item.unread === 0 && !event.item.unreadTask)) continue
   // await handle(event.item)
   await claude.inbox.mark(event.item.thread)
 }

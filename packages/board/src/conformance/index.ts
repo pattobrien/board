@@ -596,6 +596,13 @@ async function aboveAndUnder(ctx: Context, word: string) {
   return { ...made, said, labels, upper, lower }
 }
 
+/** Takes out of a reader's inbox the items of the run's own threads that a task of its brought there: nothing, where the board keeps none or the inbox isn't theirs to read. */
+async function leaveTasks(reader: Board, posted: readonly string[]) {
+  const own = new Set(posted)
+  const page = await reader.inbox.items({ limit: 500 }).catch(() => null)
+  for (const item of page?.items ?? []) if (item.message === null && own.has(item.thread)) await reader.inbox.remove(item.thread).catch(() => {})
+}
+
 /** That each claim that lost a race was told the task is claimed. */
 function lostRace(racing: PromiseSettledResult<unknown>[]) {
   for (const result of racing) {
@@ -2080,15 +2087,20 @@ const CHECKS: Check[] = [
       if (assignee.principal !== ctx.me.principal) return "this handle's profiles are principals of their own, so none is its principal's actor"
       if (assignee.actor === ctx.me.actor) return 'this credential writes as one actor only, so no other actor of its principal can try'
       const { task: root } = await task(ctx, 'conformance: a task for one profile', { for: assignee.actor })
-      same(root.task?.for, assignee.actor, 'who the task is for')
-      await rejects(ctx.board.tasks.claim(root.id), 409, 'task_assigned', 'claiming a task assigned to another actor')
-      const claim = await fixer.tasks.claim(root.id, { lease: 60 })
-      same(claim.task.task?.claim?.actor, assignee.actor, 'who holds it')
-      await claim.release()
-      // Back in the pool, anyone who may claims it.
-      same((await ctx.board.tasks.assign(root.id, null)).task?.for, null, 'who the task is for, back in the pool')
-      await (await ctx.board.tasks.claim(root.id, { lease: 60 })).release()
-      await rejects(ctx.board.tasks.assign(root.id, 'conformance:not-an-actor-of-its-owner'), 400, 'invalid_request', "assigning a task to an actor that isn't its owner's")
+      try {
+        same(root.task?.for, assignee.actor, 'who the task is for')
+        await rejects(ctx.board.tasks.claim(root.id), 409, 'task_assigned', 'claiming a task assigned to another actor')
+        const claim = await fixer.tasks.claim(root.id, { lease: 60 })
+        same(claim.task.task?.claim?.actor, assignee.actor, 'who holds it')
+        await claim.release()
+        // Back in the pool, anyone who may claims it.
+        same((await ctx.board.tasks.assign(root.id, null)).task?.for, null, 'who the task is for, back in the pool')
+        await (await ctx.board.tasks.claim(root.id, { lease: 60 })).release()
+        await rejects(ctx.board.tasks.assign(root.id, 'conformance:not-an-actor-of-its-owner'), 400, 'invalid_request', "assigning a task to an actor that isn't its owner's")
+      } finally {
+        // A task assigned to a profile reaches its inbox, where the board keeps one: the inbox checks read as the same profile, and find it as they left it.
+        await fixer.inbox.remove(root.id).catch(() => {})
+      }
     },
   },
   {
@@ -2100,14 +2112,19 @@ const CHECKS: Check[] = [
       const found = await profileUnder(ctx)
       if (typeof found === 'string') return found
       const { above, under, actor, aboveActor } = found
-      same((await ctx.board.tasks.assign(pooled.id, actor)).task?.for, actor, 'who the task is for')
-      if (ctx.me.actor !== aboveActor) await rejects(ctx.board.tasks.claim(pooled.id), 409, 'task_assigned', 'claiming a task assigned to a profile under another, by neither it nor one above it')
-      const claim = await under.tasks.claim(pooled.id, { lease: 60 })
-      same(claim.task.task?.claim?.actor, actor, 'who holds it: the profile itself, and not the one above it')
-      await claim.release()
-      const upper = await above.tasks.claim(pooled.id, { lease: 60 })
-      same(upper.task.task?.claim?.actor, aboveActor, 'who holds it, claimed by the profile above the one it is for')
-      await upper.release()
+      try {
+        same((await ctx.board.tasks.assign(pooled.id, actor)).task?.for, actor, 'who the task is for')
+        if (ctx.me.actor !== aboveActor) await rejects(ctx.board.tasks.claim(pooled.id), 409, 'task_assigned', 'claiming a task assigned to a profile under another, by neither it nor one above it')
+        const claim = await under.tasks.claim(pooled.id, { lease: 60 })
+        same(claim.task.task?.claim?.actor, actor, 'who holds it: the profile itself, and not the one above it')
+        await claim.release()
+        const upper = await above.tasks.claim(pooled.id, { lease: 60 })
+        same(upper.task.task?.claim?.actor, aboveActor, 'who holds it, claimed by the profile above the one it is for')
+        await upper.release()
+      } finally {
+        // A task assigned to a profile reaches its inbox, where the board keeps one: the profile's is left as the run found it.
+        await under.inbox.remove(pooled.id).catch(() => {})
+      }
     },
   },
   {
@@ -2118,14 +2135,20 @@ const CHECKS: Check[] = [
       const { task: pooled } = await task(ctx, 'conformance: a task to list for a profile under another')
       const found = await profileUnder(ctx)
       if (typeof found === 'string') return found
-      const { actor, aboveActor } = found
+      const { above, under, actor, aboveActor } = found
       const { task: upper } = await task(ctx, 'conformance: a task to list for a profile, above another', { for: aboveActor })
-      await ctx.board.tasks.assign(pooled.id, actor)
-      const listed = async (who: string) => (await ctx.board.tasks.list({ channel: ctx.channel, label: ctx.labels, for: who })).tasks.map((t) => t.message.id).filter((id) => id === pooled.id || id === upper.id).sort()
-      alike(await listed(aboveActor), [upper.id], `the tasks for ${aboveActor} alone`)
-      alike(await listed(`${aboveActor}/`), [pooled.id, upper.id].sort(), `the tasks for ${aboveActor} or a profile under it`)
-      alike(await listed(actor), [pooled.id], `the tasks for ${actor} alone`)
-      alike(await listed(`${actor}/`), [pooled.id], `the tasks for ${actor} or a profile under it, which has none`)
+      try {
+        await ctx.board.tasks.assign(pooled.id, actor)
+        const listed = async (who: string) => (await ctx.board.tasks.list({ channel: ctx.channel, label: ctx.labels, for: who })).tasks.map((t) => t.message.id).filter((id) => id === pooled.id || id === upper.id).sort()
+        alike(await listed(aboveActor), [upper.id], `the tasks for ${aboveActor} alone`)
+        alike(await listed(`${aboveActor}/`), [pooled.id, upper.id].sort(), `the tasks for ${aboveActor} or a profile under it`)
+        alike(await listed(actor), [pooled.id], `the tasks for ${actor} alone`)
+        alike(await listed(`${actor}/`), [pooled.id], `the tasks for ${actor} or a profile under it, which has none`)
+      } finally {
+        // Each task reaches the inbox of the profile it is for, where the board keeps one: the inbox checks read as the profile above, and find it as they left it.
+        await above.inbox.remove(upper.id).catch(() => {})
+        await under.inbox.remove(pooled.id).catch(() => {})
+      }
     },
   },
   {
@@ -2602,6 +2625,55 @@ const CHECKS: Check[] = [
         same(threads(await pages({ label: { ...ctx.labels, 'conformance-none': 'yes' } })).length, 0, 'the items whose thread has a label none has')
       } finally {
         await leaveInbox(reader, roots.map((root) => root.id))
+      }
+    },
+  },
+  {
+    group: 'inbox',
+    name: "puts a task in the inbox of whoever follows its thread when it waited and turns ready, and of who it's assigned to, with nothing posted",
+    run: async (ctx) => {
+      const inbox = await inboxOf(ctx)
+      if (typeof inbox === 'string') return inbox
+      const { reader, actor, principal } = inbox
+      // A board that keeps no tasks says so first.
+      const { task: first } = await task(ctx, 'conformance: a task another waits for')
+      const { task: waits } = await task(ctx, 'conformance: a task that waits for it', { needs: [first.id] })
+      const brought = [waits.id]
+      const made: string[] = []
+      try {
+        // Its reader follows the thread by asking: nothing in it was written to them.
+        await reader.inbox.follow({ thread: waits.id })
+        check(!(await inboxItem(reader, waits.id)), "a thread its reader follows shouldn't be in their inbox before anything arrives in it")
+        await (await ctx.board.tasks.claim(first.id, { lease: 60 })).complete()
+        const ready = await arrives(ctx, reader, waits.id, (found) => found.unreadTask === 'ready', `#${waits.id}, a task that waited and turned ready, should be in the inbox of who follows its thread, as ready`)
+        check(ready.reasons.includes('thread'), `its reasons should include thread, got ${show(ready.reasons)}`)
+        same(ready.unread, 0, 'how many messages are unread in an item only its task reached')
+        same(ready.unreadFrom, null, 'where its unread messages start')
+        same(ready.first.task?.state, 'ready', "its first message's task")
+        check(await inboxItem(reader, waits.id, { unread: true }), 'an item whose task turned ready should be among the unread ones')
+        same((await reader.inbox.mark(waits.id)).unreadTask, null, 'what its task did, once its item is read')
+        check(!(await inboxItem(reader, waits.id, { unread: true })), "an item read since its task turned ready shouldn't be among the unread ones")
+        if (principal !== ctx.me.principal) return "this handle's profiles are principals of their own, so no task of its own is for one"
+        // Assigned to its reader, by the run: theirs, though they follow nothing there.
+        const { task: given } = await task(ctx, 'conformance: a task for a profile', { for: actor })
+        brought.push(given.id)
+        const assigned = await arrives(ctx, reader, given.id, (found) => found.unreadTask === 'assigned', `#${given.id}, a task assigned to a profile, should be in its inbox, as assigned`)
+        check(assigned.reasons.includes('task'), `its reasons should include task, got ${show(assigned.reasons)}`)
+        same(assigned.unread, 0, 'how many messages are unread in an item only its task reached')
+        // What a reader does adds nothing: a task they make for themselves isn't news to them.
+        const own = await reader.tasks.create(ctx.channel, { text: 'conformance: a task its reader makes for itself', labels: ctx.labels, noSync: true, for: actor })
+        made.push(own.task.id)
+        check(!(await inboxItem(reader, own.task.id)), "a task its reader assigned to itself shouldn't be in their inbox")
+        // Who it's assigned to as it turns ready hears of it, whoever it's assigned to by the time they look: here, nobody.
+        const { task: needed } = await task(ctx, 'conformance: a task one for a profile waits for')
+        const { task: kept } = await task(ctx, 'conformance: a task for a profile that waits', { needs: [needed.id], for: actor })
+        brought.push(kept.id)
+        await (await ctx.board.tasks.claim(needed.id, { lease: 60 })).complete()
+        await ctx.board.tasks.assign(kept.id, null)
+        const pooled = await arrives(ctx, reader, kept.id, (found) => found.unreadTask === 'ready', `#${kept.id}, a task that turned ready while assigned to a profile and went back to the pool after, should be in its inbox, as ready`)
+        check(pooled.reasons.includes('task'), `its reasons should include task, got ${show(pooled.reasons)}`)
+      } finally {
+        await leaveInbox(reader, [...brought, ...made], made)
       }
     },
   },
@@ -3681,6 +3753,8 @@ export async function conformance(board: Board, options: ConformanceOptions = {}
       }
     }
   } finally {
+    // What the run's own tasks brought to an inbox goes first: one that turned ready reached the run, which follows what it posts, and one for its profile reached that.
+    for (const reader of [board, board.as('conformance')]) await leaveTasks(reader, ctx.posted)
     // What it posted goes, replies first. A failure here leaves a tombstone short, not a wrong report.
     for (const id of [...ctx.posted].reverse()) await board.delete(id).catch(() => {})
   }

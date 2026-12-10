@@ -161,8 +161,8 @@ export const boardEvents = {
      * that's held stays held.
      */
     'task.needs_changed': z.object({ ...Task, needs: z.array(MessageId).max(TASK_NEEDS_MAX), by: Author }),
-    /** (server) Every task it needs has completed. */
-    'task.ready': z.object(Task),
+    /** (server) Every task it needs has completed. `for` is who it's assigned to as it does, null for anyone: an inbox goes by that, whoever it's assigned to after. */
+    'task.ready': z.object({ ...Task, for: ActorId.nullable().optional() }),
     /** (server) `by` holds it until `until`. `token` is the SHA-256 of the claim's secret, hex: no view shows it. */
     'task.claimed': z.object({ ...Task, epoch: Epoch, until: Until, token: z.string().regex(/^[0-9a-f]{64}$/), by: Author }),
     'task.renewed': z.object({ ...Task, epoch: Epoch, until: Until, by: Author }),

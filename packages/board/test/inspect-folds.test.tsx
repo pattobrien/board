@@ -55,7 +55,7 @@ async function load() {
   /** An item of the reader's inbox: a thread in `channel`, unread unless it says otherwise. */
   const item = (thread: string, channel: string, unread = 1): InboxItemView => {
     const first = { id: thread, channel } as InboxItemView['first']
-    return { thread, message: null, reader: me.actor, first, last: first, unread, unreadFrom: unread > 0 ? thread : null, reasons: ['channel'], snoozed: null, at: '2026-10-01T00:00:00.000Z', version: 1 }
+    return { thread, message: null, reader: me.actor, first, last: first, unread, unreadFrom: unread > 0 ? thread : null, unreadTask: null, reasons: ['channel'], snoozed: null, at: '2026-10-01T00:00:00.000Z', version: 1 }
   }
   return { sidebar, fold, item }
 }

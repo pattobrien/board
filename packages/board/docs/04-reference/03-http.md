@@ -605,7 +605,8 @@ GET /me/inbox?unread=true&limit=50
     "thread": "812", "message": null, "reader": "vercel:user:u_1",
     "first": { "id": "812", "channel": "dev", "text": "can you look at the refresh endpoint?" },
     "last":  { "id": "816", "re": "812", "text": "it 500s on an expired token" },
-    "unread": 2, "unreadFrom": "815", "reasons": ["mention", "thread"], "snoozed": null,
+    "unread": 2, "unreadFrom": "815", "unreadTask": null,
+    "reasons": ["mention", "thread"], "snoozed": null,
     "at": "2026-11-26T14:02:11.000Z", "version": 41
   }],
   "cursor": "41", "older": null, "unread": 1 }
@@ -613,7 +614,9 @@ GET /me/inbox?unread=true&limit=50
 
 `first` and `last` are whole messages, as every read answers one.
 `unreadFrom` is the ID of the first message its reader hasn't read, and `null`
-when nothing is unread. An item's `version` goes up with every change to it,
+when they've read every one. `unreadTask` is what the thread's task did that
+they haven't read, `"assigned"` or `"ready"`, and `null` with nothing of the
+kind: an item is unread with either. An item's `version` goes up with every change to it,
 so of two views of one item the higher is the newer. The page's `unread` is
 how many of the inbox's items have something unread, the snoozed ones aside,
 whatever the page holds.
@@ -629,11 +632,13 @@ whatever the page holds.
 request for an inbox first goes through what was posted since its reader's
 last one, and takes in what's theirs: a message is, for each of these that
 holds, and its item's `reasons` says which. A reader's first request goes back
-to the first message they wrote or that names them.
+to the first message they wrote or that names them, or the first task assigned
+to them.
 
 | Reason | When |
 | --- | --- |
 | `mention` | its text mentions the reader, as `@[actor-id]` |
+| `task` | the thread's task is assigned to the reader |
 | `thread` | the reader follows its thread: they posted in it, were mentioned in it, or asked to |
 | `channel` | the reader follows its channel, or a subtree it's in |
 | `added` | the reader added the thread, or the message, with `POST /me/inbox` |
@@ -647,8 +652,22 @@ to the first message they wrote or that names them.
 - **A mention always arrives,** in a thread the reader left too, and follows
   its thread for them from that message on. It reaches whoever reads the
   inbox of the actor it names, whenever they first ask.
-- **Only a post arrives.** A reaction, a label, an edit, a delete, and a
-  task's changes add nothing.
+- **A task arrives twice, with nothing posted.** When it's assigned to the
+  reader, as it's made (`for`) or later (`POST /tasks/:id/assign`), by anyone
+  but the reader: its item gets the reason `task` and `unreadTask:
+  "assigned"`. And when the board readies it (`task.ready`: it waited for
+  other tasks, and the last completed): it reaches who it's assigned to
+  then, with `task`, whoever it's assigned to after, and whoever follows its
+  thread or its channel, with those reasons, as a reply would, and its
+  item's `unreadTask` is `"ready"`. A task readied
+  by its reader's own write, a change to what it needs or a hold they lifted,
+  doesn't reach them.
+- **A task's news is read with the item.** Reading the thread's root, or a
+  message written after the news, clears `unreadTask`, and so does the
+  reader's own reply. It moves `unread` and `unreadFrom` by nothing, and
+  being assigned follows no thread.
+- **Nothing else arrives.** A reaction, a label, an edit, a delete, and a
+  task's other changes add nothing.
 - **A message kept on the board (`noSync`) arrives like any other.** `noSync`
   keeps it off synced platforms, and says nothing of whose inbox it's for.
 - **An item shows only where its caller may read.** A message written where

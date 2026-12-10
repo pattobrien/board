@@ -799,10 +799,27 @@ function fakeBoard(shared: Shared, boardId: string) {
   }
 
   // ── Readers' inboxes, as Vercel's API keeps them: one for each actor, a principal's own and each of its profiles', with its own order. ──
-  type InboxItem = { actor: string; threadId: string; messageId?: string; reasons: string[]; read: number; unread: number[]; snoozedUntil?: number; at: number; order: number; version: number; change: string; came?: { sequence: number; change: string } }
+  type InboxItem = {
+    actor: string
+    threadId: string
+    messageId?: string
+    reasons: string[]
+    read: number
+    unread: number[]
+    /** What its task last did that reached its reader, and the thread's newest message then: read by all of the thread, or by a message written after it. */
+    task?: { news: 'assigned' | 'ready'; after: number }
+    snoozedUntil?: number
+    at: number
+    order: number
+    version: number
+    change: string
+    came?: { sequence: number; change: string }
+  }
+  /** Whether an item has something its reader hasn't read: a message that arrived, or what its task did. */
+  const hasUnread = (item: InboxItem) => item.unread.length > 0 || item.task !== undefined
   type InboxChange = { sequence: number; actor: string; threadId: string; messageId?: string; channelId: string; removed?: true }
   type Toggle = { at: number; on: boolean; posted?: true; mentioned?: true }
-  const INBOX_REASONS = ['mention', 'thread', 'channel', 'added']
+  const INBOX_REASONS = ['mention', 'task', 'thread', 'channel', 'added']
   const readers = new Map<string, { sequence: number; items: Map<string, InboxItem>; changes: InboxChange[] }>()
   /** Who follows each thread: every time they posted their way in, were mentioned in it, asked, or left, at the thread's sequence then. */
   const threadFollows = new Map<string, Map<string, { toggles: Toggle[]; listedAt?: number }>>()
@@ -867,6 +884,8 @@ function fakeBoard(shared: Shared, boardId: string) {
       if (own && own.read < message.sequence) {
         own.read = message.sequence
         own.unread = own.unread.filter((sequence) => sequence > message.sequence)
+        // Their own post is written after what its task did, and reads that too.
+        delete own.task
         inboxChanged(own, 'read')
       }
     }
@@ -908,6 +927,42 @@ function fakeBoard(shared: Shared, boardId: string) {
     }
   }
 
+  /**
+   * What a task's change brings to an inbox, with nothing posted: `assigned` reaches the actor it's for, and `ready`
+   * reaches them too, and whoever follows its thread or its channel, as a reply nobody wrote would. `by` is whose own
+   * change to the task this is, when it is one: who assigned it, or who readied it in the write that made it, set what
+   * it needs, or unblocked it. It adds nothing to their own inbox.
+   */
+  function taskArrived(thread: Thread, news: 'assigned' | 'ready', by: string | undefined) {
+    const task = thread.task!
+    const hasInbox = (actorId: string) => !actorId.slice(principalOfId(actorId).length + 1).includes(':')
+    const channel = channels.find((c) => c.id === thread.channelId)?.name ?? ''
+    const last = thread.messageCount
+    const reach = new Map<string, Set<string>>()
+    const reaches = (actorId: string, reason: string) => {
+      if (actorId === by || !hasInbox(actorId)) return
+      reach.set(actorId, (reach.get(actorId) ?? new Set()).add(reason))
+    }
+    if (task.for !== null) reaches(task.for, 'task')
+    if (news === 'ready') {
+      for (const [actorId, { toggles }] of threadFollows.get(thread.id) ?? []) if (followsThread(toggles, last + 1)) reaches(actorId, 'thread')
+      const parts = channel.split('/')
+      for (const name of [channel, ...parts.map((_, i) => `${parts.slice(0, i + 1).join('/')}/`)]) for (const [actorId, since] of channelFollows.get(name) ?? []) if (since <= now()) reaches(actorId, 'channel')
+    }
+    for (const [actorId, reasons] of reach) {
+      if (!grantsLetRead(actorId, channel)) continue
+      const reader = readerOf(actorId)
+      const key = itemKey({ actor: actorId, threadId: thread.id })
+      const item = reader.items.get(key) ?? { actor: actorId, threadId: thread.id, reasons: [], read: last, unread: [], at: now(), order: 0, version: 0, change: 'arrived' }
+      reader.items.set(key, item)
+      item.reasons = INBOX_REASONS.filter((reason) => item.reasons.includes(reason) || reasons.has(reason))
+      item.task = { news, after: last }
+      delete item.snoozedUntil
+      item.at = now()
+      item.order = inboxChanged(item, 'arrived', { came: true })
+    }
+  }
+
   /** The channel a follow names: `www` for `www/`, it and every channel under it. */
   const followedChannel = (followed: string) => (followed.endsWith('/') ? followed.slice(0, -1) : followed)
   /** `/me/inbox…`: the caller's inbox, what changed in it, and what they follow. */
@@ -941,6 +996,7 @@ function fakeBoard(shared: Shared, boardId: string) {
         reasons: item.reasons,
         unread: item.unread.length,
         ...(item.unread[0] === undefined ? {} : { unreadFrom: `msg_${item.threadId.slice('thr_'.length)}_${item.unread[0]}` }),
+        ...(item.task ? { unreadTask: item.task.news } : {}),
         ...(snoozed(item) ? { snoozedUntil: item.snoozedUntil } : {}),
         at: item.at,
         version: item.version,
@@ -971,7 +1027,7 @@ function fakeBoard(shared: Shared, boardId: string) {
       const listed = [...reader.items.values()]
         .filter((item) => readable(item.threadId) && (before === undefined || item.order < before))
         .filter((item) => snoozed(item) === flag('snoozed'))
-        .filter((item) => (!flag('unread') || item.unread.length > 0) && (!flag('read') || item.unread.length === 0))
+        .filter((item) => (!flag('unread') || hasUnread(item)) && (!flag('read') || !hasUnread(item)))
         .filter((item) => !item.messageId || messageNamed(item.messageId)?.deletedAt === undefined)
         .filter((item) =>
           labels.every((label) => {
@@ -983,7 +1039,7 @@ function fakeBoard(shared: Shared, boardId: string) {
         .sort((a, b) => b.order - a.order)
       const shown = listed.slice(0, limit)
       // How many of the inbox's items have something unread, the snoozed ones aside, whatever this page holds.
-      const unread = [...reader.items.values()].filter((item) => !snoozed(item) && item.unread.length > 0).length
+      const unread = [...reader.items.values()].filter((item) => !snoozed(item) && hasUnread(item)).length
       return { items: shown.map(view), cursor: String(reader.sequence), older: listed.length > limit ? String(shown.at(-1)!.order) : null, unread }
     }
     if (method === 'GET' && rest === '/me/inbox/events') {
@@ -1074,11 +1130,14 @@ function fakeBoard(shared: Shared, boardId: string) {
           item.read = message.sequence - 1
           item.unread = since.length > 0 ? since.slice(-1000) : [message.sequence]
         } else {
-          const through = !item.messageId && message.sequence === 1 ? thread.messageCount : message.sequence
+          const all = !item.messageId && message.sequence === 1
+          const through = all ? thread.messageCount : message.sequence
           if (through > item.read) {
             item.read = through
             item.unread = item.unread.filter((sequence) => sequence > through)
           }
+          // What its task did is read with all of the thread, or by a message written after it.
+          if (item.task && (all || through > item.task.after)) delete item.task
         }
         inboxChanged(item, body.unread === true ? 'unread' : 'read')
         return { item: view(item) }
@@ -1336,12 +1395,14 @@ function fakeBoard(shared: Shared, boardId: string) {
    * was cut off left waiting. It's whoever completed the last of them to complete that readied it, or with none on
    * record, the caller of the request that found it.
    */
-  function ready(thread: Thread, actor: Actor, operationId: unknown): boolean {
+  function ready(thread: Thread, actor: Actor, operationId: unknown, { own = false }: { own?: boolean } = {}): boolean {
     const task = thread.task
     if (task?.state !== 'waiting' || !done(task)) return false
     const last = task.needs.map((id) => threads.get(id)!.task!.completed).filter((record) => record !== undefined).sort((a, b) => b.at - a.at)[0]
     task.state = 'ready'
     taskEvent(thread, 'task.ready', last?.by ?? actor, 'waiting', operationId)
+    // With `own`, the caller's change to this task is what readied it, in the same write: that adds nothing to their inbox.
+    taskArrived(thread, 'ready', own ? actor.id : undefined)
     return true
   }
 
@@ -1432,7 +1493,8 @@ function fakeBoard(shared: Shared, boardId: string) {
     // in the same write, before its claim. One that needs none is ready as it's made, with no `task.ready`.
     thread.task = { state: checked.needs.length > 0 ? 'waiting' : 'ready', owner: checked.owner, by: actor.id, for: checked.for, needs: checked.needs, epoch: 0, claim: null, blocked: null, result: null, reason: null }
     taskEvent(thread, 'task.made', actor, undefined, operationId)
-    ready(thread, actor, operationId)
+    if (checked.for !== null) taskArrived(thread, 'assigned', actor.id)
+    ready(thread, actor, operationId, { own: true })
     if (checked.claim) hold(thread, actor, checked.claim, operationId)
   }
 
@@ -1882,7 +1944,7 @@ function fakeBoard(shared: Shared, boardId: string) {
           // write. One that needs none is ready in the unblock itself.
           Object.assign(task, { state: task.needs.length > 0 ? 'waiting' : 'ready', blocked: null })
           taskEvent(thread, 'task.unblocked', actor, from, op)
-          ready(thread, actor, op)
+          ready(thread, actor, op, { own: true })
         }
       } else if (verb === 'reopen') {
         ownerOrManage(actor, thread)
@@ -1903,6 +1965,7 @@ function fakeBoard(shared: Shared, boardId: string) {
         if (task.for !== to) {
           task.for = to
           taskEvent(thread, 'task.assigned', actor, from, op)
+          if (to !== null) taskArrived(thread, 'assigned', actor.id)
         }
       } else if (verb === 'needs') {
         ownerOrManage(actor, thread)
@@ -1924,7 +1987,7 @@ function fakeBoard(shared: Shared, boardId: string) {
           task.needs = needs
           if (task.state !== 'blocked') task.state = needs.length > 0 ? 'waiting' : 'ready'
           taskEvent(thread, 'task.needs_changed', actor, from, op)
-          ready(thread, actor, op)
+          ready(thread, actor, op, { own: true })
         }
       } else {
         const reason = note(body.reason, 'reason', true)

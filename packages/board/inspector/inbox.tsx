@@ -4,7 +4,7 @@ import type { InboxItemView } from '@vercel/board'
 import * as board from './board.ts'
 import { Avatar } from './message.tsx'
 import { Ago, here, Link, navigate, useTypeToFocus, type Where } from './nav.tsx'
-import { followKey, inboxRows, itemId, itemNamed, itemShows, namesOf, nextUnread, snoozedAt, unreadIn, type InboxList, type State } from './store.ts'
+import { followKey, inboxRows, itemId, itemNamed, itemNews, itemShows, itemUnread, namesOf, nextUnread, snoozedAt, unreadIn, type InboxList, type State } from './store.ts'
 import { ContextMenuArea, Header, Menu, MenuItem, MenuSeparator, nativeMenu } from './ui.tsx'
 import { authorName, firstLine, until, withNames } from './words.ts'
 
@@ -71,7 +71,7 @@ export function Inbox(props: { state: State; now: number; lead: ReactNode; where
   /** On to the next unread item after this one, or to the end of the pass: past what the page holds, the unread list's next page says. */
   const move = () => void board.nextUnread(shown.current).then((next) => navigate(at(next)))
   const read = () => {
-    if (item && item.unread > 0) void board.markRead(itemId(item))
+    if (item && itemUnread(item)) void board.markRead(itemId(item))
     move()
   }
   const remove = () => {
@@ -124,7 +124,7 @@ export function Inbox(props: { state: State; now: number; lead: ReactNode; where
         {item ? (
           <span className="inbox-acts">
             {back}
-            {item.unread > 0 ? (
+            {itemUnread(item) ? (
               <button className="act" title="keep it unread, and go on to the next unread (←)" onClick={move}>
                 ← keep unread
               </button>
@@ -143,8 +143,8 @@ export function Inbox(props: { state: State; now: number; lead: ReactNode; where
             <button className="act" title="take it out of your inbox, and go on (delete)" onClick={remove}>
               remove
             </button>
-            <button className="act primary" title={item.unread > 0 ? 'read it, and go on to the next unread (→)' : 'on to the next unread (→)'} onClick={read}>
-              {item.unread > 0 ? 'read →' : 'next →'}
+            <button className="act primary" title={itemUnread(item) ? 'read it, and go on to the next unread (→)' : 'on to the next unread (→)'} onClick={read}>
+              {itemUnread(item) ? 'read →' : 'next →'}
             </button>
           </span>
         ) : asked === END ? (
@@ -190,7 +190,7 @@ export function Inbox(props: { state: State; now: number; lead: ReactNode; where
           </div>
           <div className="inbox-at">
             {item ? (
-              props.thread(item, [...item.reasons, ...(item.unread > 0 ? [`${item.unread} new`] : [])].join(' · '))
+              props.thread(item, [...item.reasons, ...itemNews(item)].join(' · '))
             ) : asked === END ? (
               <div className="inbox-end">
                 <p>{left === 0 ? 'nothing unread' : `${left} still unread`}</p>
@@ -217,7 +217,7 @@ function InboxRow({ item, state, names, now, open }: { item: InboxItemView; stat
   const shown = item.message === null ? first : last
   const latest = item.message === null && last.id !== first.id ? last : null
   const id = itemId(item)
-  const unread = item.unread > 0
+  const unread = itemUnread(item)
   const snoozed = snoozedAt(item, now)
   const followed = state.inbox.follows?.[followKey({ thread: item.thread })]
   const go = () => navigate(at(item))
@@ -258,7 +258,7 @@ function InboxRow({ item, state, names, now, open }: { item: InboxItemView; stat
           if (event.key === 'Enter' && event.target === event.currentTarget) go()
         }}
       >
-        <i className="dot" title={unread ? `${item.unread} unread` : undefined} />
+        <i className="dot" title={unread ? itemNews(item).join(' · ') : undefined} />
         <Avatar name={who} url={shown.author?.avatar} size={28} />
         <span className="inbox-text" {...nativeMenu}>
           <span className="inbox-head">
@@ -273,8 +273,7 @@ function InboxRow({ item, state, names, now, open }: { item: InboxItemView; stat
             </span>
           )}
           <span className="inbox-why">
-            {item.reasons.join(' · ')}
-            {unread && ` · ${item.unread} new`}
+            {[...item.reasons, ...itemNews(item)].join(' · ')}
             {snoozed && ` · back ${until(item.snoozed!, now)}`}
           </span>
         </span>
