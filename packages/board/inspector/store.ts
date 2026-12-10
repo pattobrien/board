@@ -1039,6 +1039,10 @@ export function itemShows(state: State, item: InboxItemView): Pick<InboxItemView
   return { first: shown(state, item.first.id) ?? item.first, last: shown(state, item.last.id) ?? item.last }
 }
 
+/** Why an item is in the inbox, as the one reason its row names: a mention first, then its task, one you added, a thread you follow, and its channel last. Null when the board gives none. */
+export const itemKind = (item: Pick<InboxItemView, 'reasons'>): InboxItemView['reasons'][number] | null =>
+  (['mention', 'task', 'added', 'thread', 'channel'] as const).find((reason) => item.reasons.includes(reason)) ?? null
+
 /** Folds one event of the inbox's feed into the page: the item, and the messages it shows. */
 export function applyInboxEvent(state: State, event: InboxEventView): State {
   const next = event.type === 'inbox.item' ? merge(state, shownBy([event.item])) : state

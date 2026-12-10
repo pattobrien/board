@@ -1,12 +1,12 @@
-import { Bell, BellRing, Ellipsis } from 'lucide-react'
+import { AtSign, Bell, BellRing, CircleDot, Ellipsis, MessageSquare, Plus } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { InboxItemView } from '@vercel/board'
 import * as board from './board.ts'
 import { Avatar } from './message.tsx'
 import { Ago, here, Link, navigate, useTypeToFocus, type Where } from './nav.tsx'
-import { followKey, inboxRows, itemId, itemNamed, itemNews, itemShows, itemUnread, namesOf, nextUnread, snoozedAt, unreadIn, type InboxList, type State } from './store.ts'
+import { followKey, inboxRows, itemId, itemKind, itemNamed, itemNews, itemShows, itemUnread, namesOf, nextUnread, snoozedAt, unreadIn, type InboxList, type State } from './store.ts'
 import { ContextMenuArea, Header, Menu, MenuItem, MenuSeparator, nativeMenu } from './ui.tsx'
-import { authorName, firstLine, until, withNames } from './words.ts'
+import { authorName, firstLine, flat, unmarked, until, withNames } from './words.ts'
 
 // Your inbox: what reached whoever the page reads as. Its list runs down the left, a row an item,
 // the one something last arrived in first, and the item the page is at shows beside it with its
@@ -20,6 +20,11 @@ const EMPTY: Record<InboxList, string> = {
   read: 'nothing read',
   snoozed: 'nothing snoozed',
 }
+
+/** Why an item is here, as the word its row says before where it is. One that's there for its channel is told by the channel alone. */
+const KINDS = { mention: 'mention', task: 'task', thread: 'thread', added: 'added', channel: null } as const
+/** And the mark before that word. */
+const MARKS = { mention: AtSign, task: CircleDot, thread: MessageSquare, added: Plus, channel: null } as const
 
 /** When a snooze ends, by what it's called: a time from `now`, in this browser's zone. */
 export const LATER: [string, (now: Date) => Date][] = [
@@ -208,16 +213,24 @@ export function Inbox(props: { state: State; now: number; lead: ReactNode; where
   )
 }
 
-/** One item in the list: who wrote it, where, what it says, and why it's here. Opens it beside the list, which reads nothing. */
-function InboxRow({ item, state, names, now, open }: { item: InboxItemView; state: State; names: Record<string, string>; now: number; open: boolean }) {
-  /** A message's first line, as it reads. */
-  const line = (text: string) => firstLine(withNames(text, names))
-  // The message an item is, when it was added by itself; a thread is told by its first.
-  const { first, last } = itemShows(state, item)
-  const shown = item.message === null ? first : last
-  const latest = item.message === null && last.id !== first.id ? last : null
+/**
+ * One item in the list: who wrote last in it and when, what they said on a line or two, then why
+ * it's here and where, quietest, with its thread's name after that unless what's said is the
+ * thread's own start. While something in it is unread, how many are is at the row's end, level
+ * with who, and one that's read is drawn quieter. Opens it beside the list, which reads nothing.
+ */
+export function InboxRow({ item, state, names, now, open }: { item: InboxItemView; state: State; names: Record<string, string>; now: number; open: boolean }) {
+  /** What a message says, as it reads: its files' names when it says nothing. */
+  const says = (message: InboxItemView['first'], text: (written: string) => string) =>
+    message.deleted ? 'message removed' : text(withNames(message.text, names)) || (message.attachments ?? []).map((file) => file.name).join(', ')
+  // What was written last in it: the message itself, for one that was added by itself.
+  const { first, last: said } = itemShows(state, item)
+  const kind = itemKind(item)
+  const Mark = kind ? MARKS[kind] : null
   const id = itemId(item)
   const unread = itemUnread(item)
+  // How many things are unread in it: its messages, and what its task did as one more.
+  const news = item.unread + (item.unreadTask ? 1 : 0)
   const snoozed = snoozedAt(item, now)
   const followed = state.inbox.follows?.[followKey({ thread: item.thread })]
   const go = () => navigate(at(item))
@@ -243,7 +256,7 @@ function InboxRow({ item, state, names, now, open }: { item: InboxItemView; stat
       </MenuItem>
     </>
   )
-  const who = authorName(shown)
+  const who = authorName(said)
   return (
     <ContextMenuArea menu={menu}>
       <div
@@ -258,28 +271,34 @@ function InboxRow({ item, state, names, now, open }: { item: InboxItemView; stat
           if (event.key === 'Enter' && event.target === event.currentTarget) go()
         }}
       >
-        <i className="dot" title={unread ? itemNews(item).join(' · ') : undefined} />
-        <Avatar name={who} url={shown.author?.avatar} size={28} />
+        <Avatar name={who} url={said.author?.avatar} size={32} />
         <span className="inbox-text" {...nativeMenu}>
           <span className="inbox-head">
             <span className="who">{who}</span>
-            <span className="inbox-where">#{item.first.channel}</span>
             <Ago iso={item.at} />
           </span>
-          <span className="inbox-title">{shown.deleted ? 'message removed' : line(shown.text) || (shown.attachments ?? []).map((file) => file.name).join(', ')}</span>
-          {latest && !latest.deleted && (
-            <span className="inbox-latest">
-              {authorName(latest)}: {line(latest.text)}
+          <span className="inbox-said">{says(said, flat)}</span>
+          <span className="inbox-kind" title={[...item.reasons, ...itemNews(item)].join(' · ')}>
+            {Mark ? <Mark size={13} strokeWidth={1.75} /> : null}
+            <span className="inbox-where">
+              {/* A snoozed one says when it's back in place of why it's there: its mark still says that. */}
+              {snoozed ? `back ${until(item.snoozed!, now)} · ` : `${item.unreadTask ? `${item.unreadTask} · ` : ''}${kind && KINDS[kind] ? `${KINDS[kind]} in ` : ''}`}
+              <b>#{item.first.channel}</b>
+              {said.id === first.id ? null : ` · ${says(first, (written) => unmarked(firstLine(written)))}`}
             </span>
-          )}
-          <span className="inbox-why">
-            {[...item.reasons, ...itemNews(item)].join(' · ')}
-            {snoozed && ` · back ${until(item.snoozed!, now)}`}
           </span>
         </span>
-        <Menu trigger={<Ellipsis size={15} strokeWidth={1.75} />} title="more">
-          {menu}
-        </Menu>
+        {/* How many are unread, until the pointer is on the row: then what's done with it. */}
+        <span className="inbox-mark">
+          {unread ? (
+            <i className="count" role="status" aria-label={`${news} unread`}>
+              {news > 99 ? '99+' : news}
+            </i>
+          ) : null}
+          <Menu trigger={<Ellipsis size={15} strokeWidth={1.75} />} title="more">
+            {menu}
+          </Menu>
+        </span>
       </div>
     </ContextMenuArea>
   )

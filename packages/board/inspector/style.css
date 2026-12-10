@@ -548,26 +548,31 @@ button.file:hover { background: var(--shade-hover); color: var(--bright); }
 .inbox-at { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .inbox-back { display: none; margin-right: 6px; }
 .inbox-items { display: grid; }
-.inbox-item { display: grid; grid-template-columns: 6px 28px minmax(0, 1fr) 24px; align-items: start; gap: 8px; padding: 8px 8px 8px 8px; outline: none; }
+.inbox-item { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: start; gap: 10px; padding: 10px 10px 10px 12px; outline: none; }
 .inbox-item:hover, .inbox-item[aria-current] { background: var(--shade); }
 .inbox-item:focus-visible { outline: 2px dashed var(--accent); outline-offset: -2px; }
-.inbox-item .dot { width: 6px; height: 6px; margin-top: 11px; border-radius: 50%; }
-.inbox-item.unread .dot { background: var(--accent); }
-.inbox-text { display: grid; gap: 1px; min-width: 0; }
-.inbox-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
-.inbox-head .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); }
-.inbox-item.unread .inbox-head .who { color: var(--bright); font-weight: 600; }
-.inbox-head .time { margin-left: auto; flex-shrink: 0; }
-.inbox-title, .inbox-latest { min-width: 0; overflow: hidden; color: var(--muted); }
-/* What it says, on two lines at most: the column is narrow. */
-.inbox-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
-.inbox-latest { text-overflow: ellipsis; white-space: nowrap; }
-.inbox-item.unread .inbox-title { color: var(--bright); }
-.inbox-latest { color: var(--faint); }
-.inbox-why, .inbox-where { color: var(--faint); font-size: 12px; white-space: nowrap; }
-.inbox-item.unread .inbox-why { color: var(--muted); }
-.inbox-item .tool { visibility: hidden; margin-top: 1px; }
+.inbox-item .avatar { margin-top: 2px; }
+.inbox-text { display: grid; gap: 2px; min-width: 0; }
+/* Who wrote last, and when: what a row is told by, so it's the row's weight. A read one is quieter. */
+.inbox-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; line-height: 20px; white-space: nowrap; }
+.inbox-head .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-weight: 600; }
+.inbox-item.unread .inbox-head .who { color: var(--bright); }
+.inbox-head .time { flex-shrink: 0; }
+/* What they said, on two lines at most: the column is narrow. */
+.inbox-said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-width: 0; overflow: hidden; overflow-wrap: anywhere; color: var(--faint); line-height: 1.4; }
+.inbox-item.unread .inbox-said { color: var(--dim); }
+/* Why it's here and where, then its thread's name: one line, the quietest. */
+.inbox-kind { display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: 3px; color: var(--faint); font-size: 12px; line-height: 18px; white-space: nowrap; }
+.inbox-kind svg { flex-shrink: 0; }
+.inbox-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.inbox-kind b { color: var(--muted); font-weight: 500; }
+/* The row's end, level with who: how many are unread, and under the pointer, its menu in the count's place. */
+.inbox-mark { display: grid; place-items: center end; min-width: 24px; height: 20px; }
+.inbox-mark > * { grid-area: 1 / 1; }
+.inbox-mark .count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--bg); font-size: 11px; font-style: normal; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 18px; text-align: center; }
+.inbox-item .tool { visibility: hidden; }
 .inbox-item:hover .tool, .inbox-item:focus-within .tool, .inbox-item .tool[data-popup-open] { visibility: visible; }
+.inbox-item:hover .count, .inbox-item:focus-within .count, .inbox-item:has(.tool[data-popup-open]) .count { visibility: hidden; }
 .task-places { display: grid; padding: 0 12px; }
 .task-place { display: flex; align-items: center; gap: 12px; padding: 5px 8px; color: var(--dim); }
 .task-place:hover { background: var(--shade); color: var(--bright); }

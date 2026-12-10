@@ -116,11 +116,14 @@ link to its copy on each platform, and what's scheduled to reply in it.
 ## Your inbox
 
 The page opens on your [inbox](../01-board/12-inbox.md), at `/`. Its list
-runs down the left, the item something last arrived in first: who wrote it
-and where, what it says, the newest reply, why it's there (`mention`,
-`task`, `thread`, `channel`, `added`), and what's new: its task `assigned` to
-you or `ready`, and how many messages. `all`, `unread`, `read`,
-and `snoozed` narrow it (`/?show=unread`).
+runs down the left, the item something last arrived in first. A row says
+who wrote last in it and what they said, then why it's there and where
+(`mention in #web`, `task in #web`, `thread in #web`, `added in #web`, or
+`#web` alone for one that's there for its channel), with its thread's name
+after. What its task did comes before that while it's unread: `assigned` to
+you, or `ready`. While something in it is unread, the row's end says how many
+are, what its task did counted as one. `all`, `unread`, `read`, and `snoozed`
+narrow it (`/?show=unread`).
 
 The item the page is at shows beside the list, with its thread and a reply
 box: the first unread one when you open the page. Nothing is read by being
