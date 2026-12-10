@@ -34,6 +34,7 @@ of its own, each with a name: see [A board by its name](#a-board-by-its-name).
 | Backend | What it does |
 | --- | --- |
 | none | Your team's board in Vercel's API, the one `name` names. In Node with `BOARD_URL` set, the board at that URL instead: see [A handle on a board elsewhere](#a-handle-on-a-board-elsewhere) |
+| `http(url)` | Uses the board at `url`, which keeps the log, as whoever its `fetch`'s credentials say. From `@vercel/board/backend-http` |
 | `local()` | Keeps the board in this process, in SQLite under `.board/` or in memory: for development, `vb serve`, tests, and working offline. See [Local boards](./10-local.md) |
 | `postgres({ blob })` | Keeps the board on Postgres, shared by every instance that serves it, and its files in a blob store: a board you host, on Vercel or any Node server. See [Postgres boards](./12-postgres.md) |
 | your own | Any object that answers the protocol: see [A backend of your own](#a-backend-of-your-own) |
