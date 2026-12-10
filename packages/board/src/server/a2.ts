@@ -9,7 +9,7 @@ import { createTrust } from './trust.ts'
 import { createSchemas } from './schemas.ts'
 import type { ExternalAuthor, Link, Origin } from '../contract/external.ts'
 import { actorsReducer, channelsReducer } from '../contract/reducers.ts'
-import { type Actor, type ExternalCopy, type Message } from '../contract/folds.ts'
+import { type Actor, type ActorsState, type ExternalCopy, type Message } from '../contract/folds.ts'
 import { actorAbove, importedHandle, isProfileName, shownName, userIdOf } from '../contract/profiles.ts'
 import { extractMentions, isEmail, replaceMentions } from '../contract/mentions.ts'
 import { ATTACHMENT_BYTES_MAX, ATTACHMENTS_PER_MESSAGE_MAX, IMPORT_BYTES_MAX, MESSAGE_TEXT_MAX, platformAvatar, RemoteWatcherId, type Labels } from '../contract/schemas.ts'
@@ -18,7 +18,7 @@ import type { Protocol } from '../api/protocol.ts'
 import { FULL_ACCESS, parseCan, type Access, type Permission } from './access.ts'
 import { authenticates, type Granted } from './auth.ts'
 import { avatarAbove, viaOf } from './actors.ts'
-import { actorsPage } from './actors-page.ts'
+import { actorDirectory, actorsPage, type ActorDirectory } from './actors-page.ts'
 import { SYNC, type Backend, type BackendRoute, type BoardBinding, type Caller, type ProtocolMethods, type SelfCaller, type Trust } from './backend.ts'
 import { BoardError } from '../client/client.ts'
 import { attachmentBody, attachmentNotFound, finishUpload, ownUpload, readUpload, startUpload, writeUpload, type BlobStore, type Uploader } from './blob.ts'
@@ -381,6 +381,21 @@ function build(options: A2Options, binding: BoardBinding) {
     return ids
   }
 
+  /** The board's actors as last read, in the order a list of them has, and where the tables stood then. */
+  let actorsAt: { position: number; state: ActorsState; index: number; directory: ActorDirectory<Actor> } | null = null
+
+  /**
+   * The board's actors, read and put in order once for each position of the tables: a list read a page at a time,
+   * as a write that names a handle reads it, is one read of them however many pages it fills. An actor is met by
+   * a write, and a write waits for the tables, so whoever a read after it should list is here.
+   */
+  async function actorsNow(): Promise<NonNullable<typeof actorsAt>> {
+    const position = await reads.position()
+    if (actorsAt?.position === position) return actorsAt
+    const { state, index } = await session.state(actorsReducer)
+    return (actorsAt = { position, state, index, directory: actorDirectory(Object.values(state.byId)) })
+  }
+
   async function scanActorsIn(access: Access): Promise<Set<string>> {
     const ids = new Set<string>()
     const { filter } = await readable({}, access)
@@ -543,19 +558,20 @@ function build(options: A2Options, binding: BoardBinding) {
     },
     async actors(caller, { id: only, handle: handles, prefix, after, limit = ACTORS_LIMIT_DEFAULT }) {
       const { principal, actor } = (await identityOf(caller))
-      const { state, index } = await session.state(actorsReducer)
+      const { state, index, directory } = await actorsNow()
       // A reader of every channel sees everyone; anyone else, who wrote, was mentioned by ID, or reacted where they read, and themselves.
-      let seen: ((id: string) => boolean) | null = null
+      let shown: ((found: { id: string }) => boolean) | undefined
       if (!principal.access.readsAll) {
         const ids = await actorsIn(principal.access)
-        seen = (id) => id === actor.id || ids.has(id)
+        shown = ({ id }) => id === actor.id || ids.has(id)
       }
       // Named by ID, or by a handle in full: whoever has it, since several can.
       const having = (handle: string) => (Object.hasOwn(state.byHandle, handle.toLowerCase()) ? state.byHandle[handle.toLowerCase()]! : [])
       const wanted = only || handles ? new Set([...(only ?? []), ...(handles ?? []).flatMap(having)]) : null
-      const visible = (wanted ? [...wanted].flatMap((id) => (Object.hasOwn(state.byId, id) ? [state.byId[id]!] : [])) : Object.values(state.byId)).filter((a) => seen === null || seen(a.id))
       // By handle, a page at a time: what's under a profile only by a prefix that reaches it, or by name.
-      const page = actorsPage(visible, { prefix, after, limit, named: wanted !== null })
+      const page = wanted
+        ? actorsPage(actorDirectory([...wanted].flatMap((id) => (Object.hasOwn(state.byId, id) ? [state.byId[id]!] : []))), { prefix, after, limit, named: true, ...(shown ? { shown } : {}) })
+        : actorsPage(directory, { prefix, after, limit, ...(shown ? { shown } : {}) })
       const actors = page.actors.map((found) => {
         const { host: _host, via: _via, ...a } = found
         const via = viaOfRecord(found)

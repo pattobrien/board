@@ -33,35 +33,64 @@ function lastOf(next: string): string | null {
   return id
 }
 
+/** Actors in the order a list of them has, and where each one is in it: made once, a page of it costs what the page holds. */
+export type ActorDirectory<T> = {
+  readonly sorted: readonly T[]
+  /** Each one's handle, lowercased, beside it. */
+  readonly handles: readonly string[]
+  /** Where an actor is in the order, by its ID. */
+  readonly at: ReadonlyMap<string, number>
+}
+
+/** `actors` as a list of them is ordered: by handle, whatever its case, then by ID. */
+export function actorDirectory<T extends { id: string; handle: string }>(actors: readonly T[]): ActorDirectory<T> {
+  const keyed = actors.map((actor) => ({ actor, handle: actor.handle.toLowerCase() }))
+  keyed.sort((a, b) => (a.handle < b.handle ? -1 : a.handle > b.handle ? 1 : a.actor.id < b.actor.id ? -1 : a.actor.id > b.actor.id ? 1 : 0))
+  return { sorted: keyed.map(({ actor }) => actor), handles: keyed.map(({ handle }) => handle), at: new Map(keyed.map(({ actor }, index) => [actor.id, index])) }
+}
+
 /**
- * A page of `actors`, as `GET /actors` lists them: by handle, those whose handle starts with
- * `prefix`, `limit` of them after the actor a page's `next` names. A profile under another is
+ * A page of a directory of actors, as `GET /actors` lists them: by handle, those whose handle starts
+ * with `prefix`, `limit` of them after the actor a page's `next` names. A profile under another is
  * listed only by a prefix that runs past the handle of the profile above it: `julian/claude/` lists
  * the profiles directly under claude, and `julian/` or none lists claude and not them. `named`
- * lists them at any depth: they were asked for by ID.
+ * lists them at any depth: they were asked for by ID. `shown` is who the reader sees: the rest are
+ * passed over, and one of them is no page's last. A page reads on from where the one before it
+ * ended, or from where its prefix starts, and no further than it holds.
  */
 export function actorsPage<T extends { id: string; handle: string }>(
-  actors: readonly T[],
-  query: { prefix?: string | undefined; after?: string | undefined; limit: number; named?: boolean },
+  directory: ActorDirectory<T>,
+  query: { prefix?: string | undefined; after?: string | undefined; limit: number; named?: boolean; shown?: (actor: T) => boolean },
 ): { actors: T[]; next: string | null } {
+  const { sorted, handles, at } = directory
   const prefix = query.prefix?.toLowerCase()
-  const listed = actors
-    .filter((actor) => {
-      const handle = actor.handle.toLowerCase()
-      if (prefix !== undefined && !handle.startsWith(prefix)) return false
-      if (query.named || actorAbove(actor.id) === null) return true
-      // The handle above it is its own, a part shorter.
-      return prefix !== undefined && prefix.length > handle.lastIndexOf('/')
-    })
-    .sort(byHandle)
+  const shown = query.shown ?? (() => true)
   let from = 0
+  if (prefix !== undefined) {
+    // Handles that start with a prefix are together in the order: the first is the first that isn't before it.
+    let end = sorted.length
+    while (from < end) {
+      const middle = (from + end) >> 1
+      if (handles[middle]! < prefix) from = middle + 1
+      else end = middle
+    }
+  }
   if (query.after !== undefined) {
     const id = lastOf(query.after)
-    const last = id === null ? undefined : actors.find((actor) => actor.id === id)
-    if (!last) throw badRequest(`after: ${query.after} isn't where a page of actors ended: pass a page's next`, 'invalid_cursor')
-    from = listed.findIndex((actor) => byHandle(actor, last) > 0)
-    if (from === -1) from = listed.length
+    const last = id === null ? undefined : at.get(id)
+    if (last === undefined || !shown(sorted[last]!)) throw badRequest(`after: ${query.after} isn't where a page of actors ended: pass a page's next`, 'invalid_cursor')
+    from = Math.max(from, last + 1)
   }
-  const page = listed.slice(from, from + query.limit)
-  return { actors: page, next: listed.length > from + query.limit ? nextAfter(page.at(-1)!.id) : null }
+  const page: T[] = []
+  for (let index = from; index < sorted.length; index++) {
+    const handle = handles[index]!
+    if (prefix !== undefined && !handle.startsWith(prefix)) break
+    const actor = sorted[index]!
+    // The handle above it is its own, a part shorter.
+    if (!query.named && actorAbove(actor.id) !== null && !(prefix !== undefined && prefix.length > handle.lastIndexOf('/'))) continue
+    if (!shown(actor)) continue
+    if (page.length === query.limit) return { actors: page, next: nextAfter(page.at(-1)!.id) }
+    page.push(actor)
+  }
+  return { actors: page, next: null }
 }

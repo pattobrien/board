@@ -7,7 +7,7 @@ import type { ExternalAuthor, Link, Origin } from '../contract/external.ts'
 import { blocksIn } from '../contract/blocks.ts'
 import { formatProfileHeader } from '../contract/profile-header.ts'
 import { mentionsIn, mentionTerm, meTerms, replaceMentions, type MentionMatch } from '../contract/mentions.ts'
-import { actorsPage, byHandle as inHandleOrder } from './actors-page.ts'
+import { actorDirectory, actorsPage, byHandle as inHandleOrder } from './actors-page.ts'
 import { actorParts, importedHandle, isProfileName, leads, nameOrUnder, platformProfile, profileAbove, PROFILE_MAX, PROFILE_RULE, profileShownName, underPrefix, underPrincipal, type Via } from '../contract/profiles.ts'
 import { VERSION } from '../version.ts'
 import { compileAccess, parseCan, parsePattern, PERMISSIONS, type AccessSummary, type Permission } from './access.ts'
@@ -4463,7 +4463,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
           }
         }
         // Whoever's own handle starts with the prefix is in the API's list, which is here whole.
-        const tops = actorsPage(show(views), { prefix, limit: Number.MAX_SAFE_INTEGER }).actors.filter(past)
+        const tops = actorsPage(actorDirectory(show(views)), { prefix, limit: Number.MAX_SAFE_INTEGER }).actors.filter(past)
         await Promise.all(sources.map(fill))
         const found: Shown[] = []
         while (found.length < limit) {
@@ -4492,7 +4492,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       // A handle is as it shows here, which a project's or a platform user's isn't always as the API has it.
       const asked = byHandle ? listed.filter((actor) => byHandle.has(actor.handle.toLowerCase()) || (wanted?.includes(actor.id) ?? false)) : listed
       // The API lists them whole: a page of them, by handle, is cut from that list here.
-      const page = actorsPage(asked, { prefix, after, limit, named: wanted !== null || byHandle !== null })
+      const page = actorsPage(actorDirectory(asked), { prefix, after, limit, named: wanted !== null || byHandle !== null })
       return { actors: page.actors, cursor, next: page.next }
     },
     async channelMessages(caller, query, signal) {

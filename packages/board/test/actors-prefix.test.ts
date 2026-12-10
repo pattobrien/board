@@ -65,6 +65,29 @@ describe('listing actors', () => {
     expect(await everyActor(julian, 'u_julian/claude/').then((actors) => actors.map((actor) => actor.id))).toEqual([`${JULIAN}+claude/790`, `${JULIAN}+claude/812`])
   })
 
+  it("reads on from a page's next wherever it ended: into a prefix it's before, and past whoever a held caller can't see", async () => {
+    const { team, julian } = await written()
+    // A page that ended before a prefix's own actors reads them from their first.
+    const first = await julian.actors({ limit: 1 })
+    expect(handles(first)).toEqual(['u_ada'])
+    expect(handles(await julian.actors({ prefix: 'u_julian/', after: first.next! }))).toEqual(['u_julian/claude', 'u_julian/codex'])
+
+    // Bo and Zed write where a caller held to dev can't read: its list passes them over, on any page, and ends with no page of no one.
+    for (const user of ['u_bo', 'u_zed']) await (await as(team, user)).post('ops', `hello from ${user}`)
+    const held = caller(team.fetch, await personToken('u_julian'), { 'x-board-can': 'dev=read' })
+    const pages: string[][] = []
+    for (let after: string | null = null, page; pages.length < 10; after = page.next as string) {
+      page = (await held('GET', `/actors?limit=1${after === null ? '' : `&after=${after}`}`)).body as { actors: { handle: string }[]; next: string | null }
+      pages.push(handles(page))
+      if (page.next === null) break
+    }
+    expect(pages).toEqual([['u_ada'], ['u_julian'], ['u_julian/claude'], ['u_julian/codex']])
+    // A next that ends at someone it can't see is refused as one the board has none of: it says nothing of who's here.
+    const everyone = await julian.actors({ limit: 2 })
+    expect(handles(everyone)).toEqual(['u_ada', 'u_bo'])
+    expect((await held('GET', `/actors?after=${everyone.next!}`)).body.error).toMatchObject({ code: 'invalid_cursor' })
+  })
+
   it("gives a page's next nothing a shell reads, whatever a sync named the page's last actor", async () => {
     const team = testBoard()
     await team.createGrant({ principals: [{ kind: 'project', project: 'prj_support', environments: ['production'] }], can: { '*': 'all' } as never })
@@ -213,6 +236,33 @@ describe('a handle written in a text', () => {
     // And once for one request, however many of its texts name it: only what's new is asked for.
     await julian.tasks.createMany('dev', [{ text: 'for @u_julian/claude/812' }, { text: 'for @u_julian/claude/812 and @u_julian/claude/790' }])
     expect(asked).toEqual([undefined, ['u_julian/claude/812'], ['u_julian/claude/790']])
+  })
+
+  it("reads the board's actors once for a write that names a handle, however many pages they fill", async () => {
+    /** How often a write that names a handle reads the board's log, on a board that answers `atMost` actors a page. */
+    const reads = async (atMost: number) => {
+      const store = memory()
+      let read = 0
+      const log = new Proxy(store.log, {
+        get(target, key) {
+          const value = Reflect.get(target, key) as unknown
+          if (typeof value !== 'function') return value
+          return (...args: unknown[]) => {
+            if (key === 'read') read++
+            return (value as (...args: unknown[]) => unknown).apply(target, args)
+          }
+        },
+      })
+      const backend = a2({ store: { ...store, log } })
+      const paged: typeof backend = { ...backend, actors: (asker, query, signal) => backend.actors(asker, { ...query, limit: Math.min(query.limit ?? atMost, atMost) }, signal) }
+      const { julian } = await written(board({ backend: paged, url: BOARD_URL, authenticate: oidcTokens(testAuth) }))
+      read = 0
+      const posted = await julian.post('dev', '@u_julian/codex can you look?')
+      expect(posted.text).toBe(`@[${JULIAN}+codex] can you look?`)
+      return read
+    }
+    // The list is four actors long: read one a page, it's four pages of one read of who's on the board.
+    expect(await reads(1)).toBe(await reads(500))
   })
 
   it("reads a narrowed caller's history once for a write, however many handles it has to look up", async () => {
