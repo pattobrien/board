@@ -12,6 +12,7 @@ import { qstash } from '../src/backend-postgres/scheduler-qstash.ts'
 import { vercelQueues } from '../src/backend-postgres/scheduler-vercel.ts'
 import { boardScheduler } from '../src/scheduler/board.ts'
 import { fakeQStash } from './qstash.ts'
+import { heldScheduler } from './held-scheduler.ts'
 import { fakeQueue } from './queue.ts'
 import { memoryBlob } from '../src/server/blob.ts'
 import { signingBlob } from './signing-blob.ts'
@@ -363,6 +364,96 @@ describe(`postgres(), on ${POSTGRES}`, () => {
     // An unset variable behind a `!` reaches it as undefined.
     expect(() => qstash({ url: process.env.BOARD_SCHEDULER_URL! })).toThrow('qstash() needs url')
   })
+
+  it("sends what's scheduled through a scheduler written outside the package, once it's due", async () => {
+    const outside = heldScheduler()
+    const backend = postgres({ blob: memoryBlob(), pool: await freshPoolWithTables(), scheduler: outside.scheduler })
+    const team = on(backend)
+    try {
+      const root = (await team.post('dev', 'deploy')).id
+      const asked = Date.now()
+      await team.schedule({ re: root }, { text: 'did it land?', in: '2s' })
+      const timer = outside.held().find((task) => task.kind === 'append' && task.dueAt >= asked + 2000)
+      expect(timer).toBeDefined()
+      // What's due goes out, and the message isn't yet.
+      await outside.fire()
+      expect((await team.thread(root)).replies).toEqual([])
+      expect(outside.held().map((task) => task.key)).toContain(timer!.key)
+      // Its route takes nothing over HTTP: a task posted to it is refused.
+      expect((await outside.scheduler(new Request('https://board.test/api/board-scheduler', { method: 'POST', body: JSON.stringify(timer) }))).status).toBe(404)
+      await new Promise((resolve) => setTimeout(resolve, timer!.dueAt - Date.now() + 100))
+      await vi.waitFor(async () => {
+        await outside.fire()
+        expect((await team.thread(root)).replies.map((m) => m.text)).toEqual(['did it land?'])
+      }, { timeout: 10_000 })
+      expect(outside.held().map((task) => task.key)).not.toContain(timer!.key)
+    } finally {
+      await backend.close()
+    }
+  }, 20_000)
+
+  it('keeps a task whose delivery failed, and delivers it again at the time the board gives', async () => {
+    const inner = await freshPoolWithTables()
+    let down = false
+    const refused = () => Promise.reject(new Error('connect ECONNREFUSED 10.0.0.7:5432'))
+    const pool: PgPool = {
+      query: (text, values) => (down ? refused() : inner.query(text, values)),
+      connect: () => (down ? refused() : inner.connect()),
+      end: () => inner.end(),
+    }
+    const outside = heldScheduler()
+    const backend = postgres({ blob: memoryBlob(), pool, scheduler: outside.scheduler })
+    const team = on(backend)
+    try {
+      const root = (await team.post('dev', 'deploy')).id
+      await team.schedule({ re: root }, { text: 'did it land?', in: '1s' })
+      const timer = outside.held().find((task) => task.kind === 'append')!
+      await new Promise((resolve) => setTimeout(resolve, timer.dueAt - Date.now() + 100))
+      // The database is down while it delivers: each due task fails, and comes back later.
+      down = true
+      const failed = await outside.fire()
+      down = false
+      expect(failed.length).toBeGreaterThan(0)
+      for (const delivery of failed) {
+        expect(delivery).toMatchObject({ outcome: 'retry', reason: expect.any(String) })
+        if (delivery.outcome === 'retry') expect(delivery.at).toBeGreaterThan(Date.now() + 20_000)
+      }
+      const until = outside.held().find((task) => task.key === timer.key)!.heldUntil
+      await outside.fire()
+      expect((await team.thread(root)).replies).toEqual([])
+      await vi.waitFor(async () => {
+        await outside.fire(until)
+        expect((await team.thread(root)).replies.map((m) => m.text)).toEqual(['did it land?'])
+      }, { timeout: 10_000 })
+    } finally {
+      await backend.close()
+    }
+  }, 20_000)
+
+  it('ends a claim when the lease timer a scheduler written outside the package holds comes due', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const outside = heldScheduler()
+    const backend = postgres({ blob: memoryBlob(), pool: await freshPoolWithTables(), scheduler: outside.scheduler })
+    const team = on(backend)
+    try {
+      const { task } = await team.tasks.create('work', { text: 'watch the canary' })
+      const claim = await team.tasks.claim(task.id, { lease: 30 })
+      const until = Date.parse(claim.until)
+      expect(outside.held().some((held) => held.kind === 'append' && held.dueAt >= until && held.dueAt < until + 1000)).toBe(true)
+      await outside.fire()
+      vi.setSystemTime(until + 1000)
+      // Nothing has told the board yet: its label still says claimed.
+      expect((await team.thread(task.id)).message.labels['board.task']).toBe('claimed')
+      await vi.waitFor(async () => {
+        await outside.fire()
+        expect((await team.thread(task.id)).message.labels['board.task']).toBe('ready')
+      }, { timeout: 10_000 })
+      await expect(claim.complete('done')).rejects.toMatchObject({ status: 409, code: 'claim_lost' })
+    } finally {
+      vi.useRealTimers()
+      await backend.close()
+    }
+  }, 20_000)
 
   it('outlives a connection the server ends while the board holds it, and answers the next call', async () => {
     const inner = await freshPoolWithTables()
