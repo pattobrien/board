@@ -8,8 +8,10 @@ import { conformance } from '../src/conformance/index.ts'
 import { postgres, type Scheduler } from '../src/backend-postgres/index.ts'
 import { parseSchema, schemaBody, SCHEMA_VERSION_KEY, stampedSchema } from '../src/store/postgres-db.ts'
 import { POSTGRES_SCHEMA } from '../src/store/postgres-schema.generated.ts'
+import { qstash } from '../src/backend-postgres/scheduler-qstash.ts'
 import { vercelQueues } from '../src/backend-postgres/scheduler-vercel.ts'
 import { boardScheduler } from '../src/scheduler/board.ts'
+import { fakeQStash } from './qstash.ts'
 import { fakeQueue } from './queue.ts'
 import { memoryBlob } from '../src/server/blob.ts'
 import { signingBlob } from './signing-blob.ts'
@@ -326,6 +328,40 @@ describe(`postgres(), on ${POSTGRES}`, () => {
   it("takes vercelQueues() on a topic the scheduler route's trigger can name", () => {
     expect(() => postgres({ blob: memoryBlob(), scheduler: vercelQueues({ topic: 'board' }) })).not.toThrow()
     expect(() => vercelQueues({ topic: 'board scheduler' })).toThrow('vercelQueues() topic must match [A-Za-z0-9_-]+')
+  })
+
+  it("sends what's scheduled through qstash(), delivered to its scheduler route under QStash's signature for its URL", async () => {
+    const url = 'https://board.test/api/board-scheduler'
+    const upstash = await fakeQStash('qstash-token', closers)
+    vi.stubEnv('QSTASH_URL', upstash.origin)
+    const scheduler = qstash({ url, token: 'qstash-token', currentSigningKey: 'current-key', nextSigningKey: 'next-key' })
+    const backend = postgres({ blob: memoryBlob(), pool: await freshPoolWithTables(), scheduler })
+    const team = on(backend)
+    try {
+      const root = (await team.post('dev', 'deploy')).id
+      await team.schedule({ re: root }, { text: 'did it land?', in: '1s' })
+      // Nothing runs it in this process: QStash holds it for the route's URL until it's due, on a whole second.
+      await new Promise((resolve) => setTimeout(resolve, 2100))
+      expect((await team.thread(root)).replies).toEqual([])
+      expect(new Set(upstash.held.map((message) => message.url))).toEqual(new Set([url]))
+      // A delivery someone else signed, or QStash signed for another URL, is refused.
+      expect(new Set(await upstash.fire(scheduler, 'someone-elses-key'))).toEqual(new Set([401]))
+      expect(new Set(await upstash.fire(scheduler, 'current-key', 'https://elsewhere.test/api/board-scheduler'))).toEqual(new Set([401]))
+      expect((await team.thread(root)).replies).toEqual([])
+      await vi.waitFor(async () => {
+        await upstash.fire(scheduler, 'current-key')
+        expect((await team.thread(root)).replies.map((m) => m.text)).toEqual(['did it land?'])
+      }, { timeout: 10_000 })
+    } finally {
+      vi.unstubAllEnvs()
+      await backend.close()
+    }
+  }, 20_000)
+
+  it('takes qstash() at the URL its scheduler route is mounted at, and not without one', () => {
+    expect(() => postgres({ blob: memoryBlob(), scheduler: qstash({ url: 'https://board.test/api/board-scheduler' }) })).not.toThrow()
+    // An unset variable behind a `!` reaches it as undefined.
+    expect(() => qstash({ url: process.env.BOARD_SCHEDULER_URL! })).toThrow('qstash() needs url')
   })
 
   it('outlives a connection the server ends while the board holds it, and answers the next call', async () => {
