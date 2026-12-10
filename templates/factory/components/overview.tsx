@@ -46,20 +46,20 @@ export function Overview({ running: { overview, repos, ask, first }, now }: { ru
       <section className="panel">
         <h2>This week</h2>
         <dl className="stats">
-          <Stat value={`${week.threads}${plus}`} label="threads" />
-          <Stat value={`${week.messages}${plus}`} label="messages" />
-          <Stat value={String(week.answered)} label="answered" />
-          {week.firstReplyMs === null ? null : <Stat value={duration(week.firstReplyMs)} label="first reply in" />}
-          {lastReplyAt ? <Stat value={ago(lastReplyAt, now)} label="last reply" /> : null}
+          <Stat value={`${week.threads}${plus}`} label="Threads" />
+          <Stat value={`${week.messages}${plus}`} label="Messages" />
+          <Stat value={String(week.answered)} label="Answered" />
+          {week.firstReplyMs === null ? null : <Stat value={duration(week.firstReplyMs)} label="First reply in" />}
+          {lastReplyAt ? <Stat value={ago(lastReplyAt, now)} label="Last reply" /> : null}
         </dl>
       </section>
       {pulls ? (
         <section className="panel">
           <h2>Pull requests</h2>
           <dl className="stats">
-            <Stat value={String(pulls.open)} label="open" />
-            <Stat value={String(pulls.merged)} label="merged" />
-            <Stat value={String(pulls.closed)} label="closed" />
+            <Stat value={String(pulls.open)} label="Open" />
+            <Stat value={String(pulls.merged)} label="Merged" />
+            <Stat value={String(pulls.closed)} label="Closed" />
           </dl>
         </section>
       ) : null}

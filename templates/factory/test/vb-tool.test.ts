@@ -50,7 +50,7 @@ test("the board keeps the agent to its own channels: it reads and writes there, 
 
 test("the board refuses the agent what's the deployment's alone: the platforms' raw events, and who's let onto the board", async () => {
   const { team, agent } = await factory();
-  for (const args of [["inbox", "slack"], ["grants"]]) {
+  for (const args of [["sources", "slack", "events"], ["grants"]]) {
     assert.match(await runVb(agent, args, noFiles, THREAD), /\(exit 1\)/, args.join(" "));
     assert.doesNotMatch(await runVb(team, args, noFiles, THREAD), /\(exit/, args.join(" "));
   }

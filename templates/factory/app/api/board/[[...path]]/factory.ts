@@ -3,7 +3,7 @@ import { github, repos } from "@vercel/board/sync-github";
 import { channels, slack } from "@vercel/board/sync-slack";
 import { WATCHER } from "../../../../agent/lib/identity.ts";
 import { wakeAgent } from "../../../../agent/lib/wake.ts";
-import { channel, projectName } from "../../../../lib/project.ts";
+import { boardNamed, channel, projectName } from "../../../../lib/project.ts";
 import { repoChannels, serviceChannels, slackChannels } from "./channels.ts";
 import { appLogin, withoutForksOrOwn } from "./github.ts";
 
@@ -19,8 +19,12 @@ export const connectors = { github: `github/${projectName()}`, slack: `slack/${p
 /** What the agent hears: every message in this factory's channels, the one named for its project and the ones under it. */
 export const hears = `${channel()}/`;
 
-/** Production is on the team's default board. Anything else, your dev server included, is on one of its own, so it never answers production's threads. */
-export const boardName = process.env.VERCEL_ENV === "production" ? null : "factory-dev";
+/**
+ * Production is on the team's default board. Anything else, your dev server included, is on one of
+ * its own, so it never answers production's threads. `BOARD_NAME` names another of the team's
+ * boards, for either.
+ */
+export const boardName = boardNamed();
 
 export const factory = board({
   ...(boardName ? { name: boardName } : {}),

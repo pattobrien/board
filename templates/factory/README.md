@@ -176,7 +176,7 @@ pnpm dev
 
 Locally, and on previews, the board is one named `factory-dev`, which the first run makes on your
 team, so nothing you try answers production's threads. Open it with
-`npx @vercel/board inspect --name factory-dev`.
+`npx @vercel/board inspect --name factory-dev`. `BOARD_NAME` names another of your team's boards.
 
 ```bash
 pnpm typecheck

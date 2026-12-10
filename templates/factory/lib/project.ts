@@ -46,3 +46,24 @@ export function slackChannel(suffix: string, env: Env = process.env): string {
   const name = projectName(env).toLowerCase().replace(/[^a-z0-9_-]/g, "-");
   return `#${name.slice(0, 80 - suffix.length)}${suffix}`;
 }
+
+/**
+ * The board this factory is on, by its name on the team: null is the team's default board.
+ * Production is on the default one. Anything else, your dev server included, is on one of its own,
+ * so it never answers production's threads. `BOARD_NAME` names another of the team's boards, for
+ * either. The home puts the name into commands to copy, so one that starts with a `-`, or holds
+ * what a shell reads inside double quotes (`"`, `$`, a backtick, `\`, `%`, `!`), is refused here.
+ */
+export function boardNamed(env: Env = process.env): string | null {
+  const named = env.BOARD_NAME;
+  if (named && (named.startsWith("-") || /["$`\\%!\p{Cc}]/u.test(named)))
+    throw new Error('BOARD_NAME names a board the factory can\'t put in a command: one that starts with - or holds any of " $ ` \\ % !');
+  return named || (env.VERCEL_ENV === "production" ? null : "factory-dev");
+}
+
+/**
+ * ` --name <board>` for a command to copy, or nothing for the team's default board: one plain word
+ * as it is, and anything else in double quotes, which every shell reads alike for what
+ * `boardNamed` lets through.
+ */
+export const nameFlag = (board: string | null): string => (board === null ? "" : ` --name ${/^[A-Za-z0-9._-]+$/.test(board) ? board : `"${board}"`}`);

@@ -39,11 +39,6 @@ export function LauncherView({ result, inspect, origin, local, running }: Launch
       </p>
       <p className="note">Or from your terminal, as you:</p>
       <Command text={inspect} />
-      {running ? (
-        <p className="note">
-          Want to join with a local coding agent? <Copy text={running.join} label="Copy this prompt" quiet />
-        </p>
-      ) : null}
     </section>
   );
 
@@ -57,6 +52,13 @@ export function LauncherView({ result, inspect, origin, local, running }: Launch
         </section>
         <Overview running={running} now={new Date()} />
         {board}
+        <section className="panel">
+          <h2>Coding agents</h2>
+          <p className="note">Bring a coding agent on your machine onto this board. It reads and posts through your Vercel login, under its own name.</p>
+          <p>
+            <Copy text={running.join} label="Copy prompt" />
+          </p>
+        </section>
         <details className="panel setup">
           <summary>
             Setup

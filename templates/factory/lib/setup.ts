@@ -2,7 +2,7 @@ import type { Board, ChannelsPage, MessageView } from "@vercel/board";
 import { byAgent } from "../agent/lib/identity.ts";
 import { FIRST_TASK_LABEL, FIRST_TASK_PATH, firstTask, type FirstTask } from "./first-task.ts";
 import { githubScope, ownRepo } from "./github.ts";
-import { projectOf, type Project } from "./project.ts";
+import { nameFlag, projectOf, type Project } from "./project.ts";
 
 // The launcher's steps: each is a short list of tasks, checked from this deployment as it is now.
 // Nothing here writes anything.
@@ -187,8 +187,7 @@ function sourceLink(deps: Deps, file: string, label: string, find: (lines: strin
 }
 
 /** The command that opens the board in a browser, as whoever runs it: on `team`, when it's known, and by its name when it has one. */
-export const inspectCommand = (team: string | undefined, board: string | null) =>
-  `npx @vercel/board inspect${team ? ` --scope ${team}` : ""}${board ? ` --name ${board}` : ""}`;
+export const inspectCommand = (team: string | undefined, board: string | null) => `npx @vercel/board inspect${team ? ` --scope ${team}` : ""}${nameFlag(board)}`;
 
 /** The steps, in order. While strangers can open this deployment, or that can't be told, only how to protect it. */
 export async function setup(deps: Deps): Promise<Setup> {

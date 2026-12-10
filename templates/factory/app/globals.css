@@ -405,22 +405,6 @@ pre {
   color: var(--bright);
 }
 
-/* A few words to press, in a sentence. */
-.link {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--ink);
-  font: inherit;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: default;
-}
-
-.link:hover {
-  color: var(--bright);
-}
-
 /* A thing per row, and what it belongs to at the end of it. */
 .rows {
   margin: 1rem 0 0;

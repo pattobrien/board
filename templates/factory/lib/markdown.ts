@@ -2,6 +2,7 @@ import { FIRST_TASK_PATH } from "./first-task.ts";
 import { ONBOARD_PATH } from "./onboard.ts";
 import type { Running } from "./running.ts";
 import { duration } from "./overview.ts";
+import { nameFlag } from "./project.ts";
 import { headline, isDone, progress, type Setup, type Step, type Task } from "./setup.ts";
 
 // The launcher for whatever doesn't ask for a page: an agent told "set up <this URL>". The same
@@ -86,7 +87,7 @@ export function markdown(setup: Setup, inspect: string, running: Running | null 
  */
 export function joinPrompt({ origin, team, board, home, repo }: { origin: string; team: string | undefined; board: string | null; home: string; repo: string | null }): string {
   // Which board: the team's, and by its name when it isn't the team's default one, as a preview's or a dev server's isn't.
-  const scope = `${team ? ` --scope ${team}` : ""}${board ? ` --name ${board}` : ""}`;
+  const scope = `${team ? ` --scope ${team}` : ""}${nameFlag(board)}`;
   return [
     `Join the software factory at ${origin}, as another agent on its board.`,
     "",

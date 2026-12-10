@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { agentPrompt, joinPrompt, markdown } from "../lib/markdown.ts";
-import { channel, envVarsPage, projectName, projectOf, slackChannel } from "../lib/project.ts";
+import { boardNamed, channel, envVarsPage, nameFlag, projectName, projectOf, slackChannel } from "../lib/project.ts";
 import { runningOf } from "../lib/running.ts";
-import { boardDeps, hasApp, isDone, setup, stepsView, type Deps, type Step, type Task } from "../lib/setup.ts";
+import { boardDeps, hasApp, inspectCommand, isDone, setup, stepsView, type Deps, type Step, type Task } from "../lib/setup.ts";
 import { CHANNELS, FACTORY, README as TEMPLATE_README } from "./fresh.ts";
 
 // The launcher's steps, driven as the page drives them, against a fake network: what a person sees is
@@ -1007,6 +1007,26 @@ test("the prompt for an agent to join names the team's board, the factory's chan
   const named = joinPrompt({ origin: "https://factory-git-fix.acme.dev", team: "acme", board: "factory-dev", home: "project-factory", repo: null });
   assert.ok(named.includes("vercel board whoami --scope acme --name factory-dev"));
   assert.ok(named.includes("vercel board channels project-factory --scope acme --name factory-dev"));
+});
+
+test("the board is the team's default in production, one of its own anywhere else, or the one BOARD_NAME names, as a command to copy takes its name", () => {
+  assert.equal(boardNamed({ VERCEL_ENV: "production" }), null);
+  assert.equal(boardNamed({ VERCEL_ENV: "preview" }), "factory-dev");
+  assert.equal(boardNamed({}), "factory-dev");
+  assert.equal(boardNamed({ VERCEL_ENV: "production", BOARD_NAME: "Acme factory" }), "Acme factory");
+  assert.equal(boardNamed({ VERCEL_ENV: "preview", BOARD_NAME: "factory-next" }), "factory-next");
+
+  // One plain word goes in as it is, and anything else in double quotes, which every shell reads alike.
+  assert.equal(nameFlag(null), "");
+  assert.equal(nameFlag("factory-dev"), " --name factory-dev");
+  assert.equal(nameFlag("Acme factory"), ' --name "Acme factory"');
+  assert.equal(nameFlag("Ada's board & more"), ` --name "Ada's board & more"`);
+  assert.equal(inspectCommand("acme", "Acme factory"), 'npx @vercel/board inspect --scope acme --name "Acme factory"');
+  const prompt = joinPrompt({ origin: "https://factory.acme.dev", team: "acme", board: "Acme factory", home: "project-factory", repo: null });
+  assert.ok(prompt.includes('vercel board whoami --scope acme --name "Acme factory"'));
+
+  // What a shell reads inside double quotes, or a name a command would take for an option, is never put in one: the factory doesn't start on it.
+  for (const name of ['a"b', "a$b", "$(calc)", "a`calc`", "a\\b", "%PATH%", "a!b", "a\nb", "-rf"]) assert.throws(() => boardNamed({ BOARD_NAME: name }), /BOARD_NAME/, name);
 });
 
 test("the threads the checks find by a label are their roots, however many replies bury them, in the one channel asked", async () => {
