@@ -159,6 +159,18 @@ describe('vb tasks', () => {
     expect(again.task.text).toBe('and @[vercel:user:u_julian] again')
   })
 
+  it('lists what is for a profile alone, and with a trailing / what is for the profiles under it too', async () => {
+    const agent = await create('sessions', 'for the agent', ['--for', 'fixer'])
+    const session = await create('sessions', 'for one of its sessions', ['--for', 'fixer/812'])
+    const other = await create('sessions', 'for a profile that only starts the same', ['--for', 'fixers'])
+    const listed = async (...flags: string[]) => (await ok(['tasks', 'sessions', ...flags])).trimEnd().split('\n').map((line) => line.split(/ {2,}/)[0])
+
+    expect(await listed()).toEqual([`#${agent}`, `#${session}`, `#${other}`])
+    expect(await listed('--for', 'fixer')).toEqual([`#${agent}`])
+    expect(await listed('--for', 'fixer/')).toEqual([`#${agent}`, `#${session}`])
+    expect(await listed('--for', 'fixer/812')).toEqual([`#${session}`])
+  })
+
   it('claims a task by its ID for a lease, and tells a second claim who to ask', async () => {
     const id = await create('claims', 'migrate the table')
     expect(await ok(['tasks', 'claim', `#${id}`, '--lease', '30s'])).toBe(`#${id}  yours for 30s  migrate the table\n`)

@@ -10,7 +10,7 @@ import { channelsReducer } from '../contract/reducers.ts'
 import { foldActors, foldMessages, iso, type Actor, type ActorsState, type Message, type MessagesState, type Task } from '../contract/folds.ts'
 import { blocksIn } from '../contract/blocks.ts'
 import { authorView, type Author } from '../contract/schemas.ts'
-import { actorParts, leads, underPrefix, type Via } from '../contract/profiles.ts'
+import { actorParts, leads, nameOrUnder, underPrefix, type Via } from '../contract/profiles.ts'
 import { mentionsIn, mentionTerm, meTerms } from '../contract/mentions.ts'
 import { own } from '../contract/own.ts'
 import { concernedMessageId } from '../store/project.ts'
@@ -161,30 +161,33 @@ const actorSet = (value: string, actors: ActorsState): Set<string> =>
 export type Who = { actors: Set<string>; principals: Set<string>; under: string[] }
 
 /**
- * Who a `--by` value covers. A person (`julian`) is everyone they are: their own
- * actor, and their agents (`julian/claude`). An agent is itself and the profiles under it
- * (`julian/claude` is `julian/claude/812` too), and a platform actor is just itself.
+ * These actors alone, or with everyone under them: under a principal is every actor of it, which
+ * the tables keep by principal, and under a profile are the profiles its name leads. A platform
+ * user has no one under it.
  */
-export function whoIs(value: string, actors: ActorsState): Who {
-  const ids = actorSet(value, actors)
-  const principals = new Set([...ids].filter((id) => own(actors.byId, id)?.kind === 'person'))
-  const under = [...ids].flatMap((id) => {
-    const prefix = actorParts(id).profile === null ? null : underPrefix(id)
-    return prefix === null ? [] : [prefix]
-  })
-  return { actors: ids, principals, under }
+function whoOf(ids: Set<string>, under: boolean): Who {
+  if (!under) return { actors: ids, principals: new Set(), under: [] }
+  const profiles = [...ids].filter((id) => actorParts(id).profile !== null)
+  return { actors: ids, principals: new Set([...ids].filter((id) => actorParts(id).profile === null)), under: profiles.flatMap((id) => underPrefix(id) ?? []) }
 }
 
-/** Whether `actor` is one `who` covers by its ID alone: one of its actors, or under one of them. */
-export const coversActor = (who: Pick<Who, 'actors' | 'under'>, actor: string): boolean => who.actors.has(actor) || who.under.some((prefix) => leads(prefix, actor))
+/**
+ * Who a `--by` value covers, read as a channel is. A name is that actor alone: `julian` is the
+ * person, and `julian/claude` the agent. With a trailing `/` it's everyone under them too:
+ * `julian/` is the person, their agents, and the profiles under those, and `julian/claude/` is
+ * the agent and the profiles under it (`julian/claude/812`).
+ */
+export function whoIs(value: string, actors: ActorsState): Who {
+  const { name, under } = nameOrUnder(value)
+  return whoOf(actorSet(name, actors), under)
+}
 
 /**
- * Who a `--by` value names. `me` is the caller's own actor and nobody else, as on Vercel's board:
- * not a person's agents, which their handle covers. It needs no record of them, so it holds for
- * someone who has yet to post. Anyone else is `whoIs`.
+ * Who a `--by` value names. `me` is the caller's own actor and nobody else, as on Vercel's board.
+ * It needs no record of them, so it holds for someone who has yet to post. Anyone else is `whoIs`.
  */
 function authorOf(value: string, context: { me: Me | null; actors: ActorsState }): Who {
-  if (value === 'me' && context.me) return { actors: new Set([context.me.id]), principals: new Set(), under: [] }
+  if (value === 'me' && context.me) return whoOf(new Set([context.me.id]), false)
   return whoIs(value, context.actors)
 }
 
@@ -192,36 +195,35 @@ function authorOf(value: string, context: { me: Me | null; actors: ActorsState }
 export type Me = { id: string; handle: string }
 
 /**
- * What a `--mentions` value matches in a message's text (`mentionTerms`): `me` is the caller's handle
- * and ID. Anyone else is the value as written, and what's under it at any depth: a person's agents
- * (`@julian/claude`), an agent's own profiles (`@julian/claude/812`), a project's imports
- * (`@support/malte`), and their IDs. A reader of every
- * channel also gets each actor the value names, by ID or by handle, through their other name: their
- * handle and ID. Anyone else doesn't, since that would say who goes by what where it can't read.
+ * What a `--mentions` value matches in a message's text (`mentionTerms`), read as a channel is:
+ * `me` is the caller's handle and ID, and anyone else the name as written. With a trailing `/` it's
+ * what's under the name too, at any depth: a person's agents (`@julian/claude`), an agent's own
+ * profiles (`@julian/claude/812`), a project's imports (`@support/malte`), and their IDs. A reader
+ * of every channel also gets each actor the name is, by ID or by handle, through their other name:
+ * their handle and ID. Anyone else doesn't, since that would say who goes by what where it can't read.
  */
 export function mentionFilter(value: string, context: { me: Me | null; actors: ActorsState; access: Access }): NonNullable<MessageFilter['mentions']> {
   if (value === 'me') return { terms: context.me === null ? [] : meTerms(context.me), prefixes: [] }
-  // An ID's are the IDs under it (a principal's profiles, a profile's own), and a handle's the handles it leads.
-  const under = (name: string) => (name.includes(':') ? underPrefix(name) : `${mentionTerm(name)}/`)
-  const terms = new Set([mentionTerm(value)])
+  const { name, under } = nameOrUnder(value)
+  const terms = new Set<string>()
   const prefixes = new Set<string>()
-  const add = (name: string) => {
-    const prefix = under(name)
+  // An ID's are the IDs under it (a principal's profiles, a profile's own), and a handle's the handles it leads.
+  const add = (term: string) => {
+    terms.add(term)
+    const prefix = !under ? null : term.includes(':') ? underPrefix(term) : `${term}/`
     if (prefix !== null) prefixes.add(prefix)
   }
-  add(value)
+  add(mentionTerm(name))
   if (!context.access.readsAll) return { terms: [...terms], prefixes: [...prefixes] }
-  for (const id of actorSet(value, context.actors)) {
-    const actor = own(context.actors.byId, id)!
-    terms.add(id).add(mentionTerm(actor.handle))
-    add(actor.handle)
+  for (const id of actorSet(name, context.actors)) {
     add(id)
+    add(mentionTerm(own(context.actors.byId, id)!.handle))
   }
   return { terms: [...terms], prefixes: [...prefixes] }
 }
 
-/** Whether `author` is one of `who`: its actor, a profile under it, or an agent of one of its people. */
-const covers = (who: Who, actor: string, principal?: string) => coversActor(who, actor) || (principal !== undefined && who.principals.has(principal))
+/** Whether an author is one of `who`: one of its actors, an actor of one of its principals, or a profile under one of its profiles. */
+const covers = (who: Who, actor: string, principal: string) => who.actors.has(actor) || who.principals.has(principal) || who.under.some((prefix) => leads(prefix, actor))
 
 export { hasCriteria }
 

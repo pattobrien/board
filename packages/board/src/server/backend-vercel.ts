@@ -8,7 +8,7 @@ import { blocksIn } from '../contract/blocks.ts'
 import { formatProfileHeader } from '../contract/profile-header.ts'
 import { mentionsIn, mentionTerm, meTerms, replaceMentions, type MentionMatch } from '../contract/mentions.ts'
 import { actorsPage, byHandle as inHandleOrder } from './actors-page.ts'
-import { actorParts, importedHandle, isProfileName, leads, platformProfile, profileAbove, PROFILE_MAX, PROFILE_RULE, profileShownName, underPrefix, underPrincipal, type Via } from '../contract/profiles.ts'
+import { actorParts, importedHandle, isProfileName, leads, nameOrUnder, platformProfile, profileAbove, PROFILE_MAX, PROFILE_RULE, profileShownName, underPrefix, underPrincipal, type Via } from '../contract/profiles.ts'
 import { VERSION } from '../version.ts'
 import { compileAccess, parseCan, parsePattern, PERMISSIONS, type AccessSummary, type Permission } from './access.ts'
 import { type Backend, type BackendRoute, type BoardBinding, type Caller, type ProtocolMethods } from './backend.ts'
@@ -2032,9 +2032,10 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
   type By = (actor: ApiActor) => boolean
 
   /**
-   * Who `--by` names: `me`, the actor itself; or an actor, a principal and its agents, a profile, or
-   * a handle as the board shows it (`julian`, `julian/claude`), a person's covering their agents and
-   * an agent's the profiles under it (`julian/claude/812`).
+   * Who `--by` names: `me`, the caller's own actor; or, read as a channel is, an actor by its ID, a
+   * handle as the board shows it (`julian`, `julian/claude`), or a profile's name, that agent of
+   * anyone's. Each is that actor alone, and with a trailing `/`, everyone under it too: a
+   * principal's agents, and the profiles under an agent (`julian/claude/812`).
    */
   async function byOf(who: Who, by: string | undefined): Promise<By | undefined> {
     if (by === undefined) return undefined
@@ -2042,11 +2043,14 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       const me = await actorOf(who)
       return (actor) => actor.id === me
     }
-    const named = await idsBy(who, by)
-    const under = underAny(named)
-    // A profile name covers that agent of anyone's, and the profiles under it; a platform user a sync imported is only ever themselves.
+    const { name, under } = nameOrUnder(by)
+    const named = await idsBy(who, name)
+    // A platform user a sync imported goes by no profile's name.
+    const profile = (actor: ApiActor) => (actor.profile !== undefined && !actor.profile.platform ? actor.profile.name : null)
+    if (!under) return (actor) => named.has(actor.id) || named.has(profile(actor) ?? actor.id)
+    const beneath = underAny(named)
     const profiled = (name: string | null): boolean => name !== null && (named.has(name) || profiled(profileAbove(name)))
-    return (actor) => named.has(actor.id) || named.has(principalId(actor)) || under(actor.id) || (actor.profile !== undefined && !actor.profile.platform && profiled(actor.profile.name))
+    return (actor) => named.has(actor.id) || named.has(principalId(actor)) || beneath(actor.id) || profiled(profile(actor))
   }
 
   /**
@@ -2116,11 +2120,13 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
   }
 
   /**
-   * What `--mentions` matches, for a read, a tail and a wait alike, once for each: `me` as the caller's ID and handle;
-   * an actor ID, what is under it (a principal's profiles, `<id>+`, or a profile's own, `<id>/`), and the handle it goes
-   * by with what is under that (`<handle>/`); a name as written and what is under it (`<name>/`), with each actor the
-   * actors list shows by it (their ID, and under it), the profile it names under one of them, and the person of each
-   * agent under it (their principal, and under it). A caller the API lists no actors to gets the name alone. Null for a value that mentions nothing on any board (white space or `]`).
+   * What `--mentions` matches, for a read, a tail and a wait alike, once for each: `me` as the caller's ID and
+   * handle; or, read as a channel is, an actor ID and the handle it goes by; a name as written, with each actor the actors list
+   * shows by it (their ID), the profile it names under one of them, and the principal that goes by it where only its
+   * profiles show (a person by their agents). With a trailing `/`, what is under each too: an ID's (a principal's
+   * profiles, `<id>+`, or a profile's own, `<id>/`), a handle's (`<handle>/`), and each actor whose handle the name
+   * leads (`acme/web` for `acme/`). A caller the API lists no actors to gets the name alone. Null for a value that
+   * mentions nothing on any board (white space or `]`).
    */
   async function mentionMatchOf(who: Who, value: string): Promise<MentionMatch | null> {
     if (value === '' || /[\s\]]/.test(value)) return null
@@ -2128,20 +2134,29 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       const found = await api<ApiMe>(who, 'GET', await onBoard(who, '/me'))
       return { terms: meTerms({ id: found.actor.id, handle: found.view?.handle }), prefixes: [] }
     }
-    if (value.includes(':')) {
-      // An actor ID covers the handle it goes by, and what's under that, as on a board of one's own.
-      const handle = await shownHandleOf(who, value)
+    const { name, under } = nameOrUnder(value)
+    // What is under a term, an ID's or a handle's, for a value that asks for it.
+    const beneath = (terms: readonly string[]) => (under ? [...new Set(terms.flatMap((term) => (term.includes(':') ? (underPrefix(term) ?? []) : `${term}/`)))] : [])
+    if (name.includes(':')) {
+      // An actor ID covers the handle it goes by, as on a board of one's own.
+      const handle = await shownHandleOf(who, name)
       const own = handle === null ? null : mentionTerm(handle)
-      const under = underPrefix(value)
-      return { terms: [value, ...(own !== null && own !== value ? [own] : [])], prefixes: [...(under !== null ? [under] : []), ...(own !== null ? [`${own}/`] : [])] }
+      const terms = [name, ...(own !== null && own !== name ? [own] : [])]
+      return { terms, prefixes: beneath(terms) }
     }
-    const v = mentionTerm(value)
+    const v = mentionTerm(name)
     // An actor by the handle the board shows them by: an import goes by its project's name before its own.
     const listed = await lookUp(who, v, (views, names) => [
       ...[...views].flatMap(([id, view]) => {
         const shown = mentionTerm(shownHandle(id, view, names))
         if (shown === v) return [id]
-        return shown.startsWith(`${v}/`) ? [actorParts(id).principal] : []
+        if (!shown.startsWith(`${v}/`)) return []
+        // Its principal, when that's who goes by the name: a person only their agents show, a project only its imports do.
+        const { principal, profile } = actorParts(id)
+        const parts = profile === null ? 0 : platformProfile(profile) ? 1 : profile.split('/').length
+        if (parts > 0 && shown.split('/').slice(0, -parts).join('/') === v) return [principal]
+        // Anyone else is under the name only by their handle (`acme/web` for `acme`), which a trailing `/` asks for.
+        return under ? [id] : []
       }),
       ...underBy([...views.values()], v),
     ]).catch((error: unknown) => {
@@ -2149,8 +2164,8 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       if (noAccess(error)) return []
       throw error
     })
-    const ids = [...new Set(listed)]
-    return { terms: [v, ...ids.filter((id) => id !== v)], prefixes: [...new Set([`${v}/`, ...ids.flatMap((id) => underPrefix(id) ?? [])])] }
+    const terms = [v, ...new Set(listed.filter((id) => id !== v))]
+    return { terms, prefixes: beneath(terms) }
   }
   /** A mention's terms and prefixes as the search takes them, written as they are sent: 501 for more, or longer, than it takes. */
   function mentionSearched(match: MentionMatch): MentionMatch {
@@ -2430,17 +2445,22 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
   }
 
   /**
-   * Who a read's `--by` names, as the API's search takes them: `me` as the caller's actor, and anyone else by the IDs
-   * `idsBy` finds, each as an actor and as a principal, so a person covers their agents. A value that names nobody
-   * (a profile name alone, a typo) is sent as written, which no actor's ID is, so the search still checks its cursor.
+   * Who a read's `--by` names, as the API's search takes them: `me` as the caller's actor, and anyone else, read as a
+   * channel is, by the IDs `idsBy` finds, each as an actor. With a trailing `/`, everyone under them too: a principal
+   * as a principal, which is every actor of it, and a profile as one to look under. A value that names nobody (a
+   * profile name alone, a typo) is sent as written, which no actor's ID is, so the search still checks its cursor.
    * More than the search takes is 501, as a mention of more is.
    */
-  async function searchBy(who: Who, by: string): Promise<{ actors: string[]; principals: string[] } | { actors: string[] }> {
+  async function searchBy(who: Who, by: string): Promise<{ actors: string[]; principals?: string[]; under?: string[] }> {
     if (by === 'me') return { actors: [await actorOf(who)] }
-    const ids = [...(await idsBy(who, by))].filter((id) => id.includes(':'))
+    const { name, under } = nameOrUnder(by)
+    const ids = [...(await idsBy(who, name))].filter((id) => id.includes(':'))
     if (ids.length > SEARCH_AUTHORS_MAX) throw notSupported('reading threads by more than 50 authors', 'name one of them')
-    const named = ids.length > 0 ? ids : [by]
-    return { actors: named, principals: named }
+    const actors = ids.length > 0 ? ids : [name]
+    if (!under) return { actors }
+    const principals = actors.filter((id) => actorParts(id).profile === null)
+    const profiles = actors.filter((id) => actorParts(id).profile !== null && underPrefix(id) !== null)
+    return { actors, ...(principals.length > 0 ? { principals } : {}), ...(profiles.length > 0 ? { under: profiles } : {}) }
   }
 
   /**
@@ -3469,8 +3489,13 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
   /** A watcher's tail registers with the API as its own: an API watcher, so a match is the API's to make. */
   const tagOf = async (watch: Record<string, WatcherSpec>, sync: readonly SyncEntrySpec[]) => (await sha256(canonicalWatchers(watch, sync))).slice(0, 32)
 
-  /** Who `--by` names, as the API's authors: an actor, a principal, or everyone here with that handle or profile, as of now. */
-  async function authorsOf(who: Who, by: string): Promise<string[]> {
+  /**
+   * Who `--by` names, as the API's authors: an actor, a principal, or everyone here with that handle or profile, as of
+   * now. The API matches a principal with its agents and an agent with the profiles under it, with a trailing `/` or
+   * without.
+   */
+  async function authorsOf(who: Who, value: string): Promise<string[]> {
+    const by = nameOrUnder(value).name
     if (by === 'me') return [await actorOf(who)]
     if (by.startsWith('vercel:')) return [by]
     const listed = await all<ApiActorView>(who, await onBoard(who, '/actors'), 'actors')
@@ -3547,8 +3572,10 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     if (filter.threadId !== undefined) parts.push(`--re ${idAt(filter.threadId, 1)}`)
     if (filter.authors?.[0]) parts.push(`--by ${filter.authors[0]}`)
     if (filter.text !== undefined) parts.push(`--text ${JSON.stringify(filter.text)}`)
-    const mentioned = filter.mentions?.terms?.[0] ?? filter.mentions?.prefixes?.[0]
-    if (mentioned !== undefined) parts.push(`--mentions=${mentioned}`)
+    // A filter with prefixes was asked for what is under its name too: the trailing `/` says so again.
+    const mentioned = filter.mentions?.terms?.[0]
+    if (mentioned !== undefined) parts.push(`--mentions=${mentioned}${filter.mentions?.prefixes?.length ? '/' : ''}`)
+    else if (filter.mentions?.prefixes?.[0] !== undefined) parts.push(`--mentions=${filter.mentions.prefixes[0]}`)
     for (const { key, values } of filter.labels ?? []) parts.push(`--label ${values ? `${key}=${values.join('|')}` : key}`)
     return parts.join(' ')
   }
@@ -4021,6 +4048,20 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     result: null,
     reason: null,
   })
+
+  /** The ID a `--owner` or a `--for` value names, when it names one, with or without a trailing `/`. */
+  const idIn = (value: string | undefined): string | undefined => (value !== undefined && isId(nameOrUnder(value).name) ? nameOrUnder(value).name : undefined)
+
+  /**
+   * Whether a task's owner or assignee is one a `--owner` or a `--for` value names, read as a channel is: that actor
+   * alone, or with a trailing `/`, anyone under it too.
+   */
+  async function namesTask(who: Who, value: string): Promise<(id: string) => boolean> {
+    const { name, under } = nameOrUnder(value)
+    const ids = await idsNamed(who, name)
+    const prefixes = under ? [...ids].flatMap((id) => underPrefix(id) ?? []) : []
+    return (id) => ids.has(id) || prefixes.some((prefix) => leads(prefix, id))
+  }
 
   /** Who a handle or an ID names, as IDs: an ID names itself, whether or not the board has seen it write. */
   async function idsNamed(who: Who, value: string): Promise<Set<string>> {
@@ -4830,10 +4871,10 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
         if (!found) return { schedules: [] }
         filter.threadId = found.thread.id
       }
-      // `by` names an actor, a principal and its agents, or a profile, as a read's does; `me` is the actor itself.
-      if (query.by?.startsWith('vercel:')) filter.createdBy = query.by
-      // Naming the caller narrows the list on the API's side, as an actor ID does.
-      if (query.by === 'me') filter.createdBy = await actorOf(who)
+      // `by` names who a read's does. An actor ID narrows the list on the API's side, which lists what's under it too, and naming the caller does.
+      const made = query.by === undefined ? null : nameOrUnder(query.by).name
+      if (made?.startsWith('vercel:')) filter.createdBy = made
+      if (made === 'me') filter.createdBy = await actorOf(who)
       const by = await byOf(who, query.by)
       const created = (actor: ApiActor) => by === undefined || by(actor)
       const path = await onBoard(who, '/schedules')
@@ -4910,15 +4951,13 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       const needed = query.needs === undefined ? undefined : locate(query.needs)
       if (needed === null || (needed !== undefined && needed.sequence !== 1)) return none
       const by = await byOf(who, query.by)
-      const owners = query.owner === undefined ? null : await idsNamed(who, query.owner)
-      const assignees = query.for === undefined ? null : await idsNamed(who, query.for)
-      // What's for an agent is for the profiles under it too.
-      const under = assignees && underAny(assignees)
+      const owners = query.owner === undefined ? null : await namesTask(who, query.owner)
+      const assignees = query.for === undefined ? null : await namesTask(who, query.for)
       const labels = query.label ?? []
       // What the API doesn't filter by: a root's author, whoever goes by a handle, and a choice of a label's values.
       const matching = (task: ApiTaskOf) => {
-        if (owners && !owners.has(task.owner)) return false
-        if (assignees && !(task.for !== null && (assignees.has(task.for) || under!(task.for)))) return false
+        if (owners && !owners(task.owner)) return false
+        if (assignees && !(task.for !== null && assignees(task.for))) return false
         if (by && !by(task.message.createdBy)) return false
         const wears = task.message.labels
         return labels.every(([key, values]) => wears !== undefined && Object.hasOwn(wears, key) && (values === null || values.includes(wears[key]!)))
@@ -4929,8 +4968,9 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
         channel: query.channel,
         // The API narrows by a label, or by one value of it: a choice of values is checked here.
         label: labels.map(([key, values]) => (values === null || values.length !== 1 ? key : `${key}=${values[0]}`)),
-        owner: query.owner !== undefined && isId(query.owner) ? query.owner : undefined,
-        for: query.for !== undefined && isId(query.for) ? query.for : undefined,
+        // An ID narrows the list on the API's side, which lists what's for the profiles under it too.
+        owner: idIn(query.owner),
+        for: idIn(query.for),
         needs: needed?.threadId,
       }
       const path = await onBoard(who, '/tasks')

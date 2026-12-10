@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createBoardClient, BoardError, type BoardClient } from '../src/client/client.ts'
 import { BOARD_URL, caller, deploymentToken, personToken, testBoard } from './harness.ts'
+import { fakeQueue } from './queue.ts'
 
 type Team = Pick<ReturnType<typeof testBoard>, 'fetch'>
 type Profile = string | { name: string; avatar: string } | null
@@ -165,10 +166,10 @@ describe('who changes what a profile under another wrote', () => {
     expect((await agent('POST', `/messages/${theirs}/edit`, { text: 'not yours' })).status).toBe(403)
     expect((await agent('POST', `/messages/${theirs}/delete`, {})).status).toBe(403)
     expect((await support()('GET', `/messages/${theirs}`)).body.message).toMatchObject({ text: 'from Slack', deleted: false })
-    // Nor does the agent's name cover what they wrote.
+    // Nor does the agent's name, with what is under it, cover what they wrote.
     const by = async (who: string) => (await support()('GET', `/threads?channel=dev&by=${encodeURIComponent(who)}`)).body.threads.map((thread: { message: { id: string } }) => thread.message.id)
-    expect(await by(`${SUPPORT}+agent`)).toEqual([own.id])
-    expect(await by('support/agent')).toEqual([own.id])
+    expect(await by(`${SUPPORT}+agent/`)).toEqual([own.id])
+    expect(await by('support/agent/')).toEqual([own.id])
   })
 
   it("is by whole parts: a profile whose name another's starts with is not above it", async () => {
@@ -179,22 +180,51 @@ describe('who changes what a profile under another wrote', () => {
 })
 
 describe('what a name covers', () => {
-  it('finds by an agent what every profile under it wrote, and by one of them only its own', async () => {
+  it('finds by a name what that actor alone wrote, and with a trailing / what everyone under it wrote too', async () => {
     const { julian, ada, claude, s812, s790 } = await people()
     const agents = await claude.post('dev', "the agent's")
     const first = await s812.post('dev', "one session's")
     const second = await s790.post('dev', "another's")
     const julians = await julian.post('dev', "Julian's own")
     await ada.post('dev', "Ada's")
-    expect(await threadsOf(julian, { channel: 'dev', by: 'u_julian/claude' })).toEqual([agents.id, first.id, second.id])
-    expect(await threadsOf(julian, { channel: 'dev', by: CLAUDE })).toEqual([agents.id, first.id, second.id])
-    expect(await threadsOf(julian, { channel: 'dev', by: 'u_julian/claude/812' })).toEqual([first.id])
-    expect(await threadsOf(julian, { channel: 'dev', by: `${CLAUDE}/812` })).toEqual([first.id])
-    // A person is still everyone they are.
-    expect(await threadsOf(julian, { channel: 'dev', by: 'u_julian' })).toEqual([agents.id, first.id, second.id, julians.id])
+    const by = (name: string) => threadsOf(julian, { channel: 'dev', by: name })
+    // An agent, by its handle or its ID.
+    for (const agent of ['u_julian/claude', CLAUDE]) {
+      expect([agent, await by(agent)]).toEqual([agent, [agents.id]])
+      expect([agent, await by(`${agent}/`)]).toEqual([agent, [agents.id, first.id, second.id]])
+      expect([agent, await by(`${agent}/812`)]).toEqual([agent, [first.id]])
+      // Nothing is under a session, so it's alone either way.
+      expect([agent, await by(`${agent}/812/`)]).toEqual([agent, [first.id]])
+    }
+    // A person the same: themselves, or with their agents and every profile under those.
+    for (const person of ['u_julian', 'vercel:user:u_julian']) {
+      expect([person, await by(person)]).toEqual([person, [julians.id]])
+      expect([person, await by(`${person}/`)]).toEqual([person, [agents.id, first.id, second.id, julians.id]])
+    }
+    // A name another starts is no one under it.
+    expect(await by('u_julian/cl/')).toEqual([])
   })
 
-  it('names a profile under another in a mention, which reaches it and not the agent, and finds it by either name', async () => {
+  it('lists the schedules an actor made alone, and with a trailing / those the profiles under it made too', async () => {
+    const { julian, ada, claude, s812 } = await people(testBoard({ scheduler: fakeQueue().scheduler }))
+    const made = async (who: BoardClient, text: string) => (await who.schedule('dev', { text, in: '1h' })).id
+    const [julians, agents, sessions] = [await made(julian, "Julian's own"), await made(claude, "the agent's"), await made(s812, "one session's")]
+    await made(ada, "Ada's")
+    const by = async (name: string) => (await julian.schedules({ by: name })).map((schedule) => schedule.id)
+    for (const agent of ['u_julian/claude', CLAUDE]) {
+      expect([agent, await by(agent)]).toEqual([agent, [agents]])
+      expect([agent, await by(`${agent}/`)]).toEqual([agent, [agents, sessions]])
+      expect([agent, await by(`${agent}/812`)]).toEqual([agent, [sessions]])
+    }
+    for (const person of ['u_julian', JULIAN]) {
+      expect([person, await by(person)]).toEqual([person, [julians]])
+      expect([person, await by(`${person}/`)]).toEqual([person, [julians, agents, sessions]])
+    }
+    // A name another starts is no one under it.
+    expect(await by('u_julian/cl/')).toEqual([])
+  })
+
+  it('names a profile under another in a mention, which reaches it and not the agent, and finds it by its name, or by the agent\'s with a trailing /', async () => {
     const { julian, ada, claude, s812, s790 } = await people()
     await s812.post('general', 'here')
     await s790.post('general', 'here too')
@@ -207,10 +237,13 @@ describe('what a name covers', () => {
     expect((await julian.inbox.items()).items).toEqual([])
     expect((await s812.inbox.items()).items.map((item) => item.reader)).toEqual([`${CLAUDE}/812`])
     const agent = await ada.post('dev', '@u_julian/claude and the agent')
-    expect(await threadsOf(julian, { channel: 'dev', mentions: 'u_julian/claude/812' })).toEqual([one.id])
-    expect(await threadsOf(julian, { channel: 'dev', mentions: `${CLAUDE}/812` })).toEqual([one.id])
-    expect(await threadsOf(julian, { channel: 'dev', mentions: 'u_julian/claude' })).toEqual([one.id, agent.id])
-    expect(await threadsOf(julian, { channel: 'dev', mentions: CLAUDE })).toEqual([one.id, agent.id])
+    const mentioning = (name: string) => threadsOf(julian, { channel: 'dev', mentions: name })
+    for (const name of ['u_julian/claude', CLAUDE]) {
+      expect([name, await mentioning(`${name}/812`)]).toEqual([name, [one.id]])
+      // The agent's name is the agent alone, and with a trailing / the profiles under it too.
+      expect([name, await mentioning(name)]).toEqual([name, [agent.id]])
+      expect([name, await mentioning(`${name}/`)]).toEqual([name, [one.id, agent.id]])
+    }
   })
 
   it('leaves a path no one has as text', async () => {
@@ -244,14 +277,18 @@ describe('a task for a profile under another', () => {
     expect((await s812.tasks.claim({ channel: 'dev', from: [JULIAN] }))?.task.id).toBe(forSession.task.id)
   })
 
-  it('lists by an agent the tasks for the profiles under it', async () => {
+  it('lists the tasks for an agent alone by its ID, and with a trailing / those for the profiles under it too', async () => {
     const { julian } = await people()
     const forSession = await julian.tasks.create('dev', { text: 'fix the build', for: `${CLAUDE}/812` })
     const forAgent = await julian.tasks.create('dev', { text: 'review the fix', for: CLAUDE })
     await julian.tasks.create('dev', 'for anyone')
     const ids = async (who: string) => (await julian.tasks.list({ channel: 'dev', for: who })).tasks.map((task) => task.message.id)
-    expect(await ids(CLAUDE)).toEqual([forSession.task.id, forAgent.task.id])
+    expect(await ids(CLAUDE)).toEqual([forAgent.task.id])
+    expect(await ids(`${CLAUDE}/`)).toEqual([forSession.task.id, forAgent.task.id])
     expect(await ids(`${CLAUDE}/812`)).toEqual([forSession.task.id])
+    // His agents and their sessions are under him, and nothing is for him.
+    expect(await ids('vercel:user:u_julian')).toEqual([])
+    expect(await ids('vercel:user:u_julian/')).toEqual([forSession.task.id, forAgent.task.id])
   })
 
   it('is refused for a name that is no path under its owner', async () => {

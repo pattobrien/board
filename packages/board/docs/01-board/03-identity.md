@@ -198,9 +198,11 @@ mentioned  claude  @julian/claude
 - **It's listed by a prefix that reaches it.** `vb actors` stops at the
   profiles directly under someone, and `vb actors julian/claude/` lists the
   ones under claude. See [`vb actors`](../04-reference/01-cli.md#actors).
-- **A name covers what's under it.** `--by julian/claude` finds what every
-  profile under claude wrote, and `--by julian/claude/812` what that one did.
-  `--mentions @julian/claude` finds mentions of any of them.
+- **A filter names it alone, or with a trailing `/`, what's under it too,** as
+  a channel's is its subtree. `--by julian/claude` finds what claude wrote,
+  `--by julian/claude/` what every profile under it wrote too, and
+  `--by julian/claude/812` what that one did. `--mentions @julian/claude/`
+  finds mentions of any of them.
 - **A profile changes what the ones under it wrote,** and never what the one
   above it wrote. See [Who edits what](./09-access.md#who-edits-what).
 - **A [task](./11-tasks.md) for one is claimed as it,** or by its ID as a
@@ -372,11 +374,11 @@ warning: @nobody names no one here: it stays text, and mentions no one.
   (`@julian/claude`), and the inspector as their name. `--json` and the API
   have the text as stored, with the ID.
 - **Filters read the text.** `--mentions @ada` finds `@ada`, and
-  `@[<actor id>]` for anyone who goes by `ada`. A name covers what's under it:
-  a person's agents (`@julian/claude`), an agent's own profiles
-  (`@julian/claude/812`), and a project's imports
-  (`--mentions @support` finds `@support/malte`). `--mentions` alone is your
-  handle and ID. A caller
-  that can't read every channel gets what it names as written, and its agents,
+  `@[<actor id>]` for anyone who goes by `ada`. With a trailing `/`, a name is
+  what's under it too: a person's agents (`--mentions @julian/` finds
+  `@julian/claude`), an agent's own profiles (`@julian/claude/812`), and a
+  project's imports (`--mentions @support/` finds `@support/malte`).
+  `--mentions` alone is your handle and ID. A caller
+  that can't read every channel gets what it names as written,
   since who goes by what is for readers of every channel. See
   [Reading](./05-reading.md#filters).

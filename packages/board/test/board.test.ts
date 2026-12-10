@@ -354,7 +354,7 @@ describe('messages', () => {
     expect(await texts('mentions=me')).toEqual(['hey @[vercel:user:julian]'])
   })
 
-  it('finds mentions by what the text says: a handle, an actor ID, or an email, never in code', async () => {
+  it('finds mentions by what the text says: a handle, an actor ID, or an email, never in code, a name alone or with a trailing / what is under it', async () => {
     const { fetch } = testBoard()
     const julian = caller(fetch, await personToken('julian'), {})
     const claude = caller(fetch, await personToken('julian'), { 'x-board-profile': 'claude' })
@@ -369,9 +369,12 @@ describe('messages', () => {
       (await as('GET', `/threads?channel=docs&mentions=${encodeURIComponent(mentions)}`)).body.threads.map((t: { message: { text: string } }) => t.message.text)
     // A handle that names one actor was stored as a mention of them, the same as their ID written out.
     const [byHandle, agentByHandle] = ['@[vercel:user:julian] look', 'over to @[vercel:user:julian+claude]']
-    // A person is everyone they are: their handle and ID, and their agents'.
-    expect(await texts(ada, 'julian')).toEqual([byHandle, agentByHandle, 'cc @[vercel:user:julian]', 'cc @[vercel:user:julian+claude]'])
+    // A name is that actor alone, by their handle and their ID.
+    expect(await texts(ada, 'julian')).toEqual([byHandle, 'cc @[vercel:user:julian]'])
     expect(await texts(ada, 'vercel:user:julian')).toEqual(await texts(ada, 'julian'))
+    // With a trailing `/` it's what is under them too: their agents'.
+    expect(await texts(ada, 'julian/')).toEqual([byHandle, agentByHandle, 'cc @[vercel:user:julian]', 'cc @[vercel:user:julian+claude]'])
+    expect(await texts(ada, 'vercel:user:julian/')).toEqual(await texts(ada, 'julian/'))
     expect(await texts(ada, 'julian/claude')).toEqual([agentByHandle, 'cc @[vercel:user:julian+claude]'])
     expect(await texts(ada, 'grace@acme.com')).toEqual(['ask @[Grace@acme.com]'])
     // Me is my handle and my ID.

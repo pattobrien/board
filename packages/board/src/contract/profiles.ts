@@ -113,6 +113,14 @@ export function underPrefix(actor: string): string | null {
  */
 export const leads = (prefix: string, actor: string): boolean => actor.startsWith(prefix) && (prefix.endsWith('+') || !actor.slice(prefix.length).includes(':'))
 
+/**
+ * A name in a filter (`--by`, `--mentions`, `--for`), read as a channel is: `julian/claude` is that
+ * actor alone, and with a trailing `/` (`julian/claude/`), it and everyone under it.
+ */
+export function nameOrUnder(value: string): { name: string; under: boolean } {
+  return value.length > 1 && value.endsWith('/') ? { name: value.slice(0, -1), under: true } : { name: value, under: false }
+}
+
 /** Whether `actor` is `above`, or under it at any depth. */
 export function isOrUnder(above: string, actor: string): boolean {
   if (actor === above) return true

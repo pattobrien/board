@@ -97,6 +97,7 @@ describe("vercel()'s tasks", () => {
       'holds a task for a person, by its owner or its claim, and gives it back when unblocked': 'passed',
       'keeps a task assigned to a profile for that actor alone': 'passed',
       'takes a task for a profile under another, which claims it as itself, as the profile above it may': 'passed',
+      'lists the tasks for an actor alone, and with a trailing / those for the profiles under it too': 'passed',
       // This run sends no headers of its own: the kit's run with them, in backend-vercel.test.ts, checks it.
       'lets a profile change only the tasks it made, and its principal all of them': "skipped: this run can't call the board with headers of its own",
       // This run sends no x-board-can: the kit's run with headers, in backend-vercel.test.ts, checks it.
@@ -1089,7 +1090,7 @@ describe("vercel()'s tasks", () => {
     expect((await julian.tasks.list({ channel: 'nowhere' })).tasks).toEqual([])
   })
 
-  it("lists what's for an agent with what's for the profiles under it, by its ID or its handle, and what's for one of those alone by its handle in full", async () => {
+  it("lists what's for an agent alone, by its ID or its handle, and with a trailing / what's for the profiles under it too", async () => {
     const api = fakeMessageboard()
     const julian = handleOn(api)
     // A profile is someone once it writes, and so is the one above it.
@@ -1099,8 +1100,14 @@ describe("vercel()'s tasks", () => {
     await julian.tasks.create('queue', { text: 'for an agent whose name only starts like it', for: `${JULIAN}+fixers` })
     await julian.tasks.create('queue', { text: 'for anyone' })
     const ids = async (who: string) => (await julian.tasks.list({ channel: 'queue', for: who })).tasks.map((task) => task.message.id)
-    for (const agent of [`${JULIAN}+fixer`, 'julian/fixer']) expect(await ids(agent), agent).toEqual([agents.id, sessions.id])
-    for (const session of [`${JULIAN}+fixer/1`, 'julian/fixer/1']) expect(await ids(session), session).toEqual([sessions.id])
+    for (const agent of [`${JULIAN}+fixer`, 'julian/fixer']) {
+      expect(await ids(agent), agent).toEqual([agents.id])
+      expect(await ids(`${agent}/`), agent).toEqual([agents.id, sessions.id])
+      expect(await ids(`${agent}/1`), agent).toEqual([sessions.id])
+    }
+    // Under him are his agents and their sessions, and nothing is for him.
+    expect(await ids(JULIAN)).toEqual([])
+    expect((await ids(`${JULIAN}/`)).length).toBe(3)
   })
 
   it("claims the next ready task there: another owner's only when from names them by ID, under a prefix, as far as the API looks", async () => {

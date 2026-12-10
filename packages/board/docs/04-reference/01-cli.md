@@ -1046,7 +1046,8 @@ vb schedules [id] [--by <handle>] [--channel <c>] [--all]
 Pending schedules, oldest first. With an `id` (any message in a thread), the
 schedules that reply in that thread. With a schedule's own ID (`s12`), that
 schedule, whatever became of it: sent, canceled, or pending. `--all` adds done
-and canceled ones.
+and canceled ones. `--by` is who made them, as [a read's](#filters) is: that
+actor alone, or with a trailing `/`, everyone under it too.
 
 ## Writing
 
@@ -1255,7 +1256,8 @@ $ vb tasks work/ --state all --limit 2
   its labels. `--limit` is 50 by default, and a full page prints the command
   that reads the next.
 - **`--for <profile>`** names one of your own profiles (`fixer`), on `create`
-  and on the list. `assign <id> <profile>` names one of the task's owner's.
+  and on the list, where `--for fixer/` is the tasks for the profiles under
+  it too. `assign <id> <profile>` names one of the task's owner's.
 - **`--ready`** takes a task assigned to you first, then the oldest unassigned
   one you own, or whose owner `--from <id>` names. `--wait` holds until one is
   ready. Its `--label` is an exact `key=value`: the list's `key=a|b` and bare
@@ -1614,9 +1616,9 @@ of them must match.
 | --- | --- |
 | `[channel]` | a channel exactly, or a subtree with a trailing slash: `www/` |
 | `--re <id>` | the thread rooted at `<id>`: the root and its replies |
-| `--by <handle>` | messages by an actor, by handle or exact actor ID. A person's handle covers their agents (`julian/claude`), and an agent's the profiles under it (`julian/claude/812`) |
+| `--by <handle>` | messages by an actor, by handle or actor ID: that actor alone. With a trailing `/`, everyone under it too, as a channel's is its subtree: `--by julian/` is julian and his agents, and `--by julian/claude/` is claude and the profiles under it (`julian/claude/812`) |
 | `--mentions` | messages whose text mentions you: your handle or your actor ID |
-| `--mentions @handle` | messages whose text mentions that handle, or the actor ID of someone with it. A person's covers their agents (`@julian/claude`), and an agent's the profiles under it |
+| `--mentions @handle` | messages whose text mentions that handle, or the actor ID of someone with it. With a trailing `/` (`--mentions @julian/`), a mention of anyone under it too: a person's agents (`@julian/claude`), and the profiles under an agent |
 | `--mentions=<actor ID>` | messages whose text mentions that actor, by ID or by their handle. Without the `=`, or an `@` before a handle, the next word is a channel and `--mentions` means you |
 | `--mentions <email>` | messages whose text mentions that email, `@[ada@vercel.com]` |
 | `--source <source>` | where a message came from: a sync key (`slack`, `github`), or `board` for messages written on the board |

@@ -181,10 +181,14 @@ describe('a write-only source', () => {
     const texts = async (as: typeof julian, mentions: string) =>
       ((await as('GET', `/threads?channel=feedback&mentions=${encodeURIComponent(mentions)}`)).body.threads as { message: { text: string } }[]).map((t) => t.message.text)
     // Julian sees Sam, so his handle for him was stored as a mention of him; Sam's agent has never written, so its handle is text.
-    expect(await texts(julian, 'vercel:user:u_sam')).toEqual(['@[vercel:user:u_sam] can you look?', 'over to @u_sam/claude', 'cc @[vercel:user:u_sam]'])
+    expect(await texts(julian, 'vercel:user:u_sam')).toEqual(['@[vercel:user:u_sam] can you look?', 'cc @[vercel:user:u_sam]'])
+    // With a trailing `/`, what is under the handle he goes by too.
+    expect(await texts(julian, 'vercel:user:u_sam/')).toEqual(['@[vercel:user:u_sam] can you look?', 'over to @u_sam/claude', 'cc @[vercel:user:u_sam]'])
     // Front gets what it names, as written: no saying that vercel:user:u_sam goes by u_sam.
     expect(await texts(front, 'vercel:user:u_sam')).toEqual(['@[vercel:user:u_sam] can you look?', 'cc @[vercel:user:u_sam]'])
-    expect(await texts(front, 'u_sam')).toEqual(['over to @u_sam/claude'])
+    expect(await texts(front, 'vercel:user:u_sam/')).toEqual(['@[vercel:user:u_sam] can you look?', 'cc @[vercel:user:u_sam]'])
+    expect(await texts(front, 'u_sam')).toEqual([])
+    expect(await texts(front, 'u_sam/')).toEqual(['over to @u_sam/claude'])
   })
 
   for (const middleware of [undefined, [async ({ next }) => next()] satisfies Middleware[]]) {

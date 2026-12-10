@@ -2668,7 +2668,7 @@ function fakeBoard(shared: Shared, boardId: string) {
   const SEARCH_LABEL =
     'Search `label` is `key` or `key=value`: a key is 1 to 64 lowercase letters, numbers, `.`, `_`, and `-`, starting with a letter or number; a value is 1 to 256 bytes without control characters.'
   const SEARCH_LABELS = 'Search `labels` is 1 to 5 of `{ key, values? }`, each with 1 to 10 values.'
-  const SEARCH_BY = 'Search `by` names 1 to 50 `actors`, `principals`, or both.'
+  const SEARCH_BY = 'Search `by` names 1 to 50 `actors`, `principals`, or `under`.'
   const SEARCH_SOURCES = 'Search `sources` is 1 to 10 of `board`, `<projectId>/<key>`, or `/<key>`.'
   const strings = (value: unknown, min: number, max: number, each: (s: string) => boolean) =>
     Array.isArray(value) && value.length >= min && value.length <= max && value.every((s) => typeof s === 'string' && each(s))
@@ -2704,7 +2704,7 @@ function fakeBoard(shared: Shared, boardId: string) {
       throw new Refused(400, 'invalid_request', SEARCH_MENTIONS)
     if (given !== undefined && !(Array.isArray(given) && given.length >= 1 && given.length <= 5 && given.every((entry) => entry !== null && typeof entry === 'object' && typeof entry.key === 'string' && Object.keys(entry).every((k) => k === 'key' || k === 'values') && (entry.values === undefined || strings(entry.values, 1, 10, () => true)))))
       throw new Refused(400, 'invalid_request', SEARCH_LABELS)
-    if (by !== undefined && !(by !== null && typeof by === 'object' && Object.keys(by).length > 0 && Object.keys(by).every((k) => (k === 'actors' || k === 'principals') && strings(by[k], 1, 50, (id) => id.length <= 300 && !/[\u0000-\u001f]/.test(id)))))
+    if (by !== undefined && !(by !== null && typeof by === 'object' && Object.keys(by).length > 0 && Object.keys(by).every((k) => (k === 'actors' || k === 'principals' || k === 'under') && strings(by[k], 1, 50, (id) => id.length <= 300 && !/[\u0000-\u001f]/.test(id)))))
       throw new Refused(400, 'invalid_request', SEARCH_BY)
     if (sources !== undefined && !strings(sources, 1, 10, (source) => /^(board|[A-Za-z0-9_-]{0,64}\/(?!vercel$)[A-Za-z0-9][A-Za-z0-9_.-]{0,63})$/.test(source))) throw new Refused(400, 'invalid_request', SEARCH_SOURCES)
     if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 50)) throw new Refused(400, 'invalid_request', 'A page holds 1 to 50 results.')
@@ -2732,7 +2732,7 @@ function fakeBoard(shared: Shared, boardId: string) {
       m.deletedAt === undefined &&
       !shared.unindexed.has(m.id) &&
       (byContent ? (text === undefined || matchesText(m.text, text)) && (mentions === undefined || mentionsIn(m.text, { terms: mentions.terms ?? [], prefixes: mentions.prefixes ?? [] })) : wears(m, threads.get(m.threadId)!)) &&
-      (by === undefined || by.actors?.includes(m.createdBy.id) || by.principals?.includes(m.createdBy.id.split('+')[0])) &&
+      (by === undefined || by.actors?.includes(m.createdBy.id) || by.principals?.includes(m.createdBy.id.split('+')[0]) || by.under?.some((above: string) => above !== m.createdBy.id && above.includes('+') && isOrUnder(above, m.createdBy.id))) &&
       (sources === undefined || sources.includes(sourceOf(m)))
     // What it reads: every message there that matches, newest first.
     const all = [...threads.values()]
@@ -2747,7 +2747,7 @@ function fakeBoard(shared: Shared, boardId: string) {
     const pageLimit = limit ?? 30
     const canonical = [...wanted].sort((a, b) => a.key.localeCompare(b.key)).map(({ key, values }) => [key, values ? [...values].sort() : null])
     const scope = createHash('sha256')
-      .update(JSON.stringify([boardId, text ?? null, canonical, mentions ? [[...(mentions.terms ?? [])].sort(), [...(mentions.prefixes ?? [])].sort()] : null, named?.id ?? null, tree ?? null, by ? [[...(by.actors ?? [])].sort(), [...(by.principals ?? [])].sort()] : null, sources ? [...sources].sort() : null, [...within].sort()]))
+      .update(JSON.stringify([boardId, text ?? null, canonical, mentions ? [[...(mentions.terms ?? [])].sort(), [...(mentions.prefixes ?? [])].sort()] : null, named?.id ?? null, tree ?? null, by ? [[...(by.actors ?? [])].sort(), [...(by.principals ?? [])].sort(), ...(by.under ? [[...by.under].sort()] : [])] : null, sources ? [...sources].sort() : null, [...within].sort()]))
       .digest('hex')
       .slice(0, 16)
     const cursorOf = (m: Message) => Buffer.from(JSON.stringify({ scope, at: m.createdAt, id: m.id })).toString('base64url')

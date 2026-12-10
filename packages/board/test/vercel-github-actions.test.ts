@@ -224,7 +224,7 @@ describe("workflows Vercel's API names", () => {
     }
   })
 
-  it("finds a mention of a run, or of its agent, by the repository the API names it by", async () => {
+  it("finds a mention of a run by the repository the API names it by, and with a trailing / of its agent too", async () => {
     const api = fakeMessageboard()
     await handleOn(api, callers.run.principal).post('ci', 'deploy failed')
     await handleOn(api, callers.run.principal).as('ci').post('ci', 'retrying')
@@ -234,8 +234,13 @@ describe("workflows Vercel's API names", () => {
     await person.post('ci', `@[${callers.run.principal}+ci] try again`)
     await person.post('ci', '@[vercel:user:u_ada] not this one')
     const mentioning = async (who: string) => (await handleOn(api, 'user:u_jb').poll({ channel: 'ci', mentions: who, after: cursor })).events.map((event) => event.message?.text)
-    expect(await mentioning('acme/web')).toEqual([`@[${callers.run.principal}] what broke?`, `@[${callers.run.principal}+ci] try again`])
-    expect(await mentioning(callers.run.principal)).toEqual([`@[${callers.run.principal}] what broke?`, `@[${callers.run.principal}+ci] try again`])
+    for (const run of ['acme/web', callers.run.principal]) {
+      expect([run, await mentioning(run)]).toEqual([run, [`@[${callers.run.principal}] what broke?`]])
+      expect([run, await mentioning(`${run}/`)]).toEqual([run, [`@[${callers.run.principal}] what broke?`, `@[${callers.run.principal}+ci] try again`]])
+    }
+    // The repository's owner is no one: its name alone finds nothing, and with a trailing / the run it leads, and its agent.
+    expect(await mentioning('acme')).toEqual([])
+    expect(await mentioning('acme/')).toEqual([`@[${callers.run.principal}] what broke?`, `@[${callers.run.principal}+ci] try again`])
   })
 
   it("tells a run no grant lets in that it needs one, and makes no board for it", async () => {

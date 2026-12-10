@@ -746,11 +746,13 @@ describe('cli', () => {
       const { stdout } = await vb(['read', 'authors', ...args, '--json'])
       return (JSON.parse(stdout) as { threads: { message: { text: string } }[] }).threads.map((thread) => thread.message.text)
     }
-    // A person is everyone they are, their agents included (#113).
-    expect(await texts(['--by', 'u_julian'])).toEqual(['from julian', 'from claude'])
-    expect(await texts(['--by', '@u_julian'])).toEqual(['from julian', 'from claude'])
+    // A name is that actor alone, and with a trailing `/`, everyone under it: a person's agents.
+    expect(await texts(['--by', 'u_julian'])).toEqual(['from julian'])
+    expect(await texts(['--by', '@u_julian'])).toEqual(['from julian'])
+    expect(await texts(['--by', 'u_julian/'])).toEqual(['from julian', 'from claude'])
+    expect(await texts(['--by', '@u_julian/'])).toEqual(['from julian', 'from claude'])
     expect(await texts(['--by', '@u_julian/claude'])).toEqual(['from claude'])
-    // `me` is the one who runs it and nobody else: not a person's agents, as their handle covers.
+    // `me` is the one who runs it and nobody else.
     expect(await texts(['--by', 'me'])).toEqual(['from julian'])
     expect(await texts(['--by', 'me', '--as', 'claude'])).toEqual(['from claude'])
     // Across every channel too: claude's threads, and none of julian's own.

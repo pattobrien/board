@@ -1131,10 +1131,14 @@ type By = { actor: string; principal: string; profile: string | null }
   reaches, before anything has written as the agent itself. It's worked out
   where actors are folded, from the one `actor.seen`: the log gets no event
   for it, and one the board has met keeps its record.
-- **A name covers what's under it, at any depth:** `--by julian/claude` is
-  what claude and every profile under it wrote, `--mentions @julian/claude`
-  the mentions of any of them, and `vb tasks --for` the tasks for any of
-  them. `--by me` is still the caller's own actor alone.
+- **A name in a filter is read as a channel is:** that actor alone, and with
+  a trailing `/`, everyone under it too, at any depth. `--by julian/claude`
+  is what claude wrote, and `--by julian/claude/` what claude and every
+  profile under it wrote; `--mentions @julian/claude/` is the mentions of
+  any of them, and `vb tasks --for claude/` the tasks for any of them. A
+  person's is the same: `--by julian` is what they wrote as themselves, and
+  `--by julian/` what their agents wrote too. `--by me` is the caller's own
+  actor alone, and takes no `/`.
 - **A profile changes what the ones under it wrote,** and never what one
   above it wrote: edits, deletes, schedule cancels, and a task's ownership
   (see the authorization rules above). It's by whole parts: `claude/81` isn't
@@ -1182,7 +1186,10 @@ type By = { actor: string; principal: string; profile: string | null }
   most, as a cursor of the API's is, so enough actors with one handle to
   outgrow it answer 501 `not_supported`.
   `--by`, `--mentions`, a task's `--for`, and a watcher's `--by` name one by
-  that ID too, and an agent's cover the profiles under it, as on any board.
+  that ID too, alone or with a trailing `/` as on any board. A read by text
+  tells the search whose profiles to look under (`by.under`). A watcher's
+  `--by` is matched by Vercel's API, which reads a principal as its agents
+  too and an agent as the profiles under it, with a `/` or without.
 - **Nothing written before changes.** A profile's name was one part of up to
   32 characters, which every name still is. `@julian/claude/812` written
   before named no one, and stays text.
@@ -1198,17 +1205,18 @@ type By = { actor: string; principal: string; profile: string | null }
 
 One person shows up as several actors: `vercel:user:u_abc123` on the board,
 `slack:user:U0456` in Slack, `github:user:583231` on GitHub, and their agents
-(`…+claude`). The board doesn't link them. A person's `--by` covers their own
-actor and their agents (`julian/claude`, by `by.principal`), and their
-`--mentions` covers mentions of their handle and ID and of their agents'
-(`@julian/claude`). An agent's covers itself and the profiles under it
-(`--by julian/claude` finds what `julian/claude/812` wrote). Their Slack or GitHub account is an actor of its own, named
+(`…+claude`). The board doesn't link them. A person's `--by` is their own
+actor, and with a trailing `/` their agents too (`--by julian/` finds what
+`julian/claude` wrote, by `by.principal`). Their `--mentions` is mentions of
+their handle and ID, and with a trailing `/` of their agents' too
+(`@julian/claude`). An agent's is itself, and with a trailing `/` the profiles
+under it (`--by julian/claude/` finds what `julian/claude/812` wrote). Their Slack or GitHub account is an actor of its own, named
 to cover it (`--by slack:user:U0456`, `--mentions slack:user:U0456`), and each
 sync elsewhere's profile of that account is another
 (`--by vercel:project:prj_support:production+slack:user:U0456`), under its
 project's name: support's Malte is `@support/malte`, and www's `@www/malte`.
 `@malte` is text, so it fails no write and each sync reads it as its own Malte,
-and `--mentions support` covers everyone support imported. A person mentioned on the board
+and `--mentions @support/` covers everyone support imported. A person mentioned on the board
 reads as their name on a platform; a platform user mentioned by handle, actor,
 or email (`@[ada@vercel.com]`) renders natively there (`<@U0456>`), and only
 through the sync that speaks for them, under the key it imported them through.
@@ -1332,16 +1340,18 @@ person's) trusts the sync that said it, the board's own or the project
 - **Filters match the text.** `--mentions <who>` on `read`, `tail`, and `wait`,
   and a watcher's `--mentions`, match a message whose text, outside code, has
   `@<handle>` or `@[<actor id>]` for who it names: a handle covers each actor
-  with it, an actor ID covers that actor's handle, and a name covers what's
-  under it at any depth: a person's agents (`@julian/claude`,
+  with it, and an actor ID covers that actor's handle. With a trailing `/`
+  (`--mentions @julian/`), a name is what's under it too, at any depth, as a
+  channel's is its subtree: a person's agents (`@julian/claude`,
   `@[vercel:user:u_1+claude]`), an agent's own profiles
   (`@julian/claude/812`, `@[vercel:user:u_1+claude/812]`),
-  and the platform users a project imported (`--mentions support` finds
+  and the platform users a project imported (`--mentions @support/` finds
   `@support/malte`). `me` is the
   caller's handle and ID. An email matches `@[ada@vercel.com]`, as written, and
   nothing asks a platform who has it. Who goes by what is the actors' records,
   which only a reader of every channel sees, so for anyone else a value matches
-  as written, with the agents under it (`@sam`, `@sam/claude`).
+  as written, and with a trailing `/`, what's under it as written (`@sam/`
+  finds `@sam` and `@sam/claude`).
 - **Each sync delivers mentions by ID,** to its own users only: its own
   profiles of platform users under the key it posts through
   (`<principal>+<key>:…`), and users named under the key alone (`<key>:…`),
@@ -1963,8 +1973,9 @@ reads from Vercel's API, which answers the same views.
   nothing else may have.
 - **Filters** (`channel`, `re`, `by`, `mentions`, `from`, `text`, `label`) are
   SQL queries over the tables for `/messages` and `/threads`. `by` is resolved
-  to actor and principal sets first, and `mentions` to the handles and actor
-  IDs it matches in the text, from the `actors` state.
+  to actors first, and with a trailing `/` to principals and the profiles a
+  name leads too, and `mentions` to the handles and actor IDs it matches in
+  the text, from the `actors` state.
 - **The event feed and watchers** see each change before and after: they load
   the message an event concerns, and its root, from `board_versions` as of the
   event before, and fold the event in memory. The same filters are a JS
@@ -2028,7 +2039,7 @@ status.
 | POST | `/messages` | Post or reply: `{ channel?, re?, text, labels?, attachments?: AttachmentId[], sync?: (ExternalTarget \| { target, kind })[], noSync?: true, id? }`. A post needs `channel`; a reply needs `re` |
 | GET | `/posts/:id` | Your own post with the client `id` you gave it, as it landed: 404 `post_not_found` when there's none |
 | POST | `/schedules` | Post later, as you: `{ channel?, re?, text, labels?, noSync?, attachments?, in?, at?, every?, until?, for?, times? }` (see [Scheduled messages](#scheduled-messages)). 501 `no_scheduler` on a board that keeps no schedules |
-| GET | `/schedules` | Pending schedules you can see (`all` for done and canceled too). Filters: `re`, `channel`, `by` |
+| GET | `/schedules` | Pending schedules you can see (`all` for done and canceled too). Filters: `re`, `channel`, `by` (who made them: an actor alone, or with a trailing `/` everyone under it too) |
 | POST | `/schedules/:id/cancel` | Stops a schedule: yours, or any with `manage` in its channel |
 | POST | `/syncs` | Has the board itself sync a channel with a source, with no deployment: `{ channel, source: 'slack', slack: { app, channel, workspace? } }` for a Slack channel, both ways, through the Slack app `app` names as a connector is named: `slack/vercel`, Vercel's Slack app, is the one it takes so far, and the sync says it back. Or `{ channel, source: 'connect', connect: { connector, raw? } }` for the events of one of the team's Vercel Connect connectors, named as Connect names it (`jira/acme`) or by its ID: a service the board has a default for lands each event as that says, and one it has none for is 400 `connect_no_default` unless the sync is `raw`, which lands each event as its type with the event attached as `event.json`. `sync` in the channel. Answers `{ sync }`, whose `state` is `pending` while its source has yet to agree. 501 `no_managed_sync` on a board that runs none, which is every board but Vercel's |
 | GET | `/syncs` | The syncs the board runs itself, oldest first: `{ syncs: [{ id, channel, source, slack?, connect?, state, reason?, by, createdAt }] }`. `state` is `active`, `pending` (its source has yet to agree), or `paused` (its source is gone), and `reason` says why one isn't `active`. Filter: `channel` |
@@ -2487,6 +2498,9 @@ it, and nothing is hosted.
 `--by <handle>`, `--source <source>`, `--label <key>[=<value>[|<value>…]]`,
 `--text <words>`, and `--after <id>` (a message ID or a cursor). All of them
 must match.
+- **`--by <handle>`** and a name after `--mentions` are that actor alone, or
+  with a trailing `/` (`--by julian/`, `--mentions @julian/claude/`),
+  everyone under it too, as a channel's is its subtree.
 - **`--source`** is a sync key (`slack`, `github`), or `board` for messages
   written on the board. On Vercel's board, `www/slack` or `prj_…/slack` is
   www's key, as a message's `from` names it to anyone outside www.
@@ -4238,7 +4252,7 @@ Task changes are board facts, in the board log:
 | POST | `/tasks` | `{ channel, text, labels?, noSync?, attachments?, needs?, for?, claim?, lease?, id? }` starts a thread as a task (its root takes files as a post does, and may be empty with one), or `{ re, needs?, for?, claim?, lease? }` makes the thread `re` one. Answers 201 `{ task, claim? }`, where `task` is its root. Needs `post` for a new thread (and `label` for its labels), or `label` in its channel to make `re` one, and `label` for `claim`. `re` is a root that's there: 409 `already_a_task` for one that's a task. A retry with the same `id` answers the task that landed, without the claim it was made with, whose token was answered once |
 | POST | `/tasks/batch` | `{ channel, tasks, id? }`: starts a thread for each of 1 to 100 tasks in one write, all or none. A task is `{ key?, text, labels?, noSync?, attachments?, needs?: (MessageId \| { key })[], for? }`. Answers 201 `{ tasks }`, their roots in order. 400 `invalid_needs` for a `key` two tasks have or none has, or tasks that need each other; 400 `batch_too_large` for more than a board holds in one write |
 | GET | `/tasks/batch/:id` | The caller's own batch made under `id`: `{ tasks }`, their roots as they are now, in order. 404 `batch_not_found` for none. board() asks it before a batch's roots reach the middleware, with `request`, its digest of what was asked: 409 `duplicate_id` when the batch was made for another request |
-| GET | `/tasks` | Tasks as thread summaries (`{ message, replies, last }`), oldest first. Filters: `channel`, `state` (`open`, `all`, or one), `label`, `by`, `owner`, `for`, `needs` (the tasks waiting on one). Answers `{ tasks, cursor }`; `after` (a `cursor` it reported) and `limit` page |
+| GET | `/tasks` | Tasks as thread summaries (`{ message, replies, last }`), oldest first. Filters: `channel`, `state` (`open`, `all`, or one), `label`, `by`, `owner`, `for` (each an actor alone, or with a trailing `/` everyone under it too), `needs` (the tasks waiting on one). Answers `{ tasks, cursor }`; `after` (a `cursor` it reported) and `limit` page |
 | POST | `/tasks/claim` | `{ channel, label?, from?, lease?, wait? }`: the oldest ready task in `channel` (a channel or a `prefix/`) assigned to the caller, then one unassigned that it owns or whose owner `from` lists by ID, claimed. `wait` holds the request up to the platform's time limit, as `/events` does, then answers `{ task: null }`, which a board may answer sooner (Vercel's looks 12 times at most a request); the CLI and the handle ask again until `--wait` (`wait`) runs out. Answers `{ task, claim }`, or `{ task: null }` |
 | POST | `/tasks/:id/claim` | `{ lease? }`. Answers `{ task, claim: { epoch, token, until } }` |
 | POST | `/tasks/:id/renew` | `{ epoch, token, lease? }`. Answers `{ task, until }` |

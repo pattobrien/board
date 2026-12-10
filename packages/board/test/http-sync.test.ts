@@ -589,7 +589,7 @@ describe("an imported platform user's handle", () => {
     expect(message.author?.handle).toBe(`support/${'a'.repeat(120)}`)
   })
 
-  it("is what mention filters find, and a project's name covers everyone it imported", async () => {
+  it("is what mention filters find, and a project's name with a trailing / is everyone it imported too", async () => {
     const team = testBoard()
     const support = caller(team.fetch, await deploymentToken('support', 'prj_support', 'production'))
     expect((await support('POST', '/watchers', { watch: {}, sync: [{ key: 'slack-eu', platform: 'slack' }] })).status).toBe(200)
@@ -603,7 +603,9 @@ describe("an imported platform user's handle", () => {
     // A handle one actor has in full was stored as a mention of them: support's Malte, and support itself. `@malte` alone is no one's.
     const mentioned = '@[vercel:project:prj_support:production+slack-eu:user:U_MALTE]'
     expect(await texts('support/malte')).toEqual([`${mentioned} can you look?`, `cc ${mentioned}`])
-    expect(await texts('support')).toEqual([`${mentioned} can you look?`, `cc ${mentioned}`, 'thanks @[vercel:project:prj_support:production]'])
+    // A project's name is the project alone, and with a trailing `/`, everyone under it.
+    expect(await texts('support')).toEqual(['thanks @[vercel:project:prj_support:production]'])
+    expect(await texts('support/')).toEqual([`${mentioned} can you look?`, `cc ${mentioned}`, 'thanks @[vercel:project:prj_support:production]'])
   })
 })
 

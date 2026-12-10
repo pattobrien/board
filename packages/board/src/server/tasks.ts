@@ -7,11 +7,11 @@ import type { BoardEvent } from '../contract/events.ts'
 import { foldMessages, type Message, type MessagesState, type Task } from '../contract/folds.ts'
 import { actorsReducer, channelsReducer } from '../contract/reducers.ts'
 import { OPEN_TASK_STATES, TASK_BATCH_MAX, TASK_KEY_MAX, TASK_LABEL, TASK_NEEDS_MAX, TASK_NOTE_MAX, TaskHoldKind, type TaskState } from '../contract/schemas.ts'
-import { actorParts, isOrUnder, isProfileName, leads, underPrefix } from '../contract/profiles.ts'
+import { isOrUnder, isProfileName, leads, nameOrUnder, underPrefix } from '../contract/profiles.ts'
 import { batchPlan, type BatchNeed } from '../contract/task-batch.ts'
 import { authorize, type Access, type Permission } from './access.ts'
 import { badRequest, batchTooLarge, forbidden, HttpError, notFound } from './errors.ts'
-import { coversActor, indexOf, ref, toMessageFilter, view, whoIs } from './feed.ts'
+import { indexOf, ref, toMessageFilter, view, whoIs } from './feed.ts'
 import type { MessageFilter, ThreadSummary } from '../store/types.ts'
 import { appendFrom, authorizeMessage, movedOn, ownedBy, seenFor, untilApplied, type Along, type AlongEach, type Events, type Identity, type WriteContext } from './writes.ts'
 
@@ -423,15 +423,15 @@ export function createTasks(options: { store?: A2Store | undefined; scheduler?: 
   }
 
   /**
-   * Who a handle or an ID names, itself included: an owner or an assignee the board has yet to see
-   * write is still found by its ID. An agent names the profiles under it too.
+   * Who a handle or an ID names, read as a channel is: that actor alone, or with a trailing `/`,
+   * it and everyone under it. An owner or an assignee the board has yet to see write is still
+   * found by its ID, and so is what's under it.
    */
   async function named(value: string): Promise<(id: string) => boolean> {
-    const who = whoIs(value, (await writes().session.state(actorsReducer)).state)
-    const ids = new Set([value, ...who.actors, ...who.principals])
-    // An agent the board has yet to see write still names what's for the profiles under it, by its ID.
-    const under = isId(value) && actorParts(value).profile !== null ? underPrefix(value) : null
-    return (id) => ids.has(id) || coversActor(who, id) || (under !== null && leads(under, id))
+    const { name, under } = nameOrUnder(value)
+    const ids = new Set([name, ...whoIs(name, (await writes().session.state(actorsReducer)).state).actors])
+    const prefixes = under ? [...ids].flatMap((id) => (isId(id) ? (underPrefix(id) ?? []) : [])) : []
+    return (id) => ids.has(id) || prefixes.some((prefix) => leads(prefix, id))
   }
 
   /**

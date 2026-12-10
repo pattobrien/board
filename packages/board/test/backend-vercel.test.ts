@@ -100,7 +100,7 @@ describe('vercel()', () => {
       'search: finds threads by text with who wrote it, where it came from, and several labels, on the message that holds it': 'passed',
       'search: finds threads by text in one thread, and under a pattern': 'passed',
       'search: lists each thread once across the pages of a read by text, by its newest match': 'passed',
-      'search: finds threads by a mention in any message of theirs, a name covering what is under it, with and without text': 'passed',
+      'search: finds threads by a mention in any message of theirs, a name alone or with a trailing / what is under it, with and without text': 'passed',
       'search: finds threads by text active after a message, oldest first, by any message of theirs': 'passed',
       // This fake reads no board's feed, which a read under a pattern after a cursor follows.
       'search: finds threads by text active after a message under a pattern and in every channel, oldest first, and reads on from the cursor': 'skipped',
@@ -130,9 +130,11 @@ describe('vercel()', () => {
       'core: creates a channel only once: one a post made is there already': 'passed',
       'core: answers 404 for an ID that names nothing': 'passed',
       'core: stores a handle one actor has as a mention of them, and keeps one no one has as typed': 'passed',
-      'core: finds a mention of an agent the board does not know under your actor ID by your handle, in a wait': 'passed',
+      'core: finds a mention of an agent the board does not know under your actor ID by your handle with a trailing /, and not by your handle alone, in a wait': 'passed',
+      'core: finds in the feed by an actor what it wrote alone, and with a trailing / what the profiles under it wrote too': 'passed',
+      'search: finds threads by text by an actor alone, and with a trailing / by the profiles under it too': 'passed',
       'core: finds your handle left as typed by your actor ID, in a wait': 'passed',
-      'search: finds threads by a mention of an agent the board does not know under your actor ID by your handle': 'passed',
+      'search: finds threads by a mention of an agent the board does not know under your actor ID by your handle with a trailing /, and not by your handle alone': 'passed',
       'search: finds threads by your handle left as typed, by your actor ID': 'passed',
       'core: answers 400 for a request that does not validate': 'passed',
       'schedules: schedules a reply, lists it, and cancels it': 'passed',
@@ -156,6 +158,7 @@ describe('vercel()', () => {
       'tasks: holds a task for a person, by its owner or its claim, and gives it back when unblocked': 'passed',
       'tasks: keeps a task assigned to a profile for that actor alone': 'passed',
       'tasks: takes a task for a profile under another, which claims it as itself, as the profile above it may': 'passed',
+      'tasks: lists the tasks for an actor alone, and with a trailing / those for the profiles under it too': 'passed',
       'tasks: lets a profile change only the tasks it made, and its principal all of them': 'passed',
       'tasks: takes label in its channel to claim a task: a caller narrowed to reading and posting claims none': 'passed',
       "tasks: takes read in a prerequisite's channel to wait for it: a caller narrowed out of it makes no task that needs it": 'passed',
@@ -436,7 +439,7 @@ describe('vercel()', () => {
     }
   })
 
-  it('follows the feed and lists schedules by a handle as the board shows it, a person covering their agents', async () => {
+  it('follows the feed and lists schedules by a handle as the board shows it, a person alone or with a trailing / their agents too', async () => {
     const api = fakeMessageboard()
     const julian = handleOn(api)
     const ada = handleOn(api, 'user:u_ada')
@@ -448,7 +451,8 @@ describe('vercel()', () => {
     await ada.schedule({ re: root.id }, { text: 'hers later', in: '1h' })
     const posted = (events: { type: string; message?: { id: string } }[]) => events.filter((event) => event.type === 'message.posted').map((event) => event.message?.id)
     const ids = async (by: string) => posted((await ada.poll({ channel: 'dev', by, after: start })).events)
-    expect(await ids('julian')).toEqual([root.id, claude.id])
+    expect(await ids('julian')).toEqual([root.id])
+    expect(await ids('julian/')).toEqual([root.id, claude.id])
     expect(await ids('julian/claude')).toEqual([claude.id])
     expect(await ids('Ada')).toEqual([hers.id])
     expect(await ids('nobody')).toEqual([])
@@ -456,7 +460,7 @@ describe('vercel()', () => {
     expect((await ada.schedules({ by: 'julian/claude' })).map((s) => s.id)).toEqual([scheduled.id])
   })
 
-  it("follows the feed and lists schedules by an agent with the profiles under it, named by its handle, its ID, or its profile's name, and by one of those alone by its handle in full", async () => {
+  it("follows the feed and lists schedules by an agent alone, named by its handle, its ID, or its profile's name, and with a trailing / by the profiles under it too", async () => {
     const api = fakeMessageboard()
     const julian = handleOn(api)
     const ada = handleOn(api, 'user:u_ada')
@@ -469,18 +473,28 @@ describe('vercel()', () => {
     const claudette = await julian.as('claudette').reply(root.id, { text: 'from claudette' })
     const hers = await ada.as('claude/7').reply(root.id, { text: "from a session of ada's" })
     const ids = async (by: string) => (await ada.poll({ channel: 'dev', by, after: start })).events.filter((event) => event.type === 'message.posted').map((event) => event.message?.id)
-    for (const agent of ['julian/claude', 'vercel:user:u_jb+claude']) expect(await ids(agent), agent).toEqual([claude.id, session.id, another.id])
-    for (const one of ['julian/claude/812', 'vercel:user:u_jb+claude/812']) expect(await ids(one), one).toEqual([session.id])
+    for (const agent of ['julian/claude', 'vercel:user:u_jb+claude']) {
+      expect(await ids(agent), agent).toEqual([claude.id])
+      expect(await ids(`${agent}/`), agent).toEqual([claude.id, session.id, another.id])
+      expect(await ids(`${agent}/812`), agent).toEqual([session.id])
+      // Nothing is under a session.
+      expect(await ids(`${agent}/812/`), agent).toEqual([session.id])
+    }
     // A profile's name is that agent of anyone's.
-    expect(await ids('claude')).toEqual([claude.id, session.id, another.id, hers.id])
+    expect(await ids('claude')).toEqual([claude.id])
+    expect(await ids('claude/')).toEqual([claude.id, session.id, another.id, hers.id])
     expect(await ids('claude/812')).toEqual([session.id])
-    expect(await ids('julian')).toEqual([root.id, claude.id, session.id, another.id, claudette.id])
+    expect(await ids('julian')).toEqual([root.id])
+    expect(await ids('julian/')).toEqual([root.id, claude.id, session.id, another.id, claudette.id])
     const later = await julian.as('claude').schedule({ re: root.id }, { text: 'later', in: '1h' })
     const sessions = await julian.as('claude/812').schedule({ re: root.id }, { text: 'later, from a session', in: '1h' })
     await julian.as('claudette').schedule({ re: root.id }, { text: 'not under claude', in: '1h' })
     const scheduled = async (by: string) => (await ada.schedules({ by })).map((schedule) => schedule.id).sort()
-    for (const agent of ['julian/claude', 'vercel:user:u_jb+claude']) expect(await scheduled(agent), agent).toEqual([later.id, sessions.id].sort())
-    for (const one of ['julian/claude/812', 'vercel:user:u_jb+claude/812']) expect(await scheduled(one), one).toEqual([sessions.id])
+    for (const agent of ['julian/claude', 'vercel:user:u_jb+claude']) {
+      expect(await scheduled(agent), agent).toEqual([later.id])
+      expect(await scheduled(`${agent}/`), agent).toEqual([later.id, sessions.id].sort())
+      expect(await scheduled(`${agent}/812`), agent).toEqual([sessions.id])
+    }
   })
 
   it("reads the names again at most once for a `--by` value nobody goes by, until they're read anyway", async () => {
@@ -645,7 +659,7 @@ describe('vercel()', () => {
     expect(today.again).toMatchObject({ listed: 1, byId: 30 })
   })
 
-  it('finds who a message mentions from its text, in the feed: you by your handle or ID, and anyone else by name with what is under it', async () => {
+  it('finds who a message mentions from its text, in the feed: you by your handle or ID, and anyone else by name, alone or with a trailing / what is under it', async () => {
     const api = fakeMessageboard()
     const julian = handleOn(api)
     const val = handleOn(api, 'user:u_val')
@@ -661,8 +675,9 @@ describe('vercel()', () => {
       (await as.poll({ channel: 'dev', mentions, after: start })).events.map((event) => event.message!.text.slice(0, 12)).sort()
     // The agent is found by its own handle and by its ID, and not where only its person is named.
     expect(await texts(claude, 'me')).toEqual([`@${me.handle}`.slice(0, 12), 'cc @[vercel:'].sort())
-    // The person's name finds them and their agents', as on any board.
-    expect(await texts(val, mine.handle)).toHaveLength(2)
+    // The person's name finds them alone, and with a trailing `/` their agents' too, as on any board.
+    expect(await texts(val, mine.handle)).toEqual(['@julian and '])
+    expect(await texts(val, `${mine.handle}/`)).toEqual(['@julian and ', '@julian/clau'])
     // A wait for a mention of you wakes on one.
     const waiting = claude.poll({ channel: 'dev', mentions: 'me', wait: 5 })
     await new Promise((resolve) => setTimeout(resolve, 100))
@@ -703,18 +718,20 @@ describe('vercel()', () => {
     const mentioning = async (mentions: string, channel: string | undefined = 'dev') =>
       (await board({ backend: vercel({ team: 'team_test', api: API, fetch }) }).poll({ ...(channel ? { channel } : {}), mentions, after: start })).events.map((event) => event.message?.text)
     const fresh = () => board({ backend: vercel({ team: 'team_test', api: API, fetch }) })
-    // By the handle as written, by the person it's under, and by its ID: the same message.
+    // By the handle as written, by the person it's under with a trailing `/`, and by its ID: the same message.
     expect(await mentioning('julian/claude')).toEqual([asking.text])
     // No mentioned actor is asked for by ID.
     expect(asked.flat().filter((id) => ['vercel:project:prj_pong:production+claude', 'vercel:user:u_ada', 'vercel:user:u_jb+claude', 'vercel:user:u_zed+claude'].includes(id))).toEqual([])
-    expect(await mentioning('julian')).toEqual([asking.text])
+    expect(await mentioning('julian/')).toEqual([asking.text])
+    expect(await mentioning('julian')).toEqual([])
     expect(await mentioning('vercel:user:u_jb+claude')).toEqual([asking.text])
     expect(await mentioning('ada', undefined)).toEqual(['and @[vercel:user:u_ada], can you?'])
     // A handle that settled to no one is still matched as written.
     expect(await mentioning('nobody-here')).toEqual(['@nobody-here, anyone?'])
-    // A project's agent by the API's handle for it, and by its project; neither it nor an ID the API names no one by is a bare `claude`.
+    // A project's agent by the API's handle for it, and by its project with a trailing `/`; neither it nor an ID the API names no one by is a bare `claude`.
     expect(await mentioning('pong/claude')).toEqual([pinging.text])
-    expect(await mentioning('pong')).toEqual([pinging.text])
+    expect(await mentioning('pong/')).toEqual([pinging.text])
+    expect(await mentioning('pong')).toEqual([])
     expect(await mentioning('claude')).toEqual([])
     // An ID asks for that actor alone, for the handle it goes by.
     asked.length = 0
@@ -727,7 +744,7 @@ describe('vercel()', () => {
     await val.post('dev', { text: '@julian/claude this one' })
     expect((await waiting).events.map((event) => event.message?.text)).toEqual(['@[vercel:user:u_jb+claude] this one'])
     // A name reads the actors list once a process: each poll above is a process of its own, and an ID reads none.
-    expect(lists).toHaveLength(8)
+    expect(lists).toHaveLength(10)
     const one = fresh()
     await one.poll({ channel: 'dev', mentions: 'julian', after: start })
     const read = lists.length
@@ -738,9 +755,9 @@ describe('vercel()', () => {
     await val.post('dev', { text: '@pong/claude again' })
     const later = fresh()
     failing = true
-    await expect(later.poll({ channel: 'dev', mentions: 'pong', after: cursor })).rejects.toMatchObject({ status: 500 })
+    await expect(later.poll({ channel: 'dev', mentions: 'pong/', after: cursor })).rejects.toMatchObject({ status: 500 })
     failing = false
-    expect((await later.poll({ channel: 'dev', mentions: 'pong', after: cursor })).events.map((event) => event.message?.text)).toEqual(['@[vercel:project:prj_pong:production+claude] again'])
+    expect((await later.poll({ channel: 'dev', mentions: 'pong/', after: cursor })).events.map((event) => event.message?.text)).toEqual(['@[vercel:project:prj_pong:production+claude] again'])
   }, 15_000)
 
   it('refuses to find threads by who wrote them or where they came from, without a request', async () => {
@@ -1129,24 +1146,35 @@ describe('vercel()', () => {
       }
       expect(await sent(team, { by: 'me' })).toEqual([[mine.id], expect.objectContaining({ by: { actors: ['vercel:user:u_jb'] } })])
       expect(await sent(team.as('claude'), { by: 'me' })).toEqual([[claude.id], expect.objectContaining({ by: { actors: ['vercel:user:u_jb+claude'] } })])
-      // A person's handle names them as an actor and as a principal: them, and their agents.
-      expect(await sent(team, { by: 'julian' })).toEqual([[mine.id, claude.id], expect.objectContaining({ by: { actors: ['vercel:user:u_jb'], principals: ['vercel:user:u_jb'] } })])
-      expect(await sent(team, { by: 'ada' })).toEqual([[hers.id], expect.objectContaining({ by: { actors: ['vercel:user:u_ada'], principals: ['vercel:user:u_ada'] } })])
+      // A person's handle names them as an actor, alone. With a trailing `/`, as a principal too: them, and their agents.
+      expect(await sent(team, { by: 'julian' })).toEqual([[mine.id], expect.objectContaining({ by: { actors: ['vercel:user:u_jb'] } })])
+      expect(await sent(team, { by: 'julian/' })).toEqual([[mine.id, claude.id], expect.objectContaining({ by: { actors: ['vercel:user:u_jb'], principals: ['vercel:user:u_jb'] } })])
+      expect(await sent(team, { by: 'ada' })).toEqual([[hers.id], expect.objectContaining({ by: { actors: ['vercel:user:u_ada'] } })])
       // A bare key is the caller's own project's, or an import that names none; another project's by its name.
       expect(await sent(pong, { from: 'slack' })).toEqual([[slack], expect.objectContaining({ sources: ['/slack', 'prj_pong/slack'] })])
       expect(await sent(team, { from: 'slack' })).toEqual([[], expect.objectContaining({ sources: ['/slack'] })])
       expect(await sent(team, { from: 'pong/slack' })).toEqual([[slack], expect.objectContaining({ sources: ['prj_pong/slack'] })])
       expect(await sent(team, { from: 'board' })).toEqual([[mine.id, claude.id, hers.id], expect.objectContaining({ sources: ['board'] })])
       // Someone no one goes by is the value as written, which no actor's ID is.
-      expect(await sent(team, { by: 'nobody' })).toEqual([[], expect.objectContaining({ by: { actors: ['nobody'], principals: ['nobody'] } })])
+      expect(await sent(team, { by: 'nobody' })).toEqual([[], expect.objectContaining({ by: { actors: ['nobody'] } })])
+      // An agent's handle names it alone. With a trailing `/`, as one to look under too: it, and the profiles under it.
+      const session = await team.as('claude/812').post('dev', { text: 'deploy from a session of claude' })
+      await team.as('claudette').post('dev', { text: 'deploy from claudette' })
+      for (const agent of ['julian/claude', 'vercel:user:u_jb+claude']) {
+        expect(await sent(team, { by: agent })).toEqual([[claude.id], expect.objectContaining({ by: { actors: ['vercel:user:u_jb+claude'] } })])
+        expect(await sent(team, { by: `${agent}/` })).toEqual([[claude.id, session.id], expect.objectContaining({ by: { actors: ['vercel:user:u_jb+claude'], under: ['vercel:user:u_jb+claude'] } })])
+      }
+      expect(await sent(team, { by: 'julian/claude/812' })).toEqual([[session.id], expect.objectContaining({ by: { actors: ['vercel:user:u_jb+claude/812'] } })])
     })
 
-    it("finds a person by their handle when only their agents have written, through their principal", async () => {
+    it("finds a person's agents by their handle with a trailing / when only their agents have written, through their principal", async () => {
       const api = fakeMessageboard()
       const team = handleOn(api)
       const fixed = await handleOn(api, 'user:u_ada').as('fixer').post('dev', { text: 'deploy fixed by the fixer' })
       await team.post('dev', { text: 'deploy failed' })
-      expect(ids(await team.threads({ channel: 'dev', text: 'deploy', by: 'ada' }))).toEqual([fixed.id])
+      expect(ids(await team.threads({ channel: 'dev', text: 'deploy', by: 'ada/' }))).toEqual([fixed.id])
+      // She wrote nothing herself.
+      expect(ids(await team.threads({ channel: 'dev', text: 'deploy', by: 'ada' }))).toEqual([])
     })
 
     it("sends a project's ID in --source as it is, and refuses a project name it can't find, offering the ID", async () => {
@@ -1313,7 +1341,7 @@ describe('vercel()', () => {
       await pause()
       const a = await team.post('dev/web', { text: '@julian/claude can you look?' })
       await team.post('ops', { text: 'no one' })
-      expect(ids(await team.threads({ mentions: 'julian', after: d.id }))).toEqual([a.id])
+      expect(ids(await team.threads({ mentions: 'julian/', after: d.id }))).toEqual([a.id])
     })
 
     it("goes on from a read's cursor in a new process, in a channel and in every channel, missing no thread and repeating none, and a wait goes on from it too", async () => {
@@ -1918,7 +1946,7 @@ describe('vercel()', () => {
       await team.post('dev', { text: 'build B failed' })
       await pause()
       await team.reply(a.id, { text: 'unrelated' })
-      expect(ids(await team.threads({ channel: 'dev', mentions: 'julian', after: a.id }))).toEqual([a.id])
+      expect(ids(await team.threads({ channel: 'dev', mentions: 'julian/', after: a.id }))).toEqual([a.id])
     })
 
     it('asks the search about the oldest threads first, 100 at a time, until limit match', async () => {
@@ -2201,14 +2229,14 @@ describe('vercel()', () => {
       await val.reply(a.id, { text: 'never mind' })
       const b = await val.post('dev/web', { text: '@julian/claude here too' })
       api.requests.length = 0
-      expect(ids(await team.threads({ channel: 'dev', mentions: 'julian' }))).toEqual([a.id])
-      expect(ids(await team.threads({ channel: 'dev/', mentions: 'julian' })).sort()).toEqual([a.id, b.id].sort())
-      expect(ids(await team.threads({ mentions: 'julian' })).sort()).toEqual([a.id, b.id].sort())
+      expect(ids(await team.threads({ channel: 'dev', mentions: 'julian/' }))).toEqual([a.id])
+      expect(ids(await team.threads({ channel: 'dev/', mentions: 'julian/' })).sort()).toEqual([a.id, b.id].sort())
+      expect(ids(await team.threads({ mentions: 'julian/' })).sort()).toEqual([a.id, b.id].sort())
       expect(searches(api)).toBe(3)
       expect(api.requests.filter((request) => /^GET .*\/threads$/.test(request))).toEqual([])
     })
 
-    it('sends a mention as the API\'s search takes it: you by ID and handle, a name with who goes by it and what is under it, an ID with what is under it and the handle it goes by', async () => {
+    it('sends a mention as the API\'s search takes it: you by ID and handle, a name with who goes by it, an ID with the handle it goes by, and with a trailing / what is under each', async () => {
       const api = fakeMessageboard()
       const bodies: Record<string, unknown>[] = []
       const plain = as(api, 'user:u_jb')
@@ -2227,8 +2255,12 @@ describe('vercel()', () => {
       expect(await sent('me')).toEqual({ terms: ['vercel:user:u_jb', 'julian'] })
       const julian = await sent('julian')
       expect(julian.terms).toEqual(expect.arrayContaining(['julian', 'vercel:user:u_jb']))
-      expect(julian.prefixes).toEqual(expect.arrayContaining(['julian/', 'vercel:user:u_jb+']))
-      expect(await sent('vercel:user:u_jb')).toEqual({ terms: ['vercel:user:u_jb', 'julian'], prefixes: ['vercel:user:u_jb+', 'julian/'] })
+      expect(julian).not.toHaveProperty('prefixes')
+      const under = await sent('julian/')
+      expect(under.terms).toEqual(julian.terms)
+      expect(under.prefixes).toEqual(expect.arrayContaining(['julian/', 'vercel:user:u_jb+']))
+      expect(await sent('vercel:user:u_jb')).toEqual({ terms: ['vercel:user:u_jb', 'julian'] })
+      expect(await sent('vercel:user:u_jb/')).toEqual({ terms: ['vercel:user:u_jb', 'julian'], prefixes: ['vercel:user:u_jb+', 'julian/'] })
     })
 
     it('finds threads by a mention with text, labels, an author and after a cursor', async () => {
@@ -2265,7 +2297,9 @@ describe('vercel()', () => {
       await team.post('dev', { text: 'hello' })
       api.requests.length = 0
       expect(ids(await team.threads({ channel: 'dev', mentions: '' }))).toEqual([])
-      await expect(team.threads({ channel: 'dev', mentions: 'a'.repeat(600) })).rejects.toMatchObject({ status: 501, message: expect.stringContaining('more than 600 characters') })
+      await expect(team.threads({ channel: 'dev', mentions: 'a'.repeat(601) })).rejects.toMatchObject({ status: 501, message: expect.stringContaining('more than 600 characters') })
+      // What is under a name is one character longer than it.
+      await expect(team.threads({ channel: 'dev', mentions: `${'a'.repeat(600)}/` })).rejects.toMatchObject({ status: 501, message: expect.stringContaining('more than 600 characters') })
       expect(searches(api)).toBe(0)
     })
 
@@ -2281,7 +2315,7 @@ describe('vercel()', () => {
       expect(searches(api)).toBe(0)
     })
 
-    it("matches a mention in a read, a tail and a wait by the same terms: an agent the API doesn't know, under a person it does", async () => {
+    it("matches a mention in a read, a tail and a wait by the same terms: an agent the API doesn't know, under a person it does, by the person with a trailing /", async () => {
       const api = fakeMessageboard({ inlineThreadMessages: true, inlineActors: true })
       await handleOn(api).as('claude').post('other', { text: 'hi' })
       const val = handleOn(api, 'user:u_val')
@@ -2295,12 +2329,15 @@ describe('vercel()', () => {
         expect(waited, mentions).toEqual(read)
         return read
       }
-      expect(await both('julian')).toEqual([ghost.id, asking.id].sort())
-      expect(await both('vercel:user:u_jb')).toEqual([ghost.id, asking.id].sort())
+      for (const person of ['julian', 'vercel:user:u_jb']) {
+        expect(await both(`${person}/`), person).toEqual([ghost.id, asking.id].sort())
+        // No one here mentions him alone.
+        expect(await both(person), person).toEqual([])
+      }
       expect(await both('julian/claude')).toEqual([asking.id])
     })
 
-    it('finds a mention of a profile under an agent by that agent, named by its handle or its ID, and by its own handle in full, in a read and a wait', async () => {
+    it('finds a mention of a profile under an agent by that agent with a trailing /, named by its handle or its ID, and by its own handle in full, in a read and a wait', async () => {
       const api = fakeMessageboard({ inlineThreadMessages: true, inlineActors: true })
       await handleOn(api).as('claude/812').post('other', { text: 'hi' })
       await handleOn(api).as('claudette').post('other', { text: 'hi' })
@@ -2318,7 +2355,11 @@ describe('vercel()', () => {
         expect(waited, mentions).toEqual(read)
         return read
       }
-      for (const named of ['julian/claude', 'vercel:user:u_jb+claude']) expect(await both(named), named).toEqual([session.id, another.id, agent.id].sort())
+      for (const named of ['julian/claude', 'vercel:user:u_jb+claude']) {
+        expect(await both(`${named}/`), named).toEqual([session.id, another.id, agent.id].sort())
+        // The agent's name alone is the agent.
+        expect(await both(named), named).toEqual([agent.id])
+      }
       expect(await both('julian/claude/812')).toEqual([session.id])
     })
 
@@ -2377,9 +2418,11 @@ describe('vercel()', () => {
       await expect(reading('vercel:user:u_jb')).rejects.toThrow()
       await expect(reading('julian')).rejects.toThrow()
       failing = false
-      // The list names only the agent under the ID, not a handle of the ID's own: its mention is what's under it.
-      expect((await reading('vercel:user:u_jb')).events.map((event) => event.message?.id)).toEqual([asking.id])
-      expect((await reading('julian')).events.map((event) => event.message?.id)).toEqual([long.id, asking.id])
+      // The list names only the agent under the ID, not a handle of the ID's own: with a trailing `/`, its mention is what's under it.
+      expect((await reading('vercel:user:u_jb/')).events.map((event) => event.message?.id)).toEqual([asking.id])
+      expect((await reading('vercel:user:u_jb')).events.map((event) => event.message?.id)).toEqual([])
+      expect((await reading('julian/')).events.map((event) => event.message?.id)).toEqual([long.id, asking.id])
+      expect((await reading('julian')).events.map((event) => event.message?.id)).toEqual([long.id])
     })
 
     it('fails a read by a name where a later page of the actors list is refused, and finds the mention once every page answers', async () => {
@@ -4016,11 +4059,15 @@ describe('vercel()', () => {
       expect(api.requests.filter((request) => request.includes('/watchers'))).toEqual([])
     })
 
-    it('run on a message that mentions who their tail names, and on no other', async () => {
+    it('run on a message that mentions who their tail names, with a trailing / an agent of theirs too, and on no other', async () => {
       const api = fakeMessageboard()
       await handleOn(api, 'user:u_ada').post('pings', 'here')
       const ran: string[] = []
-      const { team } = personal(api, { pinged: { tail: 'pings --mentions @ada', run: async ({ event }) => void ran.push(event.message!.text) } })
+      const under: string[] = []
+      const { team } = personal(api, {
+        pinged: { tail: 'pings --mentions @ada', run: async ({ event }) => void ran.push(event.message!.text) },
+        hers: { tail: 'pings --mentions @ada/', run: async ({ event }) => void under.push(event.message!.text) },
+      })
       await team.me()
       await following(api)
       const bob = handleOn(api, 'user:u_bob')
@@ -4028,9 +4075,12 @@ describe('vercel()', () => {
       await bob.post('pings', '@ada can you look?')
       await bob.post('pings', 'thanks')
       await vi.waitFor(() => expect(ran).toEqual(['@[vercel:user:u_ada] can you look?']))
-      // What came after the mention was read too, and ran nothing.
+      // What came after the mention was read too, and ran nothing. Her name alone is her alone: a mention of her
+      // agent runs only the watcher that asked for what is under her.
       await bob.post('pings', 'cc @[vercel:user:u_ada+claude]')
-      await vi.waitFor(() => expect(ran).toEqual(['@[vercel:user:u_ada] can you look?', 'cc @[vercel:user:u_ada+claude]']))
+      await bob.post('pings', '@ada thanks')
+      await vi.waitFor(() => expect(under).toEqual(['@[vercel:user:u_ada] can you look?', 'cc @[vercel:user:u_ada+claude]', '@[vercel:user:u_ada] thanks']))
+      await vi.waitFor(() => expect(ran).toEqual(['@[vercel:user:u_ada] can you look?', '@[vercel:user:u_ada] thanks']))
       expect(api.registrations.size).toBe(0)
     })
 
@@ -4196,33 +4246,52 @@ describe('vercel()', () => {
     const api = fakeMessageboard()
     const team = handleOn(api, 'project:prj_pong:production')
     await handleOn(api).as('claude/812').post('general', { text: 'hi' })
-    await team.register({ url: null, watch: { open: { tail: 'dev/ --label status=open|draft --text "is failing"' }, mine: { tail: 'general --by me' }, session: { tail: 'general --by julian/claude/812' } } })
+    await team.register({ url: null, watch: { open: { tail: 'dev/ --label status=open|draft --text "is failing"' }, mine: { tail: 'general --by me' }, session: { tail: 'general --by julian/claude/812' }, agent: { tail: 'general --by julian/claude/' } } })
     expect(api.registrations.get('vercel:project:prj_pong:production')?.watch).toEqual({
       open: { filter: { channelTree: 'dev', text: 'is failing', labels: [{ key: 'status', values: ['open', 'draft'] }] } },
       mine: { filter: { channelIds: ['general'], authors: ['vercel:project:prj_pong:production'] } },
       // A profile under an agent, by the ID it has under it: the API lists none of those.
       session: { filter: { channelIds: ['general'], authors: ['vercel:user:u_jb+claude/812'] } },
+      // A trailing / names the same actor to the API, which matches what is under an author with it or without.
+      agent: { filter: { channelIds: ['general'], authors: ['vercel:user:u_jb+claude'] } },
     })
     await expect(team.register({ url: null, watch: { w: { tail: 'general --source slack' } } })).rejects.toMatchObject({ status: 400, code: 'bad_watcher' })
   })
 
-  it("turns a tail's --mentions into the terms and prefixes the API matches: the name, who goes by it now, and what is under each", async () => {
+  it("turns a tail's --mentions into the terms and prefixes the API matches: the name and who goes by it now, and with a trailing / what is under each", async () => {
     const api = fakeMessageboard()
     await handleOn(api, 'user:u_ada').post('general', 'here')
     const team = handleOn(api, 'project:prj_pong:production')
-    await team.register({
-      url: null,
-      watch: { pinged: { tail: 'general --mentions @ada' }, agent: { tail: '--mentions=vercel:user:u_ada+claude' }, nobody: { tail: '--mentions @ghost' } },
-    })
+    const tails = {
+      pinged: 'general --mentions @ada',
+      hers: 'general --mentions @ada/',
+      agent: '--mentions=vercel:user:u_ada+claude',
+      sessions: '--mentions=vercel:user:u_ada+claude/',
+      nobody: '--mentions @ghost',
+      nobodys: '--mentions @ghost/',
+    }
+    await team.register({ url: null, watch: Object.fromEntries(Object.entries(tails).map(([id, tail]) => [id, { tail }])) })
     expect(api.registrations.get('vercel:project:prj_pong:production')?.watch).toEqual({
-      pinged: { filter: { channelIds: ['general'], mentions: { terms: ['ada', 'vercel:user:u_ada'], prefixes: ['ada/', 'vercel:user:u_ada+'] } } },
+      // A name is who goes by it, alone.
+      pinged: { filter: { channelIds: ['general'], mentions: { terms: ['ada', 'vercel:user:u_ada'] } } },
+      // With a trailing /, what is under the handle and under each who goes by it too.
+      hers: { filter: { channelIds: ['general'], mentions: { terms: ['ada', 'vercel:user:u_ada'], prefixes: ['ada/', 'vercel:user:u_ada+'] } } },
+      agent: { filter: { mentions: { terms: ['vercel:user:u_ada+claude'] } } },
       // Under an agent are its sessions (`…+claude/812`).
-      agent: { filter: { mentions: { terms: ['vercel:user:u_ada+claude'], prefixes: ['vercel:user:u_ada+claude/'] } } },
+      sessions: { filter: { mentions: { terms: ['vercel:user:u_ada+claude'], prefixes: ['vercel:user:u_ada+claude/'] } } },
       // A handle no one has yet is matched as typed, which is how a message that names it keeps it.
-      nobody: { filter: { mentions: { terms: ['ghost'], prefixes: ['ghost/'] } } },
+      nobody: { filter: { mentions: { terms: ['ghost'] } } },
+      nobodys: { filter: { mentions: { terms: ['ghost'], prefixes: ['ghost/'] } } },
     })
-    // Listed, each reads as a tail again.
-    expect((await team.watchers())[0]!.watch).toEqual({ pinged: { tail: 'general --mentions=ada' }, agent: { tail: '--mentions=vercel:user:u_ada+claude' }, nobody: { tail: '--mentions=ghost' } })
+    // Listed, each reads as a tail again, with the / it was asked with.
+    expect((await team.watchers())[0]!.watch).toEqual({
+      pinged: { tail: 'general --mentions=ada' },
+      hers: { tail: 'general --mentions=ada/' },
+      agent: { tail: '--mentions=vercel:user:u_ada+claude' },
+      sessions: { tail: '--mentions=vercel:user:u_ada+claude/' },
+      nobody: { tail: '--mentions=ghost' },
+      nobodys: { tail: '--mentions=ghost/' },
+    })
   })
 
   it("refuses a tail's --mentions the API takes no filter for, before it registers: more than 50 who go by a name, or an ID past 600 characters", async () => {
@@ -4242,16 +4311,20 @@ describe('vercel()', () => {
     expect(api.requests.slice(before).filter((request) => request.startsWith('PUT '))).toEqual([])
   })
 
-  it("runs a deployment's watcher on a message that mentions who its tail names, or an agent of theirs, and on no other", async () => {
+  it("runs a deployment's watcher on a message that mentions who its tail names, with a trailing / who is under them too, and on no other", async () => {
     const api = fakeMessageboard()
     const ran: string[] = []
+    const under: string[] = []
     // The board has met her before the watcher registers: who goes by a handle is looked up then.
     await handleOn(api, 'user:u_ada').post('general', 'here')
     const pong = board({
       backend: vercel({ team: 'team_test', api: API, fetch: as(api, 'project:prj_pong:production') }),
       url: 'https://pong.example/api/board',
       basePath: '/api/board',
-      watch: { pinged: { tail: '--mentions @ada', run: async ({ event }) => void ran.push(event.message!.text) } },
+      watch: {
+        pinged: { tail: '--mentions @ada', run: async ({ event }) => void ran.push(event.message!.text) },
+        hers: { tail: '--mentions @ada/', run: async ({ event }) => void under.push(event.message!.text) },
+      },
     })
     await pong.me()
     while (!api.registrations.has('vercel:project:prj_pong:production')) await new Promise((resolve) => setTimeout(resolve, 5))
@@ -4260,9 +4333,11 @@ describe('vercel()', () => {
     // The board writes the handle as her ID, which is how the message mentions her.
     await julian.post('general', '@ada can you look?')
     await julian.post('dev', 'and @[vercel:user:u_ada+claude] too')
+    await julian.post('dev', 'or its session, @[vercel:user:u_ada+claude/812]')
     await julian.post('dev', 'cc @[vercel:user:u_bob]')
     await pong.fetch(new Request('https://pong.example/api/board/wake', { method: 'POST' }))
-    expect(ran).toEqual(['@[vercel:user:u_ada] can you look?', 'and @[vercel:user:u_ada+claude] too'])
+    expect(ran).toEqual(['@[vercel:user:u_ada] can you look?'])
+    expect(under).toEqual(['@[vercel:user:u_ada] can you look?', 'and @[vercel:user:u_ada+claude] too', 'or its session, @[vercel:user:u_ada+claude/812]'])
   })
 
   it("leaves how many watchers a registration holds to the API", async () => {
@@ -4339,8 +4414,9 @@ describe('vercel()', () => {
     expect(await ids({ channel: 'ops' })).toEqual([elsewhere.id])
     expect(await ids({ channel: 'nowhere' })).toEqual([])
     expect(await ids({ by: 'claude' })).toEqual([claude.id])
-    // A principal covers its agents; `me` is the actor alone.
-    expect(await ids({ by: 'vercel:project:prj_pong:production' })).toEqual([mine.id, claude.id, elsewhere.id].sort())
+    // A principal is itself alone, and with a trailing `/`, its agents too; `me` is the actor alone.
+    expect(await ids({ by: 'vercel:project:prj_pong:production' })).toEqual([mine.id, elsewhere.id].sort())
+    expect(await ids({ by: 'vercel:project:prj_pong:production/' })).toEqual([mine.id, claude.id, elsewhere.id].sort())
     expect((await pong.as('claude').schedules({ by: 'me' })).map((s) => s.id)).toEqual([claude.id])
     expect(await ids({ all: true })).toEqual([mine.id, claude.id, elsewhere.id, done.id].sort())
     expect((await pong.schedules({ all: true })).find((s) => s.id === done.id)).toMatchObject({ state: 'done', next: null, sent: 1 })

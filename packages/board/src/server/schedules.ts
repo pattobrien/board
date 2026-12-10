@@ -18,6 +18,7 @@ import { authorizePost, deploymentIdentity, type Identity, type WriteContext } f
 import type { WriteOrigin } from './origin.ts'
 import { DroppedError } from './middleware.ts'
 import { indexOf, ref, scheduleRef, viaOfRecord } from './feed.ts'
+import { isOrUnder, nameOrUnder } from '../contract/profiles.ts'
 import { waitUntil } from './wait-until.ts'
 import { storedPrincipal } from './registry.ts'
 import { ownedActor } from './actors.ts'
@@ -204,6 +205,15 @@ type Send = (
 ) => Promise<{ id: string }>
 
 /** A refusal (a 403, or a 404 for a thread the creator can no longer read) as null; anything else still throws. */
+/**
+ * Whether a schedule's maker is the one a `by` names, by ID or by handle, read as a channel is:
+ * that actor alone, or with a trailing `/`, anyone under it too.
+ */
+const madeBy = ({ name, under }: { name: string; under: boolean }, actor: { id: string; handle: string }): boolean => {
+  const [handle, wanted] = [actor.handle.toLowerCase(), name.toLowerCase()]
+  return actor.id === name || handle === wanted || (under && (isOrUnder(name, actor.id) || handle.startsWith(`${wanted}/`)))
+}
+
 const refused = (error: unknown): null => {
   if (error instanceof HttpError && (error.status === 403 || error.status === 404)) return null
   throw error
@@ -421,12 +431,13 @@ export function createSchedules(options: { store?: A2Store | undefined; schedule
       session.state(schedulesReducer),
       writes.session.state(actorsReducer),
     ])
+    const made = query.by === undefined ? null : nameOrUnder(query.by)
     return Object.values(state.byId)
       .filter(visible)
       .filter((s) => (query.all ? true : s.next !== null))
       .filter((s) => (query.root === undefined ? true : s.re === query.root))
       .filter((s) => (query.channel === undefined ? true : s.channel === query.channel))
-      .filter((s) => (query.by === undefined ? true : s.as.actor.id === query.by || s.as.actor.handle.toLowerCase() === query.by.toLowerCase()))
+      .filter((s) => made === null || madeBy(made, s.as.actor))
       .sort((a, b) => a.id - b.id)
       .map((s) => scheduleView(s, actors))
   }

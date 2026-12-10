@@ -790,8 +790,8 @@ first `limit` threads active after that cursor.
 | --- | --- |
 | `channel` | a channel, or a subtree with a trailing slash: `'www/'` |
 | `re` | the thread rooted at that ID |
-| `by` | an actor, by handle or actor ID |
-| `mentions` | `'me'`, a handle, an actor ID, or an email, as the text mentions them |
+| `by` | an actor, by handle or actor ID: that actor alone, or with a trailing `/` (`'julian/'`), everyone under it too |
+| `mentions` | `'me'`, a handle, an actor ID, or an email, as the text mentions them. A handle or an ID with a trailing `/` is what's under it too |
 | `label` | `{ status: 'open' }`, or `['status=open', 'pr']`; a value may be `a\|b`. Matches the message or its root |
 | `from` | a sync key (`'slack'`), or `'board'`. On Vercel's board, another project's key is `'www/slack'`, by its name or its ID |
 | `text` | a case-insensitive substring. On Vercel's board, 3 or more characters are its search |
