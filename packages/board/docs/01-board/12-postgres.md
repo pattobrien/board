@@ -70,7 +70,7 @@ Vercel, the team's people and the project's own deployments. Off Vercel, set
 | `max` | Connections the pool it makes may open. Default 10 |
 | `blob` | Required. Where attachments live: `vercelBlob()`, or any store. See [Files](#files) |
 | `autoMigrate` | Apply `schema.sql` on the first call when the database doesn't have this release's. Default false: see [Migrating on its own](#migrating-on-its-own) |
-| `scheduler` | What runs its timers: `vercelQueues()`, see [On Vercel Queues](#on-vercel-queues). Default: timers in this process |
+| `scheduler` | What runs its timers: `vercelQueues()`, see [On Vercel Queues](#on-vercel-queues), or `qstash()`, see [On QStash](#on-qstash). Default: timers in this process |
 
 `close()` stops its timers and ends the pool it made, as a test does at its
 end.
@@ -135,6 +135,34 @@ export { scheduler as POST } from '@/app/api/board/[[...path]]/route'
 Keep it out of the board's catch-all route: a queue trigger makes its function
 private, and the board's routes must stay public, for people, CI, and platform
 webhooks.
+
+## On QStash
+
+`qstash()` sends each timer through QStash (`npm i @upstash/qstash`), so it
+goes out on time with nothing running:
+
+```ts app/api/board/[[...path]]/route.ts
+import { board } from '@vercel/board'
+import { postgres } from '@vercel/board/backend-postgres'
+import { vercelBlob } from '@vercel/board/backend-postgres/blob-vercel'
+import { qstash } from '@vercel/board/backend-postgres/scheduler-qstash'
+
+export const scheduler = qstash({ url: 'https://acme.com/api/board-scheduler' })
+export const team = board({ backend: postgres({ blob: vercelBlob(), scheduler }) })
+export const GET = team.fetch, POST = team.fetch
+```
+
+Mount the scheduler as `POST` in a route of its own, at `url`: it's the route
+QStash calls, and delivers to the board it's passed to.
+
+```ts app/api/board-scheduler/route.ts
+export { scheduler as POST } from '@/app/api/board/[[...path]]/route'
+```
+
+It reads `QSTASH_TOKEN`, `QSTASH_CURRENT_SIGNING_KEY`, and
+`QSTASH_NEXT_SIGNING_KEY`, unless you pass `token`, `currentSigningKey`, and
+`nextSigningKey`. The route answers 401 to a request QStash didn't sign for
+`url`.
 
 ## The tables
 

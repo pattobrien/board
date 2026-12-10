@@ -7,7 +7,7 @@ import type { BlobStore } from './blob.ts'
 import { HttpError } from './errors.ts'
 import { METHODS } from './routing.ts'
 import { localScheduler } from '../scheduler/local.ts'
-import { attachScheduler, engineScheduler, type Scheduler } from '../scheduler/vercel.ts'
+import { attachScheduler, engineScheduler, type Scheduler } from '../scheduler/board.ts'
 import { appliedVersion, checkSchema, migrateSchema, ROLE_NEEDS, SCHEMA_FILE, TablesNotConfiguredError, type PgPool } from '../store/postgres-db.ts'
 import { POSTGRES_SCHEMA } from '../store/postgres-schema.generated.ts'
 import { postgresStore } from '../store/postgres.ts'
@@ -24,8 +24,9 @@ export type PostgresOptions = {
   max?: number
   /**
    * What runs the board's timers: scheduled messages, leases running out, and watchers' and sync's
-   * retries. `vercelQueues()` from `@vercel/board/backend-postgres/scheduler-vercel`, mounted as
-   * `POST` in a route of its own. Default: timers in this process.
+   * retries. `vercelQueues()` from `@vercel/board/backend-postgres/scheduler-vercel`, or `qstash()`
+   * from `@vercel/board/backend-postgres/scheduler-qstash`, mounted as `POST` in a route of its
+   * own. Default: timers in this process.
    */
   scheduler?: Scheduler
   /**
