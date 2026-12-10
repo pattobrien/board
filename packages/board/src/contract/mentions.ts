@@ -1,4 +1,5 @@
 import { findBlocks } from './blocks.ts'
+import { leads } from './profiles.ts'
 const FENCED_CODE = /```[\s\S]*?```/g
 const INLINE_CODE = /`[^`\n]*`/g
 const NAME = '[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?'
@@ -83,9 +84,13 @@ export const meTerms = (me: { id: string; handle?: string | null | undefined }):
 /** What a `--mentions` filter matches: these terms, and any term under one of these prefixes. */
 export type MentionMatch = { terms: readonly string[]; prefixes: readonly string[] }
 
-/** Whether `text` mentions what a `--mentions` filter matches. */
+/**
+ * Whether `text` mentions what a `--mentions` filter matches. A term is under a prefix as an author is
+ * (`leads`): under a profile are only the profiles its name leads, so a platform user's ID is under
+ * none, whatever its sync key holds.
+ */
 export const mentionsIn = (text: string, match: MentionMatch): boolean =>
-  mentionTerms(text).some((term) => match.terms.includes(term) || match.prefixes.some((prefix) => term.startsWith(prefix)))
+  mentionTerms(text).some((term) => match.terms.includes(term) || match.prefixes.some((prefix) => leads(prefix, term)))
 
 /** Whether `text` mentions the caller, as `--mentions me` matches. */
 export const mentionsMe = (text: string, me: { id: string; handle: string }): boolean => mentionsIn(text, { terms: meTerms(me), prefixes: [] })

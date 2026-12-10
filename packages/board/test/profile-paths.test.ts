@@ -170,6 +170,18 @@ describe('who changes what a profile under another wrote', () => {
     const by = async (who: string) => (await support()('GET', `/threads?channel=dev&by=${encodeURIComponent(who)}`)).body.threads.map((thread: { message: { id: string } }) => thread.message.id)
     expect(await by(`${SUPPORT}+agent/`)).toEqual([own.id])
     expect(await by('support/agent/')).toEqual([own.id])
+    // Nor does a mention of them count as one of someone under the agent, in a read or in the feed.
+    const post = async (text: string) => ((await support()('POST', '/messages', { channel: 'dev', text })).body.message as { id: string }).id
+    const session = await post(`to a session @[${SUPPORT}+agent/812]`)
+    const ada = await post(`to ada @[${SUPPORT}+agent/slack:user:U_ADA]`)
+    const mentioning = async (who: string) => (await support()('GET', `/threads?channel=dev&mentions=${encodeURIComponent(who)}`)).body.threads.map((thread: { message: { id: string } }) => thread.message.id)
+    const fed = async (who: string) => (await support()('GET', `/events?after=0&channel=dev&mentions=${encodeURIComponent(who)}`)).body.events.map((event: { message: { id: string } }) => event.message.id)
+    for (const found of [mentioning, fed]) {
+      expect(await found(`${SUPPORT}+agent/`)).toEqual([session])
+      // Their own ID finds it, and so does the project's with everyone it has.
+      expect(await found(`${SUPPORT}+agent/slack:user:U_ADA`)).toEqual([ada])
+      expect((await found(`${SUPPORT}/`)).sort()).toEqual([session, ada].sort())
+    }
   })
 
   it("is by whole parts: a profile whose name another's starts with is not above it", async () => {

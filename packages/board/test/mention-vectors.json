@@ -179,6 +179,29 @@
       false
     ],
     ["@[a/b/c+d]", { "terms": [], "prefixes": ["a/b/"] }, true],
-    ["@[a/b/c+d]", { "terms": [], "prefixes": ["a/b/c+"] }, true]
+    ["@[a/b/c+d]", { "terms": [], "prefixes": ["a/b/c+"] }, true],
+    [
+      "cc @[vercel:project:p_1:production+agent/812]",
+      { "terms": [], "prefixes": ["vercel:project:p_1:production+agent/"] },
+      true
+    ],
+    [
+      "cc @[vercel:project:p_1:production+agent/slack:user:U1]",
+      { "terms": [], "prefixes": ["vercel:project:p_1:production+agent/"] },
+      false
+    ],
+    [
+      "cc @[vercel:project:p_1:production+agent/slack:user:U1]",
+      { "terms": [], "prefixes": ["vercel:project:p_1:production+"] },
+      true
+    ],
+    [
+      "cc @[vercel:project:p_1:production+agent/slack:user:U1]",
+      {
+        "terms": ["vercel:project:p_1:production+agent/slack:user:U1"],
+        "prefixes": []
+      },
+      true
+    ]
   ]
 }

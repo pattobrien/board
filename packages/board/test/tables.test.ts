@@ -511,6 +511,22 @@ function conformance(open: () => Promise<MessageTables>) {
     await tables.close()
   })
 
+  it('find by a prefix the mentions of who is under it, and under a profile no platform user of a sync key that starts like it', async () => {
+    const by = AUTHORS[0]
+    const project = 'vercel:project:p_1:production'
+    const texts = [`cc @[${project}+agent/812]`, `cc @[${project}+agent/slack:user:U1]`, `cc @[${project}+agent]`]
+    const events = texts
+      .map((text, i) => ({ type: 'message.posted', id: `p${i}`, payload: { channel: 'dev', text, re: null, replyTo: null, thread: `p${i}`, labels: {}, noSync: false, by, origin: null, from: null } }))
+      .map((event, i) => ({ ...event, index: i + 1, createdAt: new Date(Date.UTC(2026, 9, 1, 0, 0, i)).toISOString() }) as unknown as BoardEvent)
+    const tables = await applied(events)
+    const found = async (prefix: string) => (await tables.messages({ mentions: { terms: [], prefixes: [prefix] } }, { limit: 5 })).messages.map((m) => m.text).sort()
+    // Under a profile is a path: its sessions, and nobody whose ID goes on with a `:`.
+    expect(await found(`${project}+agent/`)).toEqual([texts[0]])
+    // Under a principal is everyone it has.
+    expect(await found(`${project}+`)).toEqual([...texts].sort())
+    await tables.close()
+  })
+
   it('apply an event that holds NUL or a lone surrogate, and still find it', async () => {
     // The board refuses both now; a log from before may hold them, and a script or a jsonb that can't take one would stop the tables.
     const by = AUTHORS[0]

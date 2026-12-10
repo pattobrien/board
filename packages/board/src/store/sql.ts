@@ -173,9 +173,11 @@ function clauses(filter: MessageFilter, p: Params): string[] {
     const { terms, prefixes } = filter.mentions
     const either = [
       ...(terms.length ? [`t.value in (${p.list(terms)})`] : []),
+      // As an author is under one (`leads`): under a principal (`…+`) is everyone it has, and under a profile a path, with no `:`.
       ...prefixes.map((prefix) => {
         const at = `cast(${p.add(prefix)} as text)`
-        return `substr(t.value, 1, length(${at})) = ${at}`
+        const starts = `substr(t.value, 1, length(${at})) = ${at}`
+        return prefix.endsWith('+') ? starts : `(${starts} and substr(t.value, length(${at}) + 1) not like '%:%')`
       }),
     ]
     out.push(either.length ? `exists (select 1 from board_terms t where t.message_id = m.id and t.term = '${MENTION}' and (${either.join(' or ')}))` : '1 = 0')
