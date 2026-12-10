@@ -4,7 +4,7 @@ import * as board from './board.ts'
 import { here, Link } from './nav.tsx'
 import { isTask, moves, nameOf, profilesOf, stateNow, type State, type TaskRoot, type TaskState, type Viewer } from './store.ts'
 import { AskForm, Menu, MenuItem, MenuSeparator, nativeMenu, Panel, type AskProps } from './ui.tsx'
-import { clock, firstLine } from './words.ts'
+import { capital, clock, firstLine } from './words.ts'
 
 // A task is a thread with a state, so it shows as one more line on its root: the state, who holds
 // it and for how long, who it's for, what it waits for, and how it ended. The thread pane shows the
@@ -25,7 +25,7 @@ export function StateMark({ state }: { state: TaskState }) {
   return (
     <span className={`task-state ${state}`}>
       <Icon size={13} strokeWidth={2} />
-      {state}
+      {capital(state)}
     </span>
   )
 }
@@ -53,7 +53,7 @@ export function Lease({ until }: { until: string }) {
   }, [])
   const left = Date.parse(until) - Date.now()
   return (
-    <span className="lease" title={`until ${new Date(until).toLocaleString()}`}>
+    <span className="lease" title={`Until ${new Date(until).toLocaleString()}`}>
       {left > 0 ? `${clock(left)} left` : 'lease ran out'}
     </span>
   )
@@ -147,100 +147,100 @@ export function TaskCard({ root, state, viewer }: { root: TaskRoot; state: State
   if (can.claim)
     next.push(
       <button key="claim" className="act primary" disabled={busy} onClick={() => run(board.claimTask(root.id))}>
-        claim
+        Claim
       </button>,
     )
   if (can.held)
     next.push(
       <button key="complete" className="act primary" disabled={busy} onClick={() => setAsking('complete')}>
-        complete…
+        Complete…
       </button>,
-      <button key="release" className="act" disabled={busy} title="give it back: it's ready again" onClick={() => run(board.releaseTask(root.id))}>
-        release
+      <button key="release" className="act" disabled={busy} title="Give it back: it's ready again" onClick={() => run(board.releaseTask(root.id))}>
+        Release
       </button>,
     )
   if (can.unblock)
     next.push(
       <button key="unblock" className="act primary" disabled={busy} onClick={() => run(board.unblockTask(root.id))}>
-        unblock
+        Unblock
       </button>,
     )
   if (can.reopen)
     next.push(
-      <button key="reopen" className="act primary" disabled={busy} title="make it ready again, in place" onClick={() => run(board.reopenTask(root.id))}>
-        reopen
+      <button key="reopen" className="act primary" disabled={busy} title="Make it ready again, in place" onClick={() => run(board.reopenTask(root.id))}>
+        Reopen
       </button>,
     )
   const more: ReactNode[] = []
   if (can.held)
     more.push(
       <MenuItem key="renew" onClick={() => run(board.renewTask(root.id))}>
-        renew the lease
+        Renew the lease
       </MenuItem>,
       <MenuItem key="fail" onClick={() => setAsking('fail')}>
-        fail…
+        Fail…
       </MenuItem>,
     )
   if (can.held || can.hold)
     more.push(
       <MenuItem key="block" onClick={() => setAsking('block')}>
-        block for a person…
+        Block for a person…
       </MenuItem>,
     )
   if (can.assign)
     more.push(
       <MenuItem key="assign" onClick={() => setAsking('assign')}>
-        assign…
+        Assign…
       </MenuItem>,
     )
   if (can.assign && task.for !== null)
     more.push(
       <MenuItem key="pool" onClick={() => run(board.assignTask(root.id, null))}>
-        back to the pool
+        Back to the pool
       </MenuItem>,
     )
   if (can.cancel)
     more.push(
       <MenuSeparator key="separator" />,
       <MenuItem key="cancel" danger onClick={() => setAsking('cancel')}>
-        cancel the task…
+        Cancel the task…
       </MenuItem>,
     )
   const asks: Record<Asked, { title: string } & AskProps> = {
     complete: {
-      title: 'complete it',
-      submit: 'complete',
-      fields: [{ name: 'result', placeholder: 'what it came to, in a line or two (optional)', long: true }],
+      title: 'Complete it',
+      submit: 'Complete',
+      fields: [{ name: 'result', placeholder: 'What it came to, in a line or two (optional)', long: true }],
       onSubmit: ({ result }) => run(board.completeTask(root.id, result || undefined)),
     },
     fail: {
-      title: 'say it failed',
-      submit: 'fail',
-      fields: [{ name: 'reason', placeholder: 'why it failed', required: true, long: true }],
+      title: 'Say it failed',
+      submit: 'Fail',
+      fields: [{ name: 'reason', placeholder: 'Why it failed', required: true, long: true }],
       onSubmit: ({ reason }) => run(board.failTask(root.id, reason!)),
     },
     block: {
-      title: 'hold it for a person',
-      submit: 'block',
+      title: 'Hold it for a person',
+      submit: 'Block',
       note: can.held ? 'Ends your claim.' : undefined,
       fields: [
-        { name: 'kind', placeholder: 'kind, e.g. needs_input (optional)', items: HOLD_KINDS },
-        { name: 'reason', placeholder: 'what a person has to answer', required: true, long: true },
+        { name: 'kind', placeholder: 'Kind, e.g. needs_input (optional)', items: HOLD_KINDS },
+        { name: 'reason', placeholder: 'What a person has to answer', required: true, long: true },
       ],
       onSubmit: ({ kind, reason }) => run(board.blockTask(root.id, reason!, kind || undefined)),
     },
     assign: {
-      title: `assign it to one of ${nameOf(state, task.owner)}'s profiles`,
-      submit: 'assign',
+      title: `Assign it to one of ${nameOf(state, task.owner)}'s profiles`,
+      submit: 'Assign',
       note: 'Only that profile claims it then.',
-      fields: [{ name: 'profile', placeholder: 'profile, e.g. fixer', required: true, items: profilesOf(state, task.owner) }],
+      fields: [{ name: 'profile', placeholder: 'Profile, e.g. fixer', required: true, items: profilesOf(state, task.owner) }],
       onSubmit: ({ profile }) => run(board.assignTask(root.id, actorFor(task.owner, profile!))),
     },
     cancel: {
-      title: 'cancel it',
-      submit: 'cancel the task',
+      title: 'Cancel it',
+      submit: 'Cancel the task',
       note: current === 'claimed' ? "Ends its holder's claim." : undefined,
-      fields: [{ name: 'reason', placeholder: "why it's no longer wanted", required: true, long: true }],
+      fields: [{ name: 'reason', placeholder: "Why it's no longer wanted", required: true, long: true }],
       onSubmit: ({ reason }) => run(board.cancelTask(root.id, reason!)),
     },
   }
@@ -258,17 +258,17 @@ export function TaskCard({ root, state, viewer }: { root: TaskRoot; state: State
         {lapsed && task.claim && <span>{nameOf(state, task.claim.actor)}'s lease ran out</span>}
       </div>
       <dl className="facts" {...nativeMenu}>
-        <dt>owner</dt>
+        <dt>Owner</dt>
         <dd>{nameOf(state, task.owner)}</dd>
         {task.for && (
           <>
-            <dt>for</dt>
+            <dt>For</dt>
             <dd>{nameOf(state, task.for)}</dd>
           </>
         )}
         {task.needs.length > 0 && (
           <>
-            <dt>needs</dt>
+            <dt>Needs</dt>
             <dd>
               <Needs ids={task.needs} state={state} />
             </dd>
@@ -276,7 +276,7 @@ export function TaskCard({ root, state, viewer }: { root: TaskRoot; state: State
         )}
         {task.blocked && (
           <>
-            <dt>held</dt>
+            <dt>Held</dt>
             <dd>
               {task.blocked.kind && <span className="badge">{task.blocked.kind}</span>} {task.blocked.reason}
             </dd>
@@ -284,13 +284,13 @@ export function TaskCard({ root, state, viewer }: { root: TaskRoot; state: State
         )}
         {task.result && (
           <>
-            <dt>result</dt>
+            <dt>Result</dt>
             <dd>{task.result}</dd>
           </>
         )}
         {task.reason && (
           <>
-            <dt>reason</dt>
+            <dt>Reason</dt>
             <dd>{task.reason}</dd>
           </>
         )}
@@ -299,7 +299,7 @@ export function TaskCard({ root, state, viewer }: { root: TaskRoot; state: State
         <div className="acts" ref={acts}>
           {next}
           {more.length > 0 && (
-            <Menu className="act" title="more" trigger={<Ellipsis size={14} strokeWidth={1.75} />}>
+            <Menu className="act" title="More" trigger={<Ellipsis size={14} strokeWidth={1.75} />}>
               {more}
             </Menu>
           )}

@@ -8,7 +8,7 @@ import { Avatar } from './message.tsx'
 import { mentionRank, profilesOf, type Mentionable, type State } from './store.ts'
 import { actorFor, taskIds } from './task.tsx'
 import { fieldMenu, LabelEditor, Panel, Suggest, type KnownLabels } from './ui.tsx'
-import { fileSize, laterFields, laterTiming, timingWords } from './words.ts'
+import { capital, fileSize, laterFields, laterTiming, timingWords } from './words.ts'
 
 /** The most a message carries, and the biggest file any board takes: one that takes less says so when you send. */
 const FILES_MAX = 10
@@ -125,7 +125,7 @@ export function Composer(props: {
     })
     setFiles((current) => {
       const next = [...current, ...fitting]
-      if (next.length > FILES_MAX) toast(`a message carries at most ${FILES_MAX} files`)
+      if (next.length > FILES_MAX) toast(`A message carries at most ${FILES_MAX} files`)
       return next.slice(0, FILES_MAX)
     })
     area.current?.focus()
@@ -153,7 +153,7 @@ export function Composer(props: {
 
   const send = () => {
     if (!text.trim() && files.length === 0) return
-    if (props.channels && !target) return toast('pick a channel to post in')
+    if (props.channels && !target) return toast('Pick a channel to post in')
     const me = tasking?.state.me
     props.onSend({
       text: withPicked(text.trim(), picked.current),
@@ -258,11 +258,11 @@ export function Composer(props: {
         )}
         {asTask && (detail || needs.trim() !== '' || assignee.trim() !== '') && (
           <div className="composer-task">
-            <label className="suggest grow" title="the tasks this one waits for, by their IDs">
-              <span className="prefix">needs</span>
+            <label className="suggest grow" title="The tasks this one waits for, by their IDs">
+              <span className="prefix">Needs</span>
               <input value={needs} onChange={(event) => setNeeds(event.target.value)} placeholder="task IDs it waits for" spellCheck={false} />
             </label>
-            <Suggest className="grow" prefix="for" value={assignee} onChange={setAssignee} items={profilesOf(tasking.state, tasking.state.me?.principal ?? '')} placeholder="anyone, or one of your profiles" onEnter={() => area.current?.focus()} />
+            <Suggest className="grow" prefix="For" value={assignee} onChange={setAssignee} items={profilesOf(tasking.state, tasking.state.me?.principal ?? '')} placeholder="anyone, or one of your profiles" onEnter={() => area.current?.focus()} />
           </div>
         )}
         {labelEntries.length > 0 && (
@@ -271,7 +271,7 @@ export function Composer(props: {
               <span key={key} className="label">
                 {key}={value}
                 <button
-                  title={`remove ${key}`}
+                  title={`Remove ${key}`}
                   onClick={() =>
                     setLabels((current) => {
                       const next = { ...current }
@@ -339,7 +339,7 @@ export function Composer(props: {
                 <FileText size={14} strokeWidth={1.75} />
                 <span className="file-name">{file.name}</span>
                 <span className="faint">{fileSize(file.size)}</span>
-                <button title={`remove ${file.name}`} onClick={() => setFiles((current) => current.filter((_, j) => j !== i))}>
+                <button title={`Remove ${file.name}`} onClick={() => setFiles((current) => current.filter((_, j) => j !== i))}>
                   <X size={11} />
                 </button>
               </span>
@@ -347,7 +347,7 @@ export function Composer(props: {
           </div>
         )}
         <div className="composer-footer">
-          <button className="tool" title="attach files (or paste or drop them)" onClick={() => picker.current?.click()}>
+          <button className="tool" title="Attach files (or paste or drop them)" onClick={() => picker.current?.click()}>
             <Paperclip size={14} />
           </button>
           <input
@@ -361,14 +361,14 @@ export function Composer(props: {
             }}
           />
           <Panel
-            title="labels"
+            title="Labels"
             trigger={
               <>
                 <Tag size={14} />
                 {labelEntries.length > 0 && <span className="count">{labelEntries.length}</span>}
               </>
             }
-            triggerTitle="labels for this message"
+            triggerTitle="Labels for this message"
             align="start"
             open={labelsOpen}
             onOpenChange={setLabelsOpen}
@@ -389,37 +389,37 @@ export function Composer(props: {
           <button
             className={`tool${noSync ? ' on' : ''}`}
             aria-pressed={noSync}
-            title={noSync ? 'board only: this message stays off Slack and GitHub' : 'syncs to Slack and GitHub (click to keep it on the board)'}
+            title={noSync ? 'Board only: this message stays off Slack and GitHub' : 'Syncs to Slack and GitHub (click to keep it on the board)'}
             onClick={() => setNoSync(!noSync)}
           >
             <CloudOff size={14} />
-            {noSync && <span className="tool-label">board only</span>}
+            {noSync && <span className="tool-label">Board only</span>}
           </button>
           {tasking && !tasking.always && (
             <button
               className={`tool${task ? ' on' : ''}`}
               aria-pressed={task}
-              title={task ? 'starts as a task: a thread with a state, for agents to claim (click for a plain thread)' : 'start it as a task'}
+              title={task ? 'Starts as a task: a thread with a state, for agents to claim (click for a plain thread)' : 'Start it as a task'}
               onClick={() => {
                 setTask(!task)
               }}
             >
               <ListTodo size={14} />
-              {task && <span className="tool-label">task</span>}
+              {task && <span className="tool-label">Task</span>}
             </button>
           )}
           {asTask && (
-            <button className={`tool${detail ? ' on' : ''}`} aria-pressed={detail} title="what it waits for, and who it's for" onClick={() => setDetail(!detail)}>
-              <span className="tool-label">needs, for</span>
+            <button className={`tool${detail ? ' on' : ''}`} aria-pressed={detail} title="What it waits for, and who it's for" onClick={() => setDetail(!detail)}>
+              <span className="tool-label">Needs, for</span>
             </button>
           )}
           {!asTask && (
             <Panel
-              title="send later"
+              title="Send later"
               trigger={
                 <>
                   <Clock size={14} />
-                  {later && <span className="tool-label">{timingWords(later)}</span>}
+                  {later && <span className="tool-label">{capital(timingWords(later))}</span>}
                 </>
               }
               triggerClass={`tool${later ? ' on' : ''}`}
@@ -437,9 +437,9 @@ export function Composer(props: {
               />
             </Panel>
           )}
-          <span className="hint">enter to send · shift+enter for a new line</span>
+          <span className="hint">Enter to send · Shift+Enter for a new line</span>
           <button className="send" disabled={!canSend} onMouseDown={(event) => event.preventDefault()} onClick={send}>
-            {asTask ? 'start task' : later ? 'schedule' : 'send'}
+            {asTask ? 'Start task' : later ? 'Schedule' : 'Send'}
           </button>
         </div>
       </div>
@@ -466,27 +466,27 @@ function Later({ value, onSet }: { value: ScheduleTiming | null; onSet: (timing:
       {...fieldMenu}
     >
       <div className="label-add">
-        <Suggest className="grow" prefix="in" value={after} onChange={setAfter} items={['10m', '1h', '3h', '1d']} placeholder="2h" autoFocus onEnter={() => ready && set()} />
+        <Suggest className="grow" prefix="In" value={after} onChange={setAfter} items={['10m', '1h', '3h', '1d']} placeholder="2h" autoFocus onEnter={() => ready && set()} />
         <span className="faint">or at</span>
         <label className="suggest grow">
           <input type="datetime-local" value={at} disabled={after.trim() !== ''} onChange={(event) => setAt(event.target.value)} />
         </label>
       </div>
       <div className="label-add">
-        <Suggest className="grow" prefix="every" value={every} onChange={setEvery} items={['1h', '1d', '7d']} placeholder="never" onEnter={() => ready && set()} />
-        <label className="suggest grow" title="stop after this many sends">
-          <span className="prefix">times</span>
+        <Suggest className="grow" prefix="Every" value={every} onChange={setEvery} items={['1h', '1d', '7d']} placeholder="never" onEnter={() => ready && set()} />
+        <label className="suggest grow" title="Stop after this many sends">
+          <span className="prefix">Times</span>
           <input value={times} disabled={!every.trim()} onChange={(event) => setTimes(event.target.value)} placeholder="no limit" inputMode="numeric" />
         </label>
       </div>
       <div className="label-add end">
         {value && (
           <button type="button" className="clear" onClick={() => onSet(null)}>
-            send now instead
+            Send now instead
           </button>
         )}
         <button type="submit" className="send small" disabled={!ready}>
-          set
+          Set
         </button>
       </div>
     </form>

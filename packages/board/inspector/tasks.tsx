@@ -9,7 +9,7 @@ import { Ago, here, Link, navigate, useTypeToFocus, type Where } from './nav.tsx
 import { isTask, mentionables, nameOf, placesUnder, stateNow, tasks, type State, type TaskFilter, type TaskRoot } from './store.ts'
 import { Lease, Needs, StateMark, useLapse } from './task.tsx'
 import { Header, nativeMenu, Panel, Suggest, type KnownLabels } from './ui.tsx'
-import { firstLine } from './words.ts'
+import { capital, firstLine } from './words.ts'
 
 // The board's tasks as a queue: open ones, oldest first, the order they're worked in. Each row is
 // its thread, which is where a task is read and worked.
@@ -69,29 +69,29 @@ export function Tasks(props: { state: State; now: number; lead: ReactNode; where
   const owners = [...new Set(Object.values(state.messages).flatMap((m) => (isTask(m) ? [m.task.owner] : [])))]
   const assignees = [...new Set(Object.values(state.messages).flatMap((m) => (isTask(m) && m.task.for ? [m.task.for] : [])))]
   const chips: { key: string; text: string; drop: Record<string, string | string[] | null> }[] = [
-    ...(filter.channel ? [{ key: 'channel', text: `in #${filter.channel}`, drop: { channel: null } }] : []),
+    ...(filter.channel ? [{ key: 'channel', text: `In #${filter.channel}`, drop: { channel: null } }] : []),
     ...filter.label.map((label) => ({ key: `label:${label}`, text: describe(label), drop: { label: filter.label.filter((l) => l !== label) } })),
-    ...(filter.owner ? [{ key: 'owner', text: `owner ${nameOf(state, filter.owner)}`, drop: { owner: null } }] : []),
-    ...(filter.for ? [{ key: 'for', text: `for ${nameOf(state, filter.for)}`, drop: { for: null } }] : []),
+    ...(filter.owner ? [{ key: 'owner', text: `Owner ${nameOf(state, filter.owner)}`, drop: { owner: null } }] : []),
+    ...(filter.for ? [{ key: 'for', text: `For ${nameOf(state, filter.for)}`, drop: { for: null } }] : []),
   ]
   const more = listed?.key === key && listed.more
   // Tasks on their way, and any the board refused, with why.
   const pending = state.pending.filter((post) => post.task !== undefined && post.re === null)
   return (
     <>
-      <Header title="tasks" meta="oldest first" live={state.live} lead={props.lead}>
+      <Header title="Tasks" meta="Oldest first" live={state.live} lead={props.lead}>
         <TaskFilterButton filter={filter} channels={Object.keys(state.channels).sort()} owners={owners} assignees={assignees} state={state} known={props.known} count={chips.length} />
       </Header>
       <nav className="tabs plain">
         {STATES.map((name) => (
           <Link key={name} to={here({ params: { state: name === 'open' ? null : name } })} className="tab" current={filter.state === name}>
-            {name}
+            {capital(name)}
           </Link>
         ))}
         {chips.map((chip) => (
           <span key={chip.key} className="label">
             {chip.text}
-            <button title="remove" onClick={() => setFilter(chip.drop)}>
+            <button title="Remove" onClick={() => setFilter(chip.drop)}>
               <X size={11} />
             </button>
           </span>
@@ -103,7 +103,7 @@ export function Tasks(props: { state: State; now: number; lead: ReactNode; where
         ) : refused !== null ? (
           <p className="empty error">{refused.text}</p>
         ) : rows.length === 0 && pending.length === 0 ? (
-          <p className="empty">{loading ? 'loading…' : chips.length > 0 || filter.state !== 'open' ? 'no tasks match' : 'no open tasks'}</p>
+          <p className="empty">{loading ? 'Loading…' : chips.length > 0 || filter.state !== 'open' ? 'No tasks match' : 'No open tasks'}</p>
         ) : (
           <div className="task-rows">
             {rows.map((row) => (
@@ -117,14 +117,14 @@ export function Tasks(props: { state: State; now: number; lead: ReactNode; where
             className="clear more"
             onClick={() => void board.loadTasks(filter, listed.cursor).then((page) => 'cursor' in page && setListed({ key, ...page }))}
           >
-            load more
+            Load more
           </button>
         )}
       </div>
       <Composer
         scope="tasks"
         role="main"
-        placeholder="start a task…"
+        placeholder="Start a task…"
         known={props.known}
         people={mentionables(state)}
         channels={Object.keys(state.channels).sort()}
@@ -145,7 +145,7 @@ function Places({ channels, under }: { channels: string[]; under: string | undef
   return (
     <>
       <p className="empty">
-        {under ? `#${under} has` : 'this board has'} too many channels to list tasks from at once, since you don't read every channel here. pick where to look:
+        {under ? `#${under} has` : 'This board has'} too many channels to list tasks from at once, since you don't read every channel here. Pick where to look:
       </p>
       <div className="task-places">
         {places.map(({ place, channels: count }) => (
@@ -182,7 +182,7 @@ function TaskRow({ root, state, open }: { root: TaskRoot; state: State; open: bo
       <StateMark state={current} />
       <span className="task-title" {...nativeMenu}>
         {/* A task can be its files alone. */}
-        <span className="faint">#{root.id}</span> {firstLine(root.text) || (root.attachments ?? []).map((file) => file.name).join(', ') || 'message removed'}
+        <span className="faint">#{root.id}</span> {firstLine(root.text) || (root.attachments ?? []).map((file) => file.name).join(', ') || 'Message removed'}
         {labels.map(([key, value]) => (
           <span key={key} className="label">
             {key}={value}
@@ -195,10 +195,10 @@ function TaskRow({ root, state, open }: { root: TaskRoot; state: State; open: bo
             {nameOf(state, task.claim.actor)} · <Lease until={task.claim.until} />
           </>
         )}
-        {current === 'ready' && (task.state === 'claimed' ? 'lease ran out' : task.for ? `for ${nameOf(state, task.for)}` : '')}
+        {current === 'ready' && (task.state === 'claimed' ? 'Lease ran out' : task.for ? `For ${nameOf(state, task.for)}` : '')}
         {current === 'waiting' && (
           <>
-            needs <Needs ids={task.needs} state={state} />
+            Needs <Needs ids={task.needs} state={state} />
           </>
         )}
         {current === 'blocked' && (task.blocked?.kind ?? task.blocked?.reason)}
@@ -233,14 +233,14 @@ function TaskFilterButton(props: { filter: TaskFilter; channels: string[]; owner
     <div className="segments">
       {['', ...ids].map((id) => (
         <button key={id || 'any'} className={`segment${(filter[name] ?? '') === id ? ' on' : ''}`} title={id} onClick={() => setFilter({ [name]: id || null })}>
-          {id ? nameOf(state, id) : 'anyone'}
+          {id ? nameOf(state, id) : 'Anyone'}
         </button>
       ))}
     </div>
   )
   return (
     <Panel
-      title="filter tasks"
+      title="Filter tasks"
       trigger={
         <>
           <ListFilter size={15} strokeWidth={1.75} />
@@ -252,7 +252,7 @@ function TaskFilterButton(props: { filter: TaskFilter; channels: string[]; owner
     >
       <div className="filter-form">
         <div className="filter-row">
-          <span className="filter-name">channel</span>
+          <span className="filter-name">Channel</span>
           <Suggest
             prefix="#"
             value={channel}
@@ -267,24 +267,24 @@ function TaskFilterButton(props: { filter: TaskFilter; channels: string[]; owner
           />
         </div>
         <div className="filter-row">
-          <span className="filter-name">labels</span>
+          <span className="filter-name">Labels</span>
           <div className="label-add">
-            <Suggest value={key} onChange={setKey} items={[...props.known.keys()].filter((k) => !k.startsWith('board.'))} placeholder="key" onEnter={() => (value ? addLabel() : valueRef.current?.querySelector('input')?.focus())} />
+            <Suggest value={key} onChange={setKey} items={[...props.known.keys()].filter((k) => !k.startsWith('board.'))} placeholder="Key" onEnter={() => (value ? addLabel() : valueRef.current?.querySelector('input')?.focus())} />
             <span className="faint">=</span>
             <div ref={valueRef} className="grow">
-              <Suggest value={value} onChange={setValue} items={[...(props.known.get(key.trim()) ?? [])]} placeholder="any (or a|b)" onEnter={addLabel} />
+              <Suggest value={value} onChange={setValue} items={[...(props.known.get(key.trim()) ?? [])]} placeholder="Any (or a|b)" onEnter={addLabel} />
             </div>
             <button className="send small" disabled={!key.trim()} onClick={addLabel}>
-              add
+              Add
             </button>
           </div>
         </div>
         <div className="filter-row">
-          <span className="filter-name">owner</span>
+          <span className="filter-name">Owner</span>
           {who('owner', props.owners)}
         </div>
         <div className="filter-row">
-          <span className="filter-name">for</span>
+          <span className="filter-name">For</span>
           {who('for', props.assignees)}
         </div>
       </div>

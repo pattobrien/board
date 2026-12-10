@@ -11,26 +11,26 @@ const found = (typed: string) => find(places(CHANNELS), typed).map((place) => (p
 
 describe('going somewhere by name', () => {
   it('lists the views, then every channel by name, with nothing typed', () => {
-    expect(found('')).toEqual(['inbox', 'activity', 'tasks', 'settings', '#deploys', '#general', '#incidents', '#ops/deploys', '#redeploys', '#teams/web/bugs', '#teams/web/deploys'])
+    expect(found('')).toEqual(['Inbox', 'Activity', 'Tasks', 'Settings', '#deploys', '#general', '#incidents', '#ops/deploys', '#redeploys', '#teams/web/bugs', '#teams/web/deploys'])
     expect(found('   ')).toEqual(found(''))
   })
 
   it('goes to the view a name is for: the page opens it at the path the name goes to', () => {
     const opens = (name: string) => route(places(CHANNELS).find((place) => place.name === name)!.to)
     expect(opens('teams/web/deploys')).toEqual({ view: 'channel', channel: 'teams/web/deploys' })
-    expect(opens('inbox')).toEqual({ view: 'inbox' })
-    expect(opens('activity')).toEqual({ view: 'activity' })
-    expect(opens('tasks')).toEqual({ view: 'tasks' })
-    expect(opens('settings')).toEqual({ view: 'settings', section: 'access', open: null })
+    expect(opens('Inbox')).toEqual({ view: 'inbox' })
+    expect(opens('Activity')).toEqual({ view: 'activity' })
+    expect(opens('Tasks')).toEqual({ view: 'tasks' })
+    expect(opens('Settings')).toEqual({ view: 'settings', section: 'access', open: null })
   })
 
   it('lists your own pages before the views, and goes to the inbox where one at / moved it', () => {
     const home = { path: '/', name: 'home', show: () => null }
     const all = places(['general'], [home])
-    expect(all.map((place) => place.name)).toEqual(['home', 'inbox', 'activity', 'tasks', 'settings', 'general'])
+    expect(all.map((place) => place.name)).toEqual(['home', 'Inbox', 'Activity', 'Tasks', 'Settings', 'general'])
     const opens = (name: string) => route(all.find((place) => place.name === name)!.to, [home])
     expect(opens('home')).toEqual({ view: 'page', page: home })
-    expect(opens('inbox')).toEqual({ view: 'inbox' })
+    expect(opens('Inbox')).toEqual({ view: 'inbox' })
     expect(find(all, 'ho').map((place) => place.name)).toEqual(['home'])
   })
 
@@ -41,7 +41,7 @@ describe('going somewhere by name', () => {
   it('finds a name by its letters in order, after every name that holds them together', () => {
     expect(found('twd')).toEqual(['#teams/web/deploys'])
     // Only `incidents` holds `ts` together. The rest have a `t`, then an `s` somewhere after it.
-    expect(found('ts')).toEqual(['#incidents', 'tasks', 'settings', '#teams/web/bugs', '#teams/web/deploys'])
+    expect(found('ts')).toEqual(['#incidents', 'Tasks', 'Settings', '#teams/web/bugs', '#teams/web/deploys'])
   })
 
   it('finds only the names that hold every word typed, whatever its case', () => {
@@ -51,7 +51,7 @@ describe('going somewhere by name', () => {
   })
 
   it('finds a view like any channel', () => {
-    expect(found('task')).toEqual(['tasks'])
+    expect(found('task')).toEqual(['Tasks'])
     expect(found('zzz')).toEqual([])
   })
 })

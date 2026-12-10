@@ -6,7 +6,7 @@ import { Avatar } from './message.tsx'
 import { Ago, here, Link, navigate, useTypeToFocus, type Where } from './nav.tsx'
 import { followKey, inboxRows, itemId, itemKind, itemNamed, itemNews, itemShows, itemUnread, namesOf, nextUnread, snoozedAt, unreadIn, type InboxList, type State } from './store.ts'
 import { ContextMenuArea, Header, Menu, MenuItem, MenuSeparator, nativeMenu } from './ui.tsx'
-import { authorName, firstLine, flat, unmarked, until, withNames } from './words.ts'
+import { authorName, capital, firstLine, flat, unmarked, until, withNames } from './words.ts'
 
 // Your inbox: what reached whoever the page reads as. Its list runs down the left, a row an item,
 // the one something last arrived in first, and the item the page is at shows beside it with its
@@ -16,10 +16,10 @@ import { authorName, firstLine, flat, unmarked, until, withNames } from './words
 const LISTS: readonly InboxList[] = ['all', 'unread', 'read', 'snoozed']
 
 const EMPTY: Record<InboxList, string> = {
-  all: 'nothing here yet: a mention arrives here, and so does what is written where you follow',
-  unread: 'nothing unread',
-  read: 'nothing read',
-  snoozed: 'nothing snoozed',
+  all: 'Nothing here yet: a mention arrives here, and so does what is written where you follow',
+  unread: 'Nothing unread',
+  read: 'Nothing read',
+  snoozed: 'Nothing snoozed',
 }
 
 /** Why an item is here, as the word its row says before where it is. One that's there for its channel is told by the channel alone. */
@@ -149,30 +149,30 @@ export function Inbox(props: { state: State; now: number; lead: ReactNode; where
   /** The way back to the list, where the page is too narrow to show it beside what's open: an item, or the end of a pass. */
   const back = (
     <Link to={here({ params: { item: null } })} className="clear inbox-back">
-      list
+      List
     </Link>
   )
   return (
     <>
-      <Header title="inbox" meta={refused !== null || !listed ? undefined : left === 0 ? 'nothing unread' : `${left} unread`} live={state.live} lead={props.lead}>
+      <Header title="Inbox" meta={refused !== null || !listed ? undefined : left === 0 ? 'Nothing unread' : `${left} unread`} live={state.live} lead={props.lead}>
         {item ? (
           <span className="inbox-acts">
             {back}
-            <button className="act" title="keep it unread, and go on to the next unread (←)" onClick={keep}>
-              ← keep unread
+            <button className="act" title="Keep it unread, and go on to the next unread (←)" onClick={keep}>
+              ← Keep unread
             </button>
-            <Menu trigger="snooze" title="hide it for a while, and go on" className="act">
+            <Menu trigger="Snooze" title="Hide it for a while, and go on" className="act">
               {LATER.map(([name, when]) => (
                 <MenuItem key={name} onClick={() => snooze(when(new Date()))}>
-                  {name}
+                  {capital(name)}
                 </MenuItem>
               ))}
             </Menu>
-            <button className="act" title="take it out of your inbox, and go on (delete)" onClick={remove}>
-              remove
+            <button className="act" title="Take it out of your inbox, and go on (Delete)" onClick={remove}>
+              Remove
             </button>
-            <button className="act primary" title="on to the next unread (→)" onClick={move}>
-              next →
+            <button className="act primary" title="On to the next unread (→)" onClick={move}>
+              Next →
             </button>
           </span>
         ) : asked === END ? (
@@ -188,13 +188,13 @@ export function Inbox(props: { state: State; now: number; lead: ReactNode; where
             <nav className="tabs plain">
               {LISTS.map((name) => (
                 <Link key={name} to={here({ params: { show: name === 'all' ? null : name } })} className="tab" current={list === name}>
-                  {name}
+                  {capital(name)}
                 </Link>
               ))}
             </nav>
             <div className="page">
               {rows.length === 0 ? (
-                <p className="empty">{loading ? 'loading…' : EMPTY[list]}</p>
+                <p className="empty">{loading ? 'Loading…' : EMPTY[list]}</p>
               ) : (
                 <div className="inbox-items">
                   {rows.map((row) => (
@@ -211,7 +211,7 @@ export function Inbox(props: { state: State; now: number; lead: ReactNode; where
                     void board.olderInbox(list).finally(() => setReading(false))
                   }}
                 >
-                  load older
+                  Load older
                 </button>
               )}
             </div>
@@ -222,10 +222,10 @@ export function Inbox(props: { state: State; now: number; lead: ReactNode; where
               props.thread(shown.current ?? item, [...item.reasons, ...itemNews(shown.current ?? item)].join(' · '))
             ) : asked === END ? (
               <div className="inbox-end">
-                <p>{left === 0 ? 'nothing unread' : `${left} still unread`}</p>
+                <p>{left === 0 ? 'Nothing unread' : `${left} still unread`}</p>
                 {left > 0 && (
                   <button className="act" onClick={() => void board.nextUnread(null).then((next) => navigate(at(next)))}>
-                    go again
+                    Go again
                   </button>
                 )}
               </div>
@@ -247,7 +247,7 @@ export function Inbox(props: { state: State; now: number; lead: ReactNode; where
 export function InboxRow({ item, state, names, now, open, unread: markUnread }: { item: InboxItemView; state: State; names: Record<string, string>; now: number; open: boolean; unread: (id: string) => void }) {
   /** What a message says, as it reads: its files' names when it says nothing. */
   const says = (message: InboxItemView['first'], text: (written: string) => string) =>
-    message.deleted ? 'message removed' : text(withNames(message.text, names)) || (message.attachments ?? []).map((file) => file.name).join(', ')
+    message.deleted ? 'Message removed' : text(withNames(message.text, names)) || (message.attachments ?? []).map((file) => file.name).join(', ')
   // What was written last in it: the message itself, for one that was added by itself.
   const { first, last: said } = itemShows(state, item)
   const kind = itemKind(item)
@@ -261,23 +261,23 @@ export function InboxRow({ item, state, names, now, open, unread: markUnread }: 
   const go = () => navigate(at(item))
   const menu = (
     <>
-      <MenuItem onClick={() => (unread ? void board.markRead(id) : markUnread(id))}>{unread ? 'mark read' : 'mark unread'}</MenuItem>
+      <MenuItem onClick={() => (unread ? void board.markRead(id) : markUnread(id))}>{unread ? 'Mark read' : 'Mark unread'}</MenuItem>
       <MenuSeparator />
       {snoozed ? (
-        <MenuItem onClick={() => void board.snooze(id, null)}>end snooze</MenuItem>
+        <MenuItem onClick={() => void board.snooze(id, null)}>End snooze</MenuItem>
       ) : (
         LATER.map(([name, when]) => (
           <MenuItem key={name} onClick={() => void board.snooze(id, when(new Date()))}>
-            snooze {name}
+            Snooze {name}
           </MenuItem>
         ))
       )}
       <MenuSeparator />
       {state.inbox.follows !== null && (
-        <MenuItem onClick={() => void board.setFollowing({ thread: item.thread }, !followed)}>{followed ? 'unfollow thread' : 'follow thread'}</MenuItem>
+        <MenuItem onClick={() => void board.setFollowing({ thread: item.thread }, !followed)}>{followed ? 'Unfollow thread' : 'Follow thread'}</MenuItem>
       )}
       <MenuItem danger onClick={() => void board.removeFromInbox(item)}>
-        remove from inbox
+        Remove from inbox
       </MenuItem>
     </>
   )
@@ -303,11 +303,11 @@ export function InboxRow({ item, state, names, now, open, unread: markUnread }: 
             <Ago iso={item.at} />
           </span>
           <span className="inbox-said">{says(said, flat)}</span>
-          <span className="inbox-kind" title={[...item.reasons, ...itemNews(item)].join(' · ')}>
+          <span className="inbox-kind" title={capital([...item.reasons, ...itemNews(item)].join(' · '))}>
             {Mark ? <Mark size={13} strokeWidth={1.75} /> : null}
             <span className="inbox-where">
-              {/* A snoozed one says when it's back in place of why it's there: its mark still says that. */}
-              {snoozed ? `back ${until(item.snoozed!, now)} · ` : `${item.unreadTask ? `${item.unreadTask} · ` : ''}${kind && KINDS[kind] ? `${KINDS[kind]} in ` : ''}`}
+              {/* A snoozed one says when it's back in place of why it's there: its mark still says that. The line starts with a capital, whichever word is first. */}
+              {snoozed ? `Back ${until(item.snoozed!, now)} · ` : capital(`${item.unreadTask ? `${item.unreadTask} · ` : ''}${kind && KINDS[kind] ? `${KINDS[kind]} in ` : ''}`)}
               <b>#{item.first.channel}</b>
               {said.id === first.id ? null : ` · ${says(first, (written) => unmarked(firstLine(written)))}`}
             </span>
@@ -320,7 +320,7 @@ export function InboxRow({ item, state, names, now, open, unread: markUnread }: 
               {news > 99 ? '99+' : news}
             </i>
           ) : null}
-          <Menu trigger={<Ellipsis size={15} strokeWidth={1.75} />} title="more">
+          <Menu trigger={<Ellipsis size={15} strokeWidth={1.75} />} title="More">
             {menu}
           </Menu>
         </span>
@@ -336,7 +336,7 @@ export function FollowToggle({ what, state }: { what: board.Followed; state: Sta
   const follow = follows[followKey(what)]
   const noun = 'channel' in what ? `#${what.channel}` : 'this thread'
   const why = follow?.by === 'posted' ? ', since you posted in it' : follow?.by === 'mentioned' ? ', since you were mentioned in it' : ''
-  const title = follow ? `following ${noun}${why}: unfollow` : `follow ${noun}: what's written here reaches your inbox`
+  const title = follow ? `Following ${noun}${why}: unfollow` : `Follow ${noun}: what's written here reaches your inbox`
   return (
     <button className={`tool${follow ? ' on' : ''}`} aria-pressed={follow !== undefined} title={title} onClick={() => void board.setFollowing(what, !follow)}>
       {follow ? <BellRing size={15} strokeWidth={1.75} /> : <Bell size={15} strokeWidth={1.75} />}

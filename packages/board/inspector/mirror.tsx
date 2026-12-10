@@ -55,8 +55,8 @@ function CopyLine({ text }: { text: string }) {
       <button
         type="button"
         className="tool"
-        title={copied ? 'copied' : 'copy'}
-        aria-label={copied ? 'copied' : 'copy'}
+        title={copied ? 'Copied' : 'Copy'}
+        aria-label={copied ? 'Copied' : 'Copy'}
         onClick={() =>
           void navigator.clipboard.writeText(text).then(() => {
             setCopied(true)
@@ -103,7 +103,7 @@ function MirrorForm({ channel, suggest }: { channel: string; suggest: string }) 
       <p className="hint">Vercel's Slack app has to be in the channel: /invite @Vercel. Nothing syncs until someone there accepts it.</p>
       {refused && <p className="hint refused">{refused}</p>}
       <button type="submit" className="send small" disabled={asking || slack.trim() === ''}>
-        {asking ? 'asking…' : 'mirror'}
+        {asking ? 'Asking…' : 'Mirror'}
       </button>
     </form>
   )
@@ -137,7 +137,7 @@ function MirrorCommand({ channel, suggest, state }: { channel: string; suggest: 
         <>
           <p className="hint refused">The board hasn't said where it is, so no command names it yet.</p>
           <button type="button" className="act" onClick={() => void board.loadDiscovery()}>
-            ask again
+            Ask again
           </button>
         </>
       )}
@@ -163,7 +163,7 @@ export function Mirror({ channel, state, suggest = '', label }: { channel: strin
   const may = person && (viewer.may('sync', channel) || viewer.may('manage', channel))
   if (!sync && !may && person) return null
   const slack = sync ? slackOf(sync) : ''
-  const title = !sync ? 'mirror in Slack' : sync.state === 'active' ? `mirrored in ${slack}` : sync.state === 'pending' ? `waiting for ${slack} to accept` : `its mirror in ${slack} stopped`
+  const title = !sync ? 'Mirror in Slack' : sync.state === 'active' ? `Mirrored in ${slack}` : sync.state === 'pending' ? `Waiting for ${slack} to accept` : `Its mirror in ${slack} stopped`
   return (
     <Panel
       title={title}
@@ -190,7 +190,7 @@ export function Mirror({ channel, state, suggest = '', label }: { channel: strin
             </p>
             {may && (
               <button type="button" className="act danger" onClick={() => void board.unmirror(sync.id)}>
-                stop mirroring
+                Stop mirroring
               </button>
             )}
           </>
@@ -201,7 +201,7 @@ export function Mirror({ channel, state, suggest = '', label }: { channel: strin
             <CopyLine text={acceptCommand(sync)} />
             {may && (
               <button type="button" className="act" onClick={() => void board.unmirror(sync.id)}>
-                take it back
+                Take it back
               </button>
             )}
           </>

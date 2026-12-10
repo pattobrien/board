@@ -7,30 +7,30 @@ import { Ago, here, navigate, type Where } from './nav.tsx'
 import { Actions } from './settings.tsx'
 import { canFromLines, nameOf, type State, type Viewer } from './store.ts'
 import { fieldMenu, nativeMenu, Panel, Suggest, Unlisted } from './ui.tsx'
-import { principalName, said } from './words.ts'
+import { grantedTo, said } from './words.ts'
 
 // Access: what you may do, the grants that let everyone else in, and the board's own answer to
 // "who decides this channel, for whom". The page shows what the board says; it works nothing out.
 
 /** Who a grant, or a question, can be about, and what the page asks to name one. */
 const KINDS = {
-  user: { label: 'user', fields: [{ name: 'id', placeholder: 'email, or a user ID' }] },
+  user: { label: 'User', fields: [{ name: 'id', placeholder: 'Email, or a user ID' }] },
   project: {
-    label: 'project',
+    label: 'Project',
     fields: [
-      { name: 'id', placeholder: 'project name or ID' },
-      { name: 'environment', placeholder: 'environment (production)' },
+      { name: 'id', placeholder: 'Project name or ID' },
+      { name: 'environment', placeholder: 'Environment (production)' },
     ],
   },
   github: {
-    label: 'github',
+    label: 'GitHub',
     fields: [
       { name: 'id', placeholder: 'owner/repository' },
-      { name: 'workflow', placeholder: 'workflow, e.g. ci.yml (any)' },
-      { name: 'branch', placeholder: 'branch (any)' },
+      { name: 'workflow', placeholder: 'Workflow, e.g. ci.yml (any)' },
+      { name: 'branch', placeholder: 'Branch (any)' },
     ],
   },
-  app: { label: 'app', fields: [{ name: 'id', placeholder: 'app slug or client ID' }] },
+  app: { label: 'App', fields: [{ name: 'id', placeholder: 'App slug or client ID' }] },
 } as const
 type Kind = keyof typeof KINDS
 const isKind = (value: string | null): value is Kind => value !== null && value in KINDS
@@ -50,17 +50,17 @@ export function Access(props: { state: State; viewer: Viewer; where: Where }) {
           <NewGrant />
         </Actions>
       )}
-      <h3>you</h3>
+      <h3>You</h3>
       <div className="grant-row" {...nativeMenu}>
         <span className="faint" />
         <span className="grant-who">{nameOf(state, me.actor)}</span>
         <Can can={me.can} />
       </div>
-      <h3>explain</h3>
+      <h3>Explain</h3>
       <Explain state={state} where={props.where} />
-      <h3>grants</h3>
+      <h3>Grants</h3>
       <Unlisted listed={grants} />
-      {grants.is === 'here' && grants.items.length === 0 && <p className="empty">no grants</p>}
+      {grants.is === 'here' && grants.items.length === 0 && <p className="empty">No grants</p>}
       {grants.is === 'here' && grants.items.map((grant) => <GrantRow key={grant.id} grant={grant} state={state} revoke={viewer.manages} />)}
     </>
   )
@@ -80,13 +80,13 @@ function Can({ can }: { can: Record<string, 'all' | readonly string[]> }) {
 }
 
 function GrantRow({ grant, state, revoke }: { grant: GrantView; state: State; revoke: boolean }) {
-  const who = grant.principals.map(principalName).join(', ')
+  const who = grantedTo(grant.principals)
   return (
     <div className="grant-row" {...nativeMenu}>
       <span className="faint">{grant.id}</span>
       <span className="grant-who" title={who}>
         {who}
-        {grant.capped && <span className="badge" title="a person's team role caps what it gives them">capped by role</span>}
+        {grant.capped && <span className="badge" title="A person's team role caps what it gives them">Capped by role</span>}
       </span>
       <Can can={grant.can} />
       <span className="faint small">
@@ -95,12 +95,12 @@ function GrantRow({ grant, state, revoke }: { grant: GrantView; state: State; re
             {nameOf(state, grant.by)} · <Ago iso={grant.at} />
           </>
         ) : (
-          "the board's own"
+          "The board's own"
         )}
       </span>
       {revoke && (
         <button className="act quiet" onClick={() => confirm(`Revoke ${grant.id}? ${who} can't use what it gave from their next request.`) && void board.revokeGrant(grant.id)}>
-          revoke
+          Revoke
         </button>
       )}
     </div>
@@ -143,7 +143,7 @@ function Who<K extends string>(props: { kinds: readonly K[]; labels: Record<K, s
 }
 
 const EXPLAIN_KINDS = ['you', 'user', 'project', 'github', 'app'] as const
-const EXPLAIN_LABELS = { you: 'you', user: 'user', project: 'project', github: 'github', app: 'app' }
+const EXPLAIN_LABELS = { you: 'You', user: 'User', project: 'Project', github: 'GitHub', app: 'App' }
 const FIELDS = ['id', 'environment', 'workflow', 'branch']
 
 /** Asks the board which grants decide a channel, for you or a principal you name. The question lives in the URL. */
@@ -187,7 +187,7 @@ function Explain({ state, where }: { state: State; where: Where }) {
         <span className="faint">for</span>
         <Who kinds={EXPLAIN_KINDS} labels={EXPLAIN_LABELS} kind={kind} onKind={setKind} fields={fields} onField={(name, value) => setFields((current) => ({ ...current, [name]: value }))} />
         <button type="submit" className="send small" disabled={!channel.trim()}>
-          explain
+          Explain
         </button>
       </div>
       {answer && 'problem' in answer && <p className="hint error-text">{answer.problem}</p>}
@@ -205,7 +205,7 @@ function Explained({ explanation, subject, state }: { explanation: Explanation; 
         In <b>#{channel}</b>, {subject} may {can.length > 0 ? <b>{can.join(', ')}</b> : <b>do nothing</b>}.
       </p>
       <dl className="facts">
-        <dt>decided</dt>
+        <dt>Decided</dt>
         <dd>
           {pattern === null ? (
             can.length > 0 ? 'by no grant: the board lets its own code and deployments in' : 'by no grant: nothing lets them in'
@@ -218,7 +218,7 @@ function Explained({ explanation, subject, state }: { explanation: Explanation; 
         </dd>
         {capped !== null && (
           <>
-            <dt>capped</dt>
+            <dt>Capped</dt>
             <dd>by their team role: {capped}</dd>
           </>
         )}
@@ -231,7 +231,7 @@ function Explained({ explanation, subject, state }: { explanation: Explanation; 
 }
 
 const GRANT_KINDS = ['user', 'project', 'github', 'app', 'all-users', 'all-projects', 'all-apps', 'everyone'] as const
-const GRANT_LABELS = { user: 'user', project: 'project', github: 'github', app: 'app', 'all-users': 'every user', 'all-projects': 'every project', 'all-apps': 'every app', everyone: 'everyone' }
+const GRANT_LABELS = { user: 'User', project: 'Project', github: 'GitHub', app: 'App', 'all-users': 'Every user', 'all-projects': 'Every project', 'all-apps': 'Every app', everyone: 'Everyone' }
 
 /** The principal the fields name, as a grant takes one. */
 function principalOf(kind: (typeof GRANT_KINDS)[number], fields: Record<string, string>): PrincipalInput {
@@ -269,10 +269,10 @@ function NewGrant() {
   }
   return (
     <Panel
-      title="a new grant"
+      title="A new grant"
       trigger={
         <>
-          <Plus size={14} /> grant
+          <Plus size={14} /> Grant
         </>
       }
       triggerClass="act"
@@ -295,7 +295,7 @@ function NewGrant() {
           <p className="hint">A line per pattern: all, none, or any of {PERMISSIONS.join(', ')}.</p>
         )}
         <button type="submit" className="send small" disabled={busy || !named || !lines.trim()}>
-          grant
+          Grant
         </button>
       </form>
     </Panel>

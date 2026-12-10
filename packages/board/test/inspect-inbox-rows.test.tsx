@@ -73,22 +73,22 @@ describe("a row of the inspector's inbox", () => {
     expect(row(item(start, reply, { reasons: ['channel', 'mention'], unread: 2, unreadFrom: 'grace-2' }))).toEqual({
       who: 'Grace Hopper',
       said: 'fixed in og.tsx: it read the wrong width',
-      where: 'mention in #web · The og image is cropped',
+      where: 'Mention in #web · The og image is cropped',
       unread: '2',
       lit: true,
     })
     // A thread nobody answered: its start is what's said, so it isn't named again.
-    expect(row(item(start, start))).toEqual({ who: 'Ada Lovelace', said: 'The og image is cropped at 390px', where: 'thread in #web', unread: null, lit: false })
+    expect(row(item(start, start))).toEqual({ who: 'Ada Lovelace', said: 'The og image is cropped at 390px', where: 'Thread in #web', unread: null, lit: false })
     // One that's there for its channel is told by the channel alone, and a count past two digits is cut.
     expect(row(item(start, start, { reasons: ['channel'], unread: 120 }))).toMatchObject({ where: '#web', unread: '99+' })
     // One that's there for its task says so, and what the task did while that's unread: it counts as one more thing to read.
-    expect(row(item(start, start, { reasons: ['task'] }))).toMatchObject({ where: 'task in #web', unread: null, lit: false })
-    expect(row(item(start, start, { reasons: ['task'], unreadTask: 'assigned' }))).toMatchObject({ where: 'assigned · task in #web', unread: '1', lit: true })
-    expect(row(item(start, reply, { reasons: ['mention', 'task'], unreadTask: 'ready', unread: 2, unreadFrom: 'grace-2' }))).toMatchObject({ where: 'ready · mention in #web · The og image is cropped', unread: '3', lit: true })
+    expect(row(item(start, start, { reasons: ['task'] }))).toMatchObject({ where: 'Task in #web', unread: null, lit: false })
+    expect(row(item(start, start, { reasons: ['task'], unreadTask: 'assigned' }))).toMatchObject({ where: 'Assigned · task in #web', unread: '1', lit: true })
+    expect(row(item(start, reply, { reasons: ['mention', 'task'], unreadTask: 'ready', unread: 2, unreadFrom: 'grace-2' }))).toMatchObject({ where: 'Ready · mention in #web · The og image is cropped', unread: '3', lit: true })
     // A snoozed one says when it's back, where it would say why.
-    expect(row(item(start, start, { reasons: ['added'], snoozed: '2026-12-08T15:00:00.000Z' })).where).toBe('back in 3h · #web')
+    expect(row(item(start, start, { reasons: ['added'], snoozed: '2026-12-08T15:00:00.000Z' })).where).toBe('Back in 3h · #web')
     // A message that says nothing is told by its files, and a removed one says so.
     expect(row(item(start, message('grace-3', '', { re: 'ada-1', attachments: [{ name: 'og.png' }] } as Partial<MessageView>))).said).toBe('og.png')
-    expect(row(item(start, message('grace-4', 'oops', { re: 'ada-1', deleted: true } as Partial<MessageView>))).said).toBe('message removed')
+    expect(row(item(start, message('grace-4', 'oops', { re: 'ada-1', deleted: true } as Partial<MessageView>))).said).toBe('Message removed')
   })
 })

@@ -12,7 +12,7 @@ import { LOGOS } from './logos.ts'
 import { Ago } from './nav.tsx'
 import { bodyParts, continues, isTask, schemaOf, sourcePlatform, type Groupable, type Pending, type ReplySummary, type State } from './store.ts'
 import { TaskLine } from './task.tsx'
-import { authorName, fileSize, shownName, timingWords } from './words.ts'
+import { authorName, capital, fileSize, shownName, timingWords } from './words.ts'
 import { ContextMenuArea, EmojiPicker, fieldMenu, LabelEditor, Panel, Menu, MenuEmojiRow, MenuItem, MenuSeparator, nativeMenu, type KnownLabels } from './ui.tsx'
 
 const MENU_EMOJI = ['thumbs_up', 'heart', 'laugh', 'party', 'eyes', 'check']
@@ -131,7 +131,7 @@ export function Links({ items }: { items: MessageView['links'] }) {
           <div className="link-meta" {...nativeMenu}>
             {link.snapshot && <span className="author">{link.snapshot.author}</span>}
             {link.message !== null && <span className="faint">#{link.message}</span>}
-            <a href={link.url} target="_blank" rel="noreferrer">{link.snapshot ? 'open' : link.url}</a>
+            <a href={link.url} target="_blank" rel="noreferrer">{link.snapshot ? 'Open' : link.url}</a>
             {!link.snapshot && <span className="faint">couldn't read it: {link.unavailable ?? 'unknown'}</span>}
           </div>
           {link.snapshot?.text && <Text text={link.snapshot.text} />}
@@ -190,7 +190,7 @@ function AttachmentView({ attachment }: { attachment: Attachment }) {
   if (media === 'video')
     return <span className="attachment-media" title={title}>{url && <video src={url} controls preload="metadata" />}</span>
   return (
-    <button className="file" title={`download ${attachment.name}`} onClick={() => void board.saveAttachment(attachment)}>
+    <button className="file" title={`Download ${attachment.name}`} onClick={() => void board.saveAttachment(attachment)}>
       <FileText size={14} strokeWidth={1.75} />
       <span className="file-name">{attachment.name}</span>
       <span className="faint">{fileSize(attachment.size)}</span>
@@ -214,7 +214,7 @@ export function SourceLogo({ platform }: { platform: string }) {
   const source = SOURCES[platform]
   if (!source) return <span className="source text">{platform.slice(0, 1)}</span>
   return (
-    <span className="source" title={`from ${source.name}`}>
+    <span className="source" title={`From ${source.name}`}>
       <svg viewBox="0 0 24 24" aria-label={source.name}>
         {source.paths.map((path, i) => (
           <path key={i} d={path.d} fill={path.fill} />
@@ -238,8 +238,8 @@ const day = (iso: string) => new Date(iso).toDateString()
 function dayLabel(iso: string, now: number): string {
   const date = new Date(iso)
   const today = new Date(now)
-  if (date.toDateString() === today.toDateString()) return 'today'
-  if (date.toDateString() === new Date(now - 86_400_000).toDateString()) return 'yesterday'
+  if (date.toDateString() === today.toDateString()) return 'Today'
+  if (date.toDateString() === new Date(now - 86_400_000).toDateString()) return 'Yesterday'
   return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
@@ -248,7 +248,7 @@ export function Divider({ children, fresh = false }: { children?: ReactNode; fre
   return (
     <div className={`divider${fresh ? ' new' : ''}`}>
       {children}
-      {fresh && <span className="mark">new</span>}
+      {fresh && <span className="mark">New</span>}
     </div>
   )
 }
@@ -320,15 +320,15 @@ function Editor({ m }: { m: MessageView }) {
           }
         }}
       />
-      <span className="hint">enter to save · esc to cancel</span>
+      <span className="hint">Enter to save · Esc to cancel</span>
     </div>
   )
 }
 
 const copy = (text: string, what: string) =>
   navigator.clipboard.writeText(text).then(
-    () => toast(`copied ${what}`),
-    () => toast(`couldn't copy ${what}`),
+    () => toast(`Copied ${what}`),
+    () => toast(`Couldn't copy ${what}`),
   )
 
 export function MessageRow({ m, options, continued = false }: { m: MessageView; options: RowOptions; continued?: boolean }) {
@@ -350,20 +350,20 @@ export function MessageRow({ m, options, continued = false }: { m: MessageView; 
     <>
       <MenuEmojiRow emojis={MENU_EMOJI} onPick={toggle} />
       <MenuSeparator />
-      {options.openThread && <MenuItem onClick={() => options.openThread!(thread)}>{m.re === null ? 'reply in thread' : 'open thread'}</MenuItem>}
-      <MenuItem onClick={() => setLabelsOpen(true)}>labels…</MenuItem>
+      {options.openThread && <MenuItem onClick={() => options.openThread!(thread)}>{m.re === null ? 'Reply in thread' : 'Open thread'}</MenuItem>}
+      <MenuItem onClick={() => setLabelsOpen(true)}>Labels…</MenuItem>
       {/* A thread by its first message, or a reply by itself. */}
-      <MenuItem onClick={() => void board.addToInbox(m.id)}>{m.re === null ? 'add thread to inbox' : 'add to inbox'}</MenuItem>
-      {m.text && <MenuItem onClick={() => void copy(m.text, 'text')}>copy text</MenuItem>}
+      <MenuItem onClick={() => void board.addToInbox(m.id)}>{m.re === null ? 'Add thread to inbox' : 'Add to inbox'}</MenuItem>
+      {m.text && <MenuItem onClick={() => void copy(m.text, 'text')}>Copy text</MenuItem>}
       <MenuItem onClick={() => void copy(String(m.id), `#${m.id}`)} hint={`#${m.id}`}>
-        copy id
+        Copy id
       </MenuItem>
       {mine && (
         <>
           <MenuSeparator />
-          <MenuItem onClick={() => setEditing(m.id)}>edit message</MenuItem>
+          <MenuItem onClick={() => setEditing(m.id)}>Edit message</MenuItem>
           <MenuItem danger onClick={() => confirm(`Delete #${m.id}? It's removed on Slack and GitHub too.`) && void board.remove(m.id)}>
-            delete message
+            Delete message
           </MenuItem>
         </>
       )}
@@ -399,17 +399,17 @@ export function MessageRow({ m, options, continued = false }: { m: MessageView; 
               </span>
               {options.context?.(m)}
               <Ago iso={m.createdAt} />
-              {m.noSync && <span className="badge">board only</span>}
+              {m.noSync && <span className="badge">Board only</span>}
               {m.schedule && (
-                <span className="badge" title={`sent by schedule ${m.schedule.id}: send ${m.schedule.n + 1}`}>
-                  <Clock size={10} /> scheduled
+                <span className="badge" title={`Sent by schedule ${m.schedule.id}: send ${m.schedule.n + 1}`}>
+                  <Clock size={10} /> Scheduled
                 </span>
               )}
             </div>
           )}
           {m.deleted ? (
             <div className="removed" {...nativeMenu}>
-              message removed
+              Message removed
             </div>
           ) : editing ? (
             <Editor m={m} />
@@ -439,7 +439,7 @@ export function MessageRow({ m, options, continued = false }: { m: MessageView; 
           )}
           {Object.entries(m.undelivered ?? {}).map(([target, error]) => (
             <div key={target} className="undelivered">
-              ✗ didn't reach {target}: {error}
+              ✗ Didn't reach {target}: {error}
             </div>
           ))}
           {replies && replies.count > 0 && options.openThread && (
@@ -456,24 +456,24 @@ export function MessageRow({ m, options, continued = false }: { m: MessageView; 
         </div>
         {active && !m.deleted && (
           <div className="actions">
-            <button className="tool" title={`${reacted('thumbs_up') ? 'remove' : 'react'} 👍`} onClick={() => toggle('thumbs_up')}>
+            <button className="tool" title={`${reacted('thumbs_up') ? 'Remove' : 'React'} 👍`} onClick={() => toggle('thumbs_up')}>
               👍
             </button>
             <EmojiPicker trigger={<SmilePlus size={15} strokeWidth={1.75} />} onPick={toggle} onOpenChange={setMenuOpen} />
             {options.openThread && (
-              <button className="tool" title={m.re === null ? 'reply in thread' : 'open thread'} onClick={() => options.openThread!(thread)}>
+              <button className="tool" title={m.re === null ? 'Reply in thread' : 'Open thread'} onClick={() => options.openThread!(thread)}>
                 <MessageSquare size={15} strokeWidth={1.75} />
               </button>
             )}
-            <button className="tool" title="labels" onClick={() => setLabelsOpen(true)}>
+            <button className="tool" title="Labels" onClick={() => setLabelsOpen(true)}>
               <Tag size={15} strokeWidth={1.75} />
             </button>
-            <Menu trigger={<Ellipsis size={15} strokeWidth={1.75} />} title="more" onOpenChange={setMenuOpen}>
+            <Menu trigger={<Ellipsis size={15} strokeWidth={1.75} />} title="More" onOpenChange={setMenuOpen}>
               {items}
             </Menu>
           </div>
         )}
-        <Panel title="labels" open={labelsOpen} onOpenChange={setLabelsOpen} anchor={row}>
+        <Panel title="Labels" open={labelsOpen} onOpenChange={setLabelsOpen} anchor={row}>
           <LabelEditor
             labels={m.labels}
             known={options.known}
@@ -518,7 +518,7 @@ export function PendingRow({ post, me, continued = false }: { post: Pending; me:
     <div className={`message pending${continued ? ' continued' : ''}${post.error ? ' failed' : ''}`}>
       <div className="gutter">
         {continued ? (
-          <span className="gutter-time shown" title={status}>
+          <span className="gutter-time shown" title={capital(status)}>
             …
           </span>
         ) : (
@@ -532,7 +532,7 @@ export function PendingRow({ post, me, continued = false }: { post: Pending; me:
             <span className="time">{status}</span>
             {post.later && (
               <span className="badge">
-                <Clock size={10} /> {timingWords(post.later)}
+                <Clock size={10} /> {capital(timingWords(post.later))}
               </span>
             )}
           </div>
@@ -552,7 +552,7 @@ export function PendingRow({ post, me, continued = false }: { post: Pending; me:
         )}
         {post.error && (
           <div className="undelivered">
-            ✗ {post.error} · <button onClick={() => void board.retry(post)}>retry</button> · <button onClick={() => board.discard(post.key)}>discard</button>
+            ✗ {post.error} · <button onClick={() => void board.retry(post)}>Retry</button> · <button onClick={() => board.discard(post.key)}>Discard</button>
           </div>
         )}
       </div>

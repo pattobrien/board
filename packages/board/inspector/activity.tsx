@@ -25,7 +25,7 @@ export function Activity(props: { state: State; options: RowOptions; known: Know
   const pending = filtering(filter) ? [] : state.pending.filter((post) => post.re === null)
   return (
     <>
-      <Header title="activity" meta={state.activityRefused === null ? 'the latest across every channel' : 'the latest of what this page has loaded'} live={state.live} lead={lead}>
+      <Header title="Activity" meta={state.activityRefused === null ? 'The latest across every channel' : 'The latest of what this page has loaded'} live={state.live} lead={lead}>
         <FilterControls filters={props.filters} />
       </Header>
       <FilterChips filter={filter} onChange={props.filters.setFilter} />
@@ -33,7 +33,7 @@ export function Activity(props: { state: State; options: RowOptions; known: Know
         {/* A board that can't read its feed's newest events across channels: its own words, where they would be. */}
         {state.activityRefused !== null && <p className="empty error">{state.activityRefused}</p>}
         {state.activityRefused === null && messages.length === 0 && pending.length === 0 && (
-          <p className="empty">{filtering(filter) ? 'nothing matches these filters' : state.cursor === null ? 'loading…' : 'nothing here yet: start a thread below'}</p>
+          <p className="empty">{filtering(filter) ? 'Nothing matches these filters' : state.cursor === null ? 'Loading…' : 'Nothing here yet: start a thread below'}</p>
         )}
         <Messages
           messages={messages}
@@ -53,7 +53,7 @@ export function Activity(props: { state: State; options: RowOptions; known: Know
       <Composer
         scope="activity"
         role="main"
-        placeholder="start a thread…"
+        placeholder="Start a thread…"
         known={known}
         people={mentionables(state)}
         channels={Object.keys(state.channels).sort()}

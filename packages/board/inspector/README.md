@@ -49,7 +49,7 @@ inbox, somewhere to go by name, and what the page shows at its path:
 import { House } from 'lucide-react'
 import { Home } from '../home.tsx'
 
-const PAGES: readonly Page[] = [{ path: '/', name: 'home', icon: <House size={14} />, show: ({ lead }) => <Home lead={lead} /> }]
+const PAGES: readonly Page[] = [{ path: '/', name: 'Home', icon: <House size={14} />, show: ({ lead }) => <Home lead={lead} /> }]
 ```
 
 `lead` is the button that brings the sidebar back, for your page's header. A page at `/` takes the

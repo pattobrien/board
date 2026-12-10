@@ -8,7 +8,7 @@ import { Ago, here, Link, SECTIONS, type Section, type Where } from './nav.tsx'
 import { Schemas } from './schemas.tsx'
 import { nameOf, type State, type Viewer } from './store.ts'
 import { Header, nativeMenu, Unlisted } from './ui.tsx'
-import { cadence, firstLine, shownName, until } from './words.ts'
+import { cadence, capital, firstLine, shownName, until } from './words.ts'
 
 // The board's configuration, apart from what's said on it: who gets in, what blocks can hold,
 // what posts later, what watches, and what syncs. One view, a tab per section.
@@ -26,11 +26,11 @@ export function Settings(props: { state: State; viewer: Viewer; now: number; lea
   const [slot, setSlot] = useState<HTMLElement | null>(null)
   return (
     <>
-      <Header title="settings" lead={props.lead} flat />
+      <Header title="Settings" lead={props.lead} flat />
       <nav className="tabs">
         {SECTIONS.map((name) => (
           <Link key={name} to={`/settings/${name}`} className="tab" current={name === section}>
-            {name}
+            {capital(name)}
           </Link>
         ))}
         <span className="tab-actions" ref={setSlot} />
@@ -59,35 +59,35 @@ function Schedules({ state, viewer, now, all }: { state: State; viewer: Viewer; 
     <>
       {listed.is === 'here' && <Actions>
         <Link to="/settings/schedules" className="tab" current={!all}>
-          pending
+          Pending
         </Link>
         <Link to="/settings/schedules?show=all" className="tab" current={all}>
-          all
+          All
         </Link>
       </Actions>}
       <Unlisted listed={listed} />
-      {listed.is === 'here' && listed.items.length === 0 && <p className="empty">nothing scheduled</p>}
+      {listed.is === 'here' && listed.items.length === 0 && <p className="empty">Nothing scheduled</p>}
       {listed.is === 'here' &&
         listed.items.map((schedule) => (
           <div key={schedule.id} className="sched-row" {...nativeMenu}>
             <span className={schedule.state === 'pending' ? 'sched-when' : 'sched-when faint'} title={schedule.next ? new Date(schedule.next).toLocaleString() : undefined}>
-              {schedule.state === 'pending' && schedule.next ? until(schedule.next, now) : schedule.state}
+              {schedule.state === 'pending' && schedule.next ? capital(until(schedule.next, now)) : capital(schedule.state)}
             </span>
-            <span className="faint">{cadence(schedule)}</span>
-            <span className="sched-text">{firstLine(schedule.text) || 'files only'}</span>
+            <span className="faint">{capital(cadence(schedule))}</span>
+            <span className="sched-text">{firstLine(schedule.text) || 'Files only'}</span>
             {schedule.re === null ? (
               <Link to={`/c/${schedule.channel}`} className="text-link">
                 #{schedule.channel}
               </Link>
             ) : (
               <Link to={here({ thread: schedule.re })} className="text-link">
-                reply in #{schedule.channel}
+                Reply in #{schedule.channel}
               </Link>
             )}
             <span className="faint small">{shownName(schedule.author)}</span>
             {schedule.state === 'pending' && (schedule.by.principal === viewer.principal || viewer.may('manage', schedule.channel)) ? (
               <button className="act quiet" onClick={() => void board.cancelSchedule(schedule.id)}>
-                cancel
+                Cancel
               </button>
             ) : (
               <span />
@@ -109,7 +109,7 @@ function Watchers({ state }: { state: State }) {
   return (
     <>
       <Unlisted listed={listed} />
-      {listed.is === 'here' && listed.items.length === 0 && <p className="empty">no watchers registered</p>}
+      {listed.is === 'here' && listed.items.length === 0 && <p className="empty">No watchers registered</p>}
       {listed.is === 'here' &&
         listed.items.map((registration) => (
           <section key={registration.owner} className="registration" {...nativeMenu}>
@@ -126,7 +126,7 @@ function Watchers({ state }: { state: State }) {
             {registration.sync.map((entry) => (
               <div key={entry.key} className="watch-row">
                 <span className="watch-id">{entry.key}</span>
-                <span className="faint">syncs {entry.platform}</span>
+                <span className="faint">Syncs {entry.platform}</span>
               </div>
             ))}
           </section>
@@ -159,11 +159,11 @@ function Sync({ state, entry }: { state: State; entry: string | null }) {
     setEvents(null)
     load()
   }, [key])
-  if (entries.length === 0 || key === null) return <p className="empty">this board syncs nothing</p>
+  if (entries.length === 0 || key === null) return <p className="empty">This board syncs nothing</p>
   return (
     <>
       <Actions>
-        <button className="tool" title="refresh" onClick={load}>
+        <button className="tool" title="Refresh" onClick={load}>
           <RefreshCw size={14} strokeWidth={1.75} />
         </button>
       </Actions>
@@ -176,8 +176,8 @@ function Sync({ state, entry }: { state: State; entry: string | null }) {
         ))}
       </nav>
       {error && <p className="empty error">{error}</p>}
-      {!error && events === null && <p className="empty">loading…</p>}
-      {events?.length === 0 && <p className="empty">no events yet</p>}
+      {!error && events === null && <p className="empty">Loading…</p>}
+      {events?.length === 0 && <p className="empty">No events yet</p>}
       {events?.map((row) => {
         const event = row.event as { kind: string; text?: string; type?: string; emoji?: string; author?: { handle?: string } }
         return (

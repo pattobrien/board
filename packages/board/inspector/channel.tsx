@@ -57,7 +57,7 @@ export function Channel(props: { channel: string; state: State; options: RowOpti
       <FilterChips filter={filter} onChange={props.filters.setFilter} />
       <Feed scope={channel} first={roots[0]?.id ?? ''} last={`${newest}+${pending.length}`} older={() => board.loadOlder(channel)}>
         {roots.length === 0 && pending.length === 0 && (
-          <p className="empty">{loading ? 'loading…' : filtering(filter) ? 'nothing matches these filters' : 'no messages yet: say something'}</p>
+          <p className="empty">{loading ? 'Loading…' : filtering(filter) ? 'Nothing matches these filters' : 'No messages yet: say something'}</p>
         )}
         <Messages messages={roots} now={options.now} options={{ ...options, summary: (m) => summaries.get(m.id) }} {...(listed ? { at: activeAt } : {})} />
         <Pendings posts={pending} me={state.me!} after={roots.at(-1)} afterHasReplies={(summaries.get(roots.at(-1)?.id ?? '')?.count ?? 0) > 0} />
@@ -65,7 +65,7 @@ export function Channel(props: { channel: string; state: State; options: RowOpti
       <Composer
         scope={`channel:${channel}`}
         role="main"
-        placeholder={`message #${channel}…`}
+        placeholder={`Message #${channel}…`}
         known={props.known}
         people={mentionables(state)}
         tasks={{ state }}

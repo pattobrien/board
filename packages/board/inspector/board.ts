@@ -113,7 +113,7 @@ export async function setProfile(next: Profile | null | undefined): Promise<bool
     // The inbox shown is that actor's.
     void openInbox()
   } catch (error) {
-    toast(`couldn't switch: ${said(error)}`)
+    toast(`Couldn't switch: ${said(error)}`)
     return false
   }
   if (next) {
@@ -252,7 +252,7 @@ export async function boot() {
       if (queue.push(event) === 1) requestAnimationFrame(flush)
     },
     (feed) => set((s) => ({ ...s, live: feed === 'live' ? 'live' : 'reconnecting' })),
-  ).catch((error) => toast(`live updates stopped: ${said(error)}`))
+  ).catch((error) => toast(`Live updates stopped: ${said(error)}`))
   // Who's who, for the names of a task's owner and holder; and the open tasks, for their count.
   void everyActor().then((actors) => set((s) => ({ ...s, actors: { ...Object.fromEntries(actors.map((actor) => [actor.id, actor])), ...s.actors } })), () => {})
   void loadSchemas()
@@ -484,7 +484,7 @@ export async function openInbox() {
     countAgain(run)
   }
   followInbox(cursor, heard, run.signal).catch((error) => {
-    if (run === reading) toast(`inbox updates stopped: ${said(error)}`)
+    if (run === reading) toast(`Inbox updates stopped: ${said(error)}`)
   })
   // What's unread past the first page, for the sidebar's dots; and what's followed, for each channel's and thread's toggle.
   void loadInboxList('unread')
@@ -608,7 +608,7 @@ export async function keepUnread(id: string, from: string): Promise<void> {
 }
 export const snooze = (id: string, until: Date | null) => inboxWrite(() => snoozeItem(id, until))
 export async function addToInbox(id: string) {
-  if (await inboxWrite(() => addItem(id))) toast('added to your inbox')
+  if (await inboxWrite(() => addItem(id))) toast('Added to your inbox')
 }
 
 /** Takes an item out, by the message it is or by its thread. */
@@ -718,7 +718,7 @@ export async function send(
       scheduledHere.add(scheduled.id)
       outgoing.delete(key)
       set((s) => ({ ...s, pending: s.pending.filter((p) => p.key !== key) }))
-      toast(`scheduled for ${new Date(scheduled.next ?? scheduled.first).toLocaleString()}`)
+      toast(`Scheduled for ${new Date(scheduled.next ?? scheduled.first).toLocaleString()}`)
       void loadSchedules()
       return
     }
@@ -792,7 +792,7 @@ export async function saveAttachment(attachment: Attachment) {
     link.download = attachment.name
     link.click()
   } catch (error) {
-    toast(`couldn't download ${attachment.name}: ${said(error)}`)
+    toast(`Couldn't download ${attachment.name}: ${said(error)}`)
   }
 }
 
@@ -1077,7 +1077,7 @@ export async function revokeGrant(id: string) {
     await askingFirst((options) => team.revokeGrant(id, options))
   } catch (error) {
     // A lockout they said no to is no failure: nothing was asked of the board again.
-    if (!lockout(error)) toast(`couldn't revoke ${id}: ${said(error)}`)
+    if (!lockout(error)) toast(`Couldn't revoke ${id}: ${said(error)}`)
   }
   await loadGrants()
 }
@@ -1103,7 +1103,7 @@ export async function cancelSchedule(id: string) {
   try {
     await team.cancelSchedule(id)
   } catch (error) {
-    toast(`couldn't cancel ${id}: ${said(error)}`)
+    toast(`Couldn't cancel ${id}: ${said(error)}`)
   }
   await loadSchedules()
 }
@@ -1139,7 +1139,7 @@ export async function createChannel(path: string, options: { private?: boolean }
     if (!created) toast(`#${path} is there already`)
     return true
   } catch (error) {
-    toast(`couldn't make #${path}: ${said(error)}`)
+    toast(`Couldn't make #${path}: ${said(error)}`)
     return false
   }
 }

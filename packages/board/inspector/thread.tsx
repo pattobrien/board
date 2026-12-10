@@ -66,24 +66,24 @@ export function ThreadPane(props: { id: string; target: Where['target']; state: 
   const options: RowOptions = { me: state.me!.actor, now: props.now, known: props.known, platforms, schemas: state.schemas, names }
   return (
     <>
-      <Header title={isTask(t?.root) ? 'task' : 'thread'} meta={t ? `in #${t.root.channel}${props.one ? ` · ${props.one.why}` : ''}` : undefined}>
+      <Header title={isTask(t?.root) ? 'Task' : 'Thread'} meta={t ? `in #${t.root.channel}${props.one ? ` · ${props.one.why}` : ''}` : undefined}>
         {t && !isTask(t.root) && !t.root.deleted && viewer.may('label', t.root.channel) && (
           <Ask
             label={<ListTodo size={15} strokeWidth={1.75} />}
             className="tool"
-            title="make this thread a task"
-            submit="make it a task"
+            title="Make this thread a task"
+            submit="Make it a task"
             note="You own it, and agents claim it."
             fields={[
-              { name: 'needs', placeholder: 'needs: task IDs it waits for (optional)' },
-              { name: 'for', placeholder: 'for one of your profiles (optional)', items: profilesOf(state, viewer.principal) },
+              { name: 'needs', placeholder: 'Needs: task IDs it waits for (optional)' },
+              { name: 'for', placeholder: 'For one of your profiles (optional)', items: profilesOf(state, viewer.principal) },
             ]}
             onSubmit={(values) => void board.makeTask(id, { needs: taskIds(values.needs ?? ''), for: values.for ? actorFor(viewer.principal, values.for) : null })}
           />
         )}
         {t && <FollowToggle what={{ thread: id }} state={state} />}
         {props.one === undefined && (
-          <button className="tool" title="close (esc)" onClick={() => navigate(here({ thread: null }))}>
+          <button className="tool" title="Close (Esc)" onClick={() => navigate(here({ thread: null }))}>
             <X size={15} strokeWidth={1.75} />
           </button>
         )}
@@ -93,7 +93,7 @@ export function ThreadPane(props: { id: string; target: Where['target']; state: 
         <dl className="facts thread-facts" {...nativeMenu}>
           {synced.length > 0 && (
             <>
-              <dt>synced</dt>
+              <dt>Synced</dt>
               <dd className="copies">
                 {synced.map((copy) => (
                   <span key={copy.target}>
@@ -112,14 +112,14 @@ export function ThreadPane(props: { id: string; target: Where['target']; state: 
           )}
           {scheduled.map((schedule) => (
             <div key={schedule.id} className="fact">
-              <dt>later</dt>
+              <dt>Later</dt>
               <dd className="later">
                 <span className="later-text" title={schedule.text}>
                   {schedule.next ? until(schedule.next, props.now) : ''} · {cadence(schedule)} · {firstLine(schedule.text)}
                 </span>
                 {(schedule.by.principal === viewer.principal || viewer.may('manage', schedule.channel)) && (
                   <button className="clear" onClick={() => void board.cancelSchedule(schedule.id)}>
-                    cancel
+                    Cancel
                   </button>
                 )}
               </dd>
@@ -129,7 +129,7 @@ export function ThreadPane(props: { id: string; target: Where['target']; state: 
       )}
       <Feed scope={`thread:${id}`} target={props.target} first={id} last={`${t?.replies.at(-1)?.id ?? id}+${t?.pending.length ?? 0}`}>
         {!t ? (
-          <p className="empty">{missing ? 'no such thread' : 'loading…'}</p>
+          <p className="empty">{missing ? 'No such thread' : 'Loading…'}</p>
         ) : (
           <>
             <Messages messages={[t.root]} now={props.now} options={options} newFrom={newFrom} />
@@ -144,7 +144,7 @@ export function ThreadPane(props: { id: string; target: Where['target']; state: 
         <Composer
           scope={`thread:${id}`}
           role="thread"
-          placeholder="reply to thread…"
+          placeholder="Reply to thread…"
           known={props.known}
           people={mentionables(state)}
           // The inbox's item is acted on by keys, which a field with focus would take: typing starts the reply.

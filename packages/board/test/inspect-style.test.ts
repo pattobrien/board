@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it, vi } from 'vitest'
 
 const CSS = readFileSync(new URL('../inspector/style.css', import.meta.url), 'utf8')
 
@@ -161,5 +163,24 @@ describe('the inspector on a narrow page', () => {
     // So the item says how to get back, which a wide page has no use for.
     expect(display('.inbox.at .inbox-back', narrow)).toBe('inline')
     expect(display('.inbox.at .inbox-back', desktop)).toBe('none')
+  })
+})
+
+describe('the field that goes somewhere by name', () => {
+  it("shows what it finds at the page's size, not the size of the feed's button to its newest messages", async () => {
+    // As much of a browser as the page asks for when it loads, and as the field asks for to open: nothing in it, and nothing that happens.
+    vi.stubGlobal('document', { querySelector: () => null, addEventListener: () => {} })
+    vi.stubGlobal('addEventListener', () => {})
+    vi.stubGlobal('window', globalThis)
+    vi.stubGlobal('HTMLElement', class {})
+    vi.stubGlobal('location', { origin: 'http://localhost:4747', host: 'localhost:4747', pathname: '/', search: '' })
+    const { Jump } = await import('../inspector/jump.tsx')
+    const html = renderToStaticMarkup(createElement(Jump, { channels: ['web'], open: true, onOpenChange: () => {} }))
+    // The dialog as the page draws it: what it finds takes its size, and it sets none, so that's the page's.
+    const dialog = html.match(/<div class="([^"]+)"[^>]*role="dialog"/)?.[1]
+    expect(dialog).toBeDefined()
+    expect(fontSize(dialog!.split(' ').map((name) => `.${name}`).join(''), desktop)).toBe('13px')
+    // The button stays as small as it was.
+    expect(fontSize('.jump', desktop)).toBe('11px')
   })
 })

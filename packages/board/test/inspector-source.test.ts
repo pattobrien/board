@@ -116,7 +116,7 @@ describe('a copy of the inspector, in an app outside this package', () => {
     const all = (await Promise.all(files.map((name) => readFile(join(app, 'out', name), 'utf8')))).join('\n')
     // It's the page: its handle is on Vercel's board, as the entry made it.
     expect(all).toContain('/v1/messageboard')
-    expect(all).toContain('go to a channel')
+    expect(all).toContain('Go to a channel')
     // And only that: no proxy of `vb inspect`'s to reach, and nothing a browser doesn't have.
     expect(all).not.toContain('x-inspect-token')
     expect(all).not.toMatch(/["'`]node:[\w/]+/)

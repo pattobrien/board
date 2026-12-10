@@ -5,6 +5,7 @@ import { X } from 'lucide-react'
 import { useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { displayEmoji, EMOJI_TABLE } from './emoji.ts'
 import type { Listed } from './store.ts'
+import { capital } from './words.ts'
 
 // ui-sdk's popups, dressed like Just Chat: square, one hairline, and an
 // offset dot shadow instead of a blur. A popup's content is its frame: the
@@ -112,7 +113,7 @@ export function EmojiPicker(props: { trigger: ReactNode; onPick: (name: string) 
   }
   return (
     <Popover open={open} onOpenChange={change}>
-      <PopoverTrigger className="tool" aria-label="add a reaction" title="add a reaction">
+      <PopoverTrigger className="tool" aria-label="Add a reaction" title="Add a reaction">
         {props.trigger}
       </PopoverTrigger>
       <PopoverContent className="popup" align="end" sideOffset={4}>
@@ -175,7 +176,7 @@ export function Suggest(props: {
       </label>
       <AutocompleteContent className="popup" align="start" sideOffset={4}>
         <div className="menu list">
-          <AutocompleteEmpty className="empty-item">nothing yet: type a new one</AutocompleteEmpty>
+          <AutocompleteEmpty className="empty-item">Nothing yet: type a new one</AutocompleteEmpty>
           <AutocompleteList>
             {props.items.map((item) => (
               <AutocompleteItem key={item} value={item} label={item} className="item">
@@ -217,14 +218,14 @@ export function LabelEditor(props: {
   return (
     <div className="labels-editor">
       {entries.length === 0 ? (
-        <p className="hint">no labels</p>
+        <p className="hint">No labels</p>
       ) : (
         <div className="label-rows">
           {entries.map(([k, v]) => (
             <div key={k} className="label-row">
               <span className="label-key">{k}</span>
               <span className="label-value">{v || '—'}</span>
-              <button className="tool" title={`remove ${k}`} onClick={() => props.onUnset(k)}>
+              <button className="tool" title={`Remove ${k}`} onClick={() => props.onUnset(k)}>
                 <X size={13} />
               </button>
             </div>
@@ -236,16 +237,16 @@ export function LabelEditor(props: {
           value={key}
           onChange={setKey}
           items={[...props.known.keys()].filter((k) => !(k in props.labels) && !k.startsWith('board.'))}
-          placeholder="key"
+          placeholder="Key"
           autoFocus
           onEnter={() => valueRef.current?.querySelector('input')?.focus()}
         />
         <span className="faint">=</span>
         <div ref={valueRef} className="grow">
-          <Suggest value={value} onChange={setValue} items={[...(props.known.get(key.trim()) ?? [])]} placeholder="value" onEnter={add} />
+          <Suggest value={value} onChange={setValue} items={[...(props.known.get(key.trim()) ?? [])]} placeholder="Value" onEnter={add} />
         </div>
         <button className="send small" disabled={!key.trim()} onClick={add}>
-          set
+          Set
         </button>
       </div>
     </div>
@@ -343,14 +344,15 @@ export function Header(props: { title: string; meta?: string | undefined; live?:
   return (
     <header className={`header${props.flat ? ' flat' : ''}`}>
       {props.lead}
-      <span className="title">{props.title}</span>
+      {/* A view's name starts with a capital. A channel's is its own (`#web`). */}
+      <span className="title">{capital(props.title)}</span>
       {props.meta && <span className="meta">{props.meta}</span>}
       <span className="spacer" />
       {props.children}
       {props.live && (
-        <span className={`live ${props.live}`} title={props.live === 'live' ? 'receiving board events' : 'the feed reconnects on its own'}>
+        <span className={`live ${props.live}`} title={props.live === 'live' ? 'Receiving board events' : 'The feed reconnects on its own'}>
           <i />
-          {props.live === 'live' ? 'live' : props.live}
+          {capital(props.live)}
         </span>
       )}
     </header>
@@ -432,5 +434,5 @@ export function Ask(props: AskProps & { label: ReactNode; title: string; trigger
 export function Unlisted({ listed }: { listed: Listed<unknown> }) {
   if (listed.is === 'here') return null
   if (listed.is === 'failed') return <p className="empty error">{listed.why}</p>
-  return <p className="empty">loading…</p>
+  return <p className="empty">Loading…</p>
 }

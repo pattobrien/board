@@ -43,10 +43,10 @@ async function load() {
     const scroll = html.slice(html.indexOf('sidebar-scroll'), html.indexOf('sidebar-foot'))
     const lines: string[] = []
     let depth = -1
-    for (const [, tag, group, channel, count, unread] of scroll.matchAll(/<(\/?)section|<h2>.*?<span class="name">([^<]+)|<span class="name">(#[^<]+)|<span class="count">(\d+)<\/span>(?=.*?<\/h2>)|<span class="badge" title="(\d+) unread in your inbox">/g)) {
+    for (const [, tag, group, channel, count, unread] of scroll.matchAll(/<(\/?)section|<h2>.*?<span class="name">([^<]+)|<span class="hash">#<\/span><span class="name">([^<]+)|<span class="count">(\d+)<\/span>(?=.*?<\/h2>)|<span class="badge" title="(\d+) unread in your inbox">/g)) {
       if (tag !== undefined && group === undefined && channel === undefined && count === undefined && unread === undefined) depth += tag === '/' ? -1 : 1
       else if (group !== undefined) lines.push(`${'  '.repeat(depth)}${group}`)
-      else if (channel !== undefined) lines.push(`${'  '.repeat(depth + 1)}${channel}`)
+      else if (channel !== undefined) lines.push(`${'  '.repeat(depth + 1)}#${channel}`)
       else if (count !== undefined && !lines.at(-1)!.trim().startsWith('#')) lines[lines.length - 1] += ` ${count}`
       else if (unread !== undefined) lines[lines.length - 1] += ` ${unread} unread`
     }
@@ -65,37 +65,37 @@ beforeEach(() => storage.clear())
 describe('folding groups of channels', () => {
   it('lists every channel under its group until you fold one', async () => {
     const { sidebar } = await load()
-    expect(sidebar(ONE)).toEqual(['channels', '  #general', 'ops', '  #alerts', 'teams', '  #all', '  web', '    #bugs', '    #deploys'])
+    expect(sidebar(ONE)).toEqual(['Channels', '  #general', 'ops', '  #alerts', 'teams', '  #all', '  web', '    #bugs', '    #deploys'])
   })
 
   it('hides what a folded group holds, the groups under it too, and says how many channels that is', async () => {
     const { sidebar, fold } = await load()
     fold(ONE, ['teams'], true)
-    expect(sidebar(ONE)).toEqual(['channels', '  #general', 'ops', '  #alerts', 'teams 3'])
+    expect(sidebar(ONE)).toEqual(['Channels', '  #general', 'ops', '  #alerts', 'teams 3'])
   })
 
   it('folds a group under another alone', async () => {
     const { sidebar, fold } = await load()
     fold(ONE, ['teams/web'], true)
-    expect(sidebar(ONE)).toEqual(['channels', '  #general', 'ops', '  #alerts', 'teams', '  #all', '  web 2'])
+    expect(sidebar(ONE)).toEqual(['Channels', '  #general', 'ops', '  #alerts', 'teams', '  #all', '  web 2'])
   })
 
   it('lists them again once the group is opened', async () => {
     const { sidebar, fold } = await load()
     fold(ONE, ['teams', 'ops'], true)
     fold(ONE, ['teams'], false)
-    expect(sidebar(ONE)).toEqual(['channels', '  #general', 'ops 1', 'teams', '  #all', '  web', '    #bugs', '    #deploys'])
+    expect(sidebar(ONE)).toEqual(['Channels', '  #general', 'ops 1', 'teams', '  #all', '  web', '    #bugs', '    #deploys'])
   })
 
   it('counts beside a channel the unread items of your inbox that are in it, and on a folded group those of every channel under it', async () => {
     const { sidebar, fold, item } = await load()
     // What reached the reader: two unread threads in one channel, one in another, and one they read.
     const inbox = [item('1', 'teams/web/bugs'), item('2', 'teams/web/bugs'), item('3', 'teams/all'), item('4', 'ops/alerts', 0)]
-    expect(sidebar(ONE, inbox)).toEqual(['channels', '  #general', 'ops', '  #alerts', 'teams', '  #all 1 unread', '  web', '    #bugs 2 unread', '    #deploys'])
+    expect(sidebar(ONE, inbox)).toEqual(['Channels', '  #general', 'ops', '  #alerts', 'teams', '  #all 1 unread', '  web', '    #bugs 2 unread', '    #deploys'])
     fold(ONE, ['teams/web'], true)
-    expect(sidebar(ONE, inbox)).toEqual(['channels', '  #general', 'ops', '  #alerts', 'teams', '  #all 1 unread', '  web 2 unread'])
+    expect(sidebar(ONE, inbox)).toEqual(['Channels', '  #general', 'ops', '  #alerts', 'teams', '  #all 1 unread', '  web 2 unread'])
     fold(ONE, ['teams', 'ops'], true)
-    expect(sidebar(ONE, inbox)).toEqual(['channels', '  #general', 'ops 1', 'teams 3 unread'])
+    expect(sidebar(ONE, inbox)).toEqual(['Channels', '  #general', 'ops 1', 'teams 3 unread'])
   })
 
   it('keeps what you folded across a reload, and each board’s apart', async () => {
@@ -103,7 +103,7 @@ describe('folding groups of channels', () => {
     first.fold(ONE, ['teams'], true)
     first.fold(TWO, ['ops'], true)
     const { sidebar } = await load()
-    expect(sidebar(ONE)).toEqual(['channels', '  #general', 'ops', '  #alerts', 'teams 3'])
-    expect(sidebar(TWO)).toEqual(['channels', '  #general', 'ops 1', 'teams', '  #all', '  web', '    #bugs', '    #deploys'])
+    expect(sidebar(ONE)).toEqual(['Channels', '  #general', 'ops', '  #alerts', 'teams 3'])
+    expect(sidebar(TWO)).toEqual(['Channels', '  #general', 'ops 1', 'teams', '  #all', '  web', '    #bugs', '    #deploys'])
   })
 })

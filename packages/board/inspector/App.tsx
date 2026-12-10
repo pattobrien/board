@@ -19,7 +19,7 @@ import { knownLabels, namesOf, type Filter } from './store.ts'
 import { Tasks } from './tasks.tsx'
 import { ThreadPane } from './thread.tsx'
 import { Header, ResizeHandle } from './ui.tsx'
-import { boardWords } from './words.ts'
+import { boardWords, capital } from './words.ts'
 
 // What's where: the sidebar, the view the address names, and the thread open beside it. Each of
 // them is a file of its own, so a page that arranges them another way changes this file alone.
@@ -27,7 +27,7 @@ import { boardWords } from './words.ts'
 /**
  * Pages of your own, beside the board's views. Each is a link in the sidebar, before the inbox,
  * somewhere to go by name, and what the page shows at its path:
- * `{ path: '/', name: 'home', icon: <House size={14} />, show: ({ lead }) => <Home lead={lead} /> }`.
+ * `{ path: '/', name: 'Home', icon: <House size={14} />, show: ({ lead }) => <Home lead={lead} /> }`.
  * One at `/` takes the inbox's place there, and the inbox is then at `/inbox`.
  */
 const PAGES: readonly Page[] = []
@@ -84,15 +84,15 @@ export function App({ team, base = '', shared = false }: { team: Board; base?: s
   // The tab says which board too, so two inspectors side by side tell apart.
   const named = boardWords(state.discovery).name
   useEffect(() => {
-    document.title = `${current.view === 'page' ? current.page.name : current.view === 'channel' ? `#${current.channel}` : current.view === 'settings' ? `${current.section} · settings` : current.view === 'missing' ? 'nothing here' : current.view} · ${named}`
+    document.title = `${current.view === 'page' ? current.page.name : current.view === 'channel' ? `#${current.channel}` : current.view === 'settings' ? `${capital(current.section)} · Settings` : current.view === 'missing' ? 'Nothing here' : capital(current.view)} · ${named}`
   }, [where.path, named])
 
   const known = useMemo(() => knownLabels(state), [state.messages])
   const viewer = useMemo(() => (state.me ? board.viewerOf(state.me) : null), [state.me])
 
   if (naming) return <NameGate done={() => setNaming(false)} />
-  if (failed) return <div className="boot error">error: {failed}</div>
-  if (!state.me || !viewer) return <div className="boot">connecting…</div>
+  if (failed) return <div className="boot error">Error: {failed}</div>
+  if (!state.me || !viewer) return <div className="boot">Connecting…</div>
 
   const platforms = Object.fromEntries((state.discovery?.sync ?? []).map((entry) => [entry.key, entry.platform]))
   const names = namesOf(state)
@@ -104,7 +104,7 @@ export function App({ team, base = '', shared = false }: { team: Board; base?: s
   const expand = (
     <button
       className={`tool${sidebar.collapsed ? '' : ' only-narrow'}`}
-      title="show the sidebar"
+      title="Show the sidebar"
       onClick={() => {
         sidebar.collapse(false)
         setNav(true)
@@ -131,7 +131,7 @@ export function App({ team, base = '', shared = false }: { team: Board; base?: s
               setJumping(true)
             }}
           />
-          <ResizeHandle side="right" label="resize the sidebar" onDrag={sidebar.drag} onDone={sidebar.done} onStep={sidebar.step} />
+          <ResizeHandle side="right" label="Resize the sidebar" onDrag={sidebar.drag} onDone={sidebar.done} onStep={sidebar.step} />
         </nav>
       )}
       <main className="main">
@@ -164,14 +164,14 @@ export function App({ team, base = '', shared = false }: { team: Board; base?: s
         {current.view === 'settings' && <Settings state={state} viewer={viewer} now={now} lead={expand} where={where} section={current.section} open={current.open} />}
         {current.view === 'missing' && (
           <>
-            <Header title="nothing here" lead={expand} />
-            <p className="empty">no such page</p>
+            <Header title="Nothing here" lead={expand} />
+            <p className="empty">No such page</p>
           </>
         )}
       </main>
       {where.thread !== null && (
         <aside className="pane" style={{ width: pane.width }}>
-          <ResizeHandle side="left" label="resize the thread" onDrag={pane.drag} onDone={pane.done} onStep={pane.step} />
+          <ResizeHandle side="left" label="Resize the thread" onDrag={pane.drag} onDone={pane.done} onStep={pane.step} />
           <ThreadPane key={where.thread} id={where.thread} target={where.target} state={state} viewer={viewer} now={now} known={known} />
         </aside>
       )}

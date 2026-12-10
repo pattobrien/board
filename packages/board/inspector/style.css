@@ -118,6 +118,8 @@ button.group-name:hover, .group-name.unread, .group-name[data-here] { color: var
 .sidebar .item:hover, .sidebar .item[aria-current='page'] { background: var(--shade); color: var(--bright); }
 .sidebar .item .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sidebar .item.unread { color: var(--bright); font-weight: 600; }
+/* A view, or a page of your own: its mark, then its name. */
+.sidebar .item.view { gap: 8px; }
 /* A channel's row: all of it opens the channel, and what folds its threads away is over that. */
 .sidebar .item.channel { position: relative; }
 .sidebar .item.channel[data-current] { background: var(--shade); color: var(--bright); }
@@ -126,6 +128,8 @@ button.group-name:hover, .group-name.unread, .group-name[data-here] { color: var
 .sidebar .item.channel .link:focus-visible { outline: 0; }
 .sidebar .item.channel:has(.link:focus-visible) { outline: 2px dashed var(--accent); outline-offset: 2px; }
 .sidebar .item.channel .name { flex: 0 1 auto; }
+/* Its `#`, quieter than its name. */
+.sidebar .item.channel .hash { color: var(--faint); }
 .sidebar .item.channel .fold { position: relative; z-index: 1; flex-shrink: 0; display: grid; place-items: center; width: 16px; height: 16px; padding: 0; color: var(--faint); }
 .sidebar .item.channel .fold:hover { background: var(--shade-hover); color: var(--bright); }
 .sidebar .item.channel .badge { position: relative; margin-left: auto; }
@@ -707,17 +711,17 @@ button.file:hover { background: var(--shade-hover); color: var(--bright); }
 
 /* --- going somewhere by name: a field over the page, and what it finds under it --- */
 .jump-backdrop { position: fixed; inset: 0; z-index: 70; background: var(--accent-transparent); }
-.jump { position: fixed; inset: 14vh auto auto 50%; z-index: 71; width: min(560px, calc(100vw - 32px)); margin: 0; transform: translateX(-50%); }
-.jump::backdrop { background: none; }
-.jump > [data-slot='command'] { display: flex; flex-direction: column; max-height: 70vh; border: 1px solid var(--dim); background: var(--bg); color: var(--muted); }
+.jump-dialog { position: fixed; inset: 14vh auto auto 50%; z-index: 71; width: min(560px, calc(100vw - 32px)); margin: 0; transform: translateX(-50%); }
+.jump-dialog::backdrop { background: none; }
+.jump-dialog > [data-slot='command'] { display: flex; flex-direction: column; max-height: 70vh; border: 1px solid var(--dim); background: var(--bg); color: var(--muted); }
 .jump-field { flex-shrink: 0; width: 100%; height: 42px; padding: 0 14px; border: 0; border-bottom: 1px solid var(--hairline); outline: 0; background: none; font-size: 14px; }
 .jump-field::placeholder { color: var(--faint); }
 .jump-list { min-height: 0; padding: 6px; overflow-y: auto; }
-.jump .item .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.jump-dialog .item .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* What says nothing was found is there all along, for a screen reader to hear it: it takes no room until it says so. */
-.jump .empty-item:empty { padding: 0; }
-.jump .empty-item:not(:empty) { padding: 12px 14px; }
-.jump .item svg, .jump-view { flex-shrink: 0; width: 13px; color: var(--faint); }
+.jump-dialog .empty-item:empty { padding: 0; }
+.jump-dialog .empty-item:not(:empty) { padding: 12px 14px; }
+.jump-dialog .item svg, .jump-view { flex-shrink: 0; width: 13px; color: var(--faint); }
 
 .toasts { position: fixed; right: 16px; bottom: 16px; display: grid; gap: 8px; z-index: 60; }
 .toast { max-width: 420px; padding: 8px 12px; border: 1px solid var(--dim); background: var(--bg); color: var(--bright); }

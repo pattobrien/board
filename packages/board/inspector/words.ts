@@ -32,6 +32,9 @@ export function fileSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
+/** A line the page says, with a capital to start it: `Mention in #web`. One that starts with a digit or a mark is as it was. */
+export const capital = (line: string): string => line.charAt(0).toUpperCase() + line.slice(1)
+
 /** What went wrong, as the board or the handle said it. */
 export const said = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
@@ -54,16 +57,16 @@ export function clock(ms: number): string {
 }
 
 const REFUSALS: Record<string, string> = {
-  claim_lost: "this tab's claim is over: it was released, taken over, or its lease ran out. Claim the task again to go on.",
-  task_claimed: 'someone holds this task now, until their lease ends',
-  task_assigned: "it's assigned to someone else, and only they claim it",
-  task_waiting: 'it still waits for the tasks it needs',
-  task_blocked: "it's held for a person: unblock it first",
-  task_finished: "it's finished already",
-  task_not_owned: "this is someone else's task: its owner changes it, or anyone with manage in its channel",
-  already_a_task: 'this thread is a task already',
-  not_a_task: "this thread isn't a task",
-  reserved_label: "labels under board. are the board's own: a task's actions change them",
+  claim_lost: "This tab's claim is over: it was released, taken over, or its lease ran out. Claim the task again to go on.",
+  task_claimed: 'Someone holds this task now, until their lease ends',
+  task_assigned: "It's assigned to someone else, and only they claim it",
+  task_waiting: 'It still waits for the tasks it needs',
+  task_blocked: "It's held for a person: unblock it first",
+  task_finished: "It's finished already",
+  task_not_owned: "This is someone else's task: its owner changes it, or anyone with manage in its channel",
+  already_a_task: 'This thread is a task already',
+  not_a_task: "This thread isn't a task",
+  reserved_label: "Labels under board. are the board's own: a task's actions change them",
 }
 
 /** What a refusal means, in the page's words, or the board's own where the page has none. */
@@ -94,6 +97,14 @@ export function principalName(principal: PrincipalView): string {
     case 'everyone':
       return 'everyone'
   }
+}
+
+const WORDED: ReadonlySet<PrincipalView['kind']> = new Set(['all-users', 'all-projects', 'all-apps', 'everyone'])
+
+/** Everyone a grant names, as the line its row starts with. Words start with a capital; an email, a name or an ID is written as it is. */
+export function grantedTo(principals: PrincipalView[]): string {
+  const line = principals.map(principalName).join(', ')
+  return principals[0] && WORDED.has(principals[0].kind) ? capital(line) : line
 }
 
 const SPANS: [string, number][] = [
@@ -166,10 +177,10 @@ export const timingWords = (later: ScheduleTiming): string =>
 
 /**
  * Which board a page is on, in two lines: its name and its host where it has a name (a team's
- * board in Vercel's API), else its host and where on it. Before its discovery answers, just `board`.
+ * board in Vercel's API), else its host and where on it. Before its discovery answers, just `Board`.
  */
 export function boardWords(discovery: Pick<Discovery, 'url' | 'name'> | null): { name: string; at: string | null } {
-  if (!discovery) return { name: 'board', at: null }
+  if (!discovery) return { name: 'Board', at: null }
   let url: URL
   try {
     url = new URL(discovery.url)

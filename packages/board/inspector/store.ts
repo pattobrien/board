@@ -955,7 +955,7 @@ export function canFromLines(text: string): { can: Record<string, 'all' | 'none'
     if (!pattern || !gives) return { problem: `${line} isn't pattern=permissions, like work/=read,post` }
     can[pattern] = gives === 'all' || gives === 'none' ? gives : gives.split(',').map((permission) => permission.trim()).filter(Boolean)
   }
-  return Object.keys(can).length > 0 ? { can } : { problem: 'say what it gives: a line like work/=read,post' }
+  return Object.keys(can).length > 0 ? { can } : { problem: 'Say what it gives: a line like work/=read,post' }
 }
 
 // --- schedules ---------------------------------------------------------------------------------

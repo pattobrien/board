@@ -44,8 +44,8 @@ function Field({ channels, pages, onOpenChange }: { channels: readonly string[];
     <Dialog open onOpenChange={onOpenChange}>
       <DialogBackdrop className="jump-backdrop" />
       <DialogContent
-        className="jump popup"
-        aria-label="go to"
+        className="jump-dialog popup"
+        aria-label="Go to"
         // Escape shuts it at once, whatever is typed: the field's own Escape would only clear it first.
         onKeyDownCapture={(event) => {
           if (event.key !== 'Escape') return
@@ -53,7 +53,7 @@ function Field({ channels, pages, onOpenChange }: { channels: readonly string[];
           onOpenChange(false)
         }}
       >
-        <DialogTitle hidden>go to a channel</DialogTitle>
+        <DialogTitle hidden>Go to a channel</DialogTitle>
         <Command
           filter={false}
           loop
@@ -66,7 +66,7 @@ function Field({ channels, pages, onOpenChange }: { channels: readonly string[];
             navigate(place.to)
           }}
         >
-          <CommandInput className="jump-field" aria-label="go to a channel" placeholder="go to a channel…" spellCheck={false} />
+          <CommandInput className="jump-field" aria-label="Go to a channel" placeholder="Go to a channel…" spellCheck={false} />
           <CommandList className="jump-list">
             {found.map((place) => (
               <CommandItem key={place.key} className="item" value={place.key} label={place.name}>
@@ -75,7 +75,7 @@ function Field({ channels, pages, onOpenChange }: { channels: readonly string[];
               </CommandItem>
             ))}
           </CommandList>
-          <CommandEmpty className="empty-item">nothing by that name</CommandEmpty>
+          <CommandEmpty className="empty-item">Nothing by that name</CommandEmpty>
         </Command>
         <i className="dots" aria-hidden />
       </DialogContent>

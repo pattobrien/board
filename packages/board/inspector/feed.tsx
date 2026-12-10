@@ -134,7 +134,7 @@ export function Feed(props: {
       </div>
       {behind && (
         <button className="jump" onClick={toBottom}>
-          new messages ↓
+          New messages ↓
         </button>
       )}
     </div>

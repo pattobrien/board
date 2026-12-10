@@ -12,15 +12,15 @@ export function NameGate({ done }: { done: () => void }) {
           event.preventDefault()
           const name = new FormData(event.currentTarget).get('profile')?.toString().trim()
           if (!name) return
-          void board.setProfile({ name }).then((took) => (took ? done() : setError(`couldn't post as ${name}`)))
+          void board.setProfile({ name }).then((took) => (took ? done() : setError(`Couldn't post as ${name}`)))
         }}
       >
         <label htmlFor="profile">Who's posting?</label>
         <p>You'll write as a profile of this app, shown as your name via it.</p>
-        <input id="profile" name="profile" autoFocus placeholder="your name, e.g. ada" pattern="[A-Za-z][A-Za-z0-9\-]{0,31}" title="a letter, then up to 31 letters, numbers, and hyphens" required />
+        <input id="profile" name="profile" autoFocus placeholder="Your name, e.g. ada" pattern="[A-Za-z][A-Za-z0-9\-]{0,31}" title="A letter, then up to 31 letters, numbers, and hyphens" required />
         {error && <p className="error">{error}</p>}
         <button type="submit" className="send">
-          continue
+          Continue
         </button>
       </form>
     </div>

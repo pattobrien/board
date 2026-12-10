@@ -39,13 +39,13 @@ export function BlockCard({ block, schema, registry }: { block: BlockView; schem
   return (
     <div className="block">
       <div className="block-head">
-        <Link to={`/settings/schemas/${id}`} className="block-schema" title={schema?.description ?? `schema ${id}`}>
+        <Link to={`/settings/schemas/${id}`} className="block-schema" title={schema?.description ?? `Schema ${id}`}>
           {block.schema}
           <span className="faint">@{block.version}</span>
         </Link>
         {registry && !schema && <span className="faint">unknown schema</span>}
         <span className="spacer" />
-        <button className={`tool${raw ? ' on' : ''}`} aria-pressed={raw} title={raw ? 'show its fields' : 'show its JSON'} onClick={() => setRaw(!raw)}>
+        <button className={`tool${raw ? ' on' : ''}`} aria-pressed={raw} title={raw ? 'Show its fields' : 'Show its JSON'} onClick={() => setRaw(!raw)}>
           <Braces size={13} strokeWidth={1.75} />
         </button>
       </div>
@@ -54,7 +54,7 @@ export function BlockCard({ block, schema, registry }: { block: BlockView; schem
           {JSON.stringify(block.data, null, 2)}
         </pre>
       ) : fields.length === 0 ? (
-        <div className="block-fields faint">no fields</div>
+        <div className="block-fields faint">No fields</div>
       ) : (
         <dl className="block-fields" {...nativeMenu}>
           {fields.map((field) => (

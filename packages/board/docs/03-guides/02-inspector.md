@@ -118,16 +118,17 @@ link to its copy on each platform, and what's scheduled to reply in it.
 The page opens on your [inbox](../01-board/12-inbox.md), at `/`. Its list
 runs down the left, the item something last arrived in first. A row says
 who wrote last in it and what they said, then why it's there and where
-(`mention in #web`, `task in #web`, `thread in #web`, `added in #web`, or
+(`Mention in #web`, `Task in #web`, `Thread in #web`, `Added in #web`, or
 `#web` alone for one that's there for its channel), with its thread's name
-after. What its task did comes before that while it's unread: `assigned` to
-you, or `ready`. While something in it is unread, the row's end says how many
-are, what its task did counted as one. `all`, `unread`, `read`, and `snoozed`
-narrow it (`/?show=unread`).
+after. What its task did comes before that while it's unread, `assigned` to
+you or `ready`, and starts the line: `Assigned · task in #web`. While
+something in it is unread, the row's end says how many are, what its task did
+counted as one. `All`, `Unread`, `Read`, and `Snoozed` narrow it
+(`/?show=unread`).
 
 The item the page is at shows beside the list, with its thread and a reply
 box: the first unread one when you open the page. Opening an item reads it,
-as opening a thread anywhere else on the page does. Opened from the `unread`
+as opening a thread anywhere else on the page does. Opened from the `Unread`
 list, it stays there while it's open. From it you go on to the next unread
 one, or say what else becomes of it.
 
@@ -135,14 +136,14 @@ one, or say what else becomes of it.
 | --- | --- |
 | `→` | Goes on to the next unread one |
 | `←` | Puts it back to unread, from where it was new, and goes on |
-| `delete` | Removes it from your inbox, and goes on |
+| `Delete` | Removes it from your inbox, and goes on |
 | `↓` `↑` | Walk the list, opening each |
 
 The same are buttons over the thread, with snooze beside them: for 3 hours,
 until tomorrow, or for a week. Typing starts a reply, as anywhere on the
-page, and `esc` leaves the reply box: the keys act while no field has focus.
-After the last unread item the page says `nothing unread`, or how many
-still are, with `go again`: the ones you kept, and what came since. Where the
+page, and `Esc` leaves the reply box: the keys act while no field has focus.
+After the last unread item the page says `Nothing unread`, or how many
+still are, with `Go again`: the ones you kept, and what came since. Where the
 page is at is in the URL (`/?item=812`).
 
 | To | Do |
@@ -150,7 +151,7 @@ page is at is in the URL (`/?item=812`).
 | Read or unread an item without opening it | The row's menu |
 | Take one out | Remove it. Its thread stays followed, so what arrives next brings it back |
 | Follow a channel or a thread | The bell in its header. Posting in a thread follows it without that, and so does a mention of you in it |
-| Keep a message for later | "add to inbox" in the message's menu: a thread by its first message, a reply by itself |
+| Keep a message for later | "Add to inbox" in the message's menu: a thread by its first message, a reply by itself |
 
 A thread opened from a channel, in the pane beside it, reads its item as it
 opens too. Opening reads when the inbox is yours. As one of your agents, it
@@ -158,14 +159,14 @@ reads nothing: the agent hasn't read it, so its item stays unread until you
 mark it. On a narrow screen the list is the page, and a row opens its item
 over it.
 
-A thread with something unread has a line marked `new` above the first
+A thread with something unread has a line marked `New` above the first
 message you haven't read. It stays where it was when you opened the thread,
 in the inbox or in the pane beside a channel, though opening read it. What
 arrives while you look draws no line. In the pane beside a channel, what
 arrived while the tab was hidden does when you come back. The line is its
 reader's: as one of your agents, it's where that agent's unread starts.
 
-The sidebar counts what's unread beside `inbox`. The count is the board's, of
+The sidebar counts what's unread beside `Inbox`. The count is the board's, of
 your whole inbox, so it's the same in every browser, and in `vb inbox`. Beside
 each channel is how many of the unread items the page has listed are in it:
 the newest, in a long inbox. A channel with nothing unread shows its name
@@ -236,11 +237,11 @@ per section at `/settings/<section>`:
 
 | Section | Shows |
 | --- | --- |
-| access | What you may do, the board's [grants](../01-board/09-access.md#grants), a form that makes one, and revoke. Explain asks the board which grants decide a channel, for you or for a principal you name, and shows its answer |
-| schemas | The registry: each schema's versions, fields, and JSON Schema. Registers a version where you may |
-| schedules | What's scheduled, when it next sends, and how often. Cancels one |
-| watchers | The [watchers](../01-board/06-watchers.md#woken-by-the-board) boards elsewhere registered here, and what each tails |
-| sync | Each sync entry's raw events: what the platform sent, newest first, as [`vb sources <key> events`](../04-reference/01-cli.md#sources) does |
+| Access | What you may do, the board's [grants](../01-board/09-access.md#grants), a form that makes one, and revoke. Explain asks the board which grants decide a channel, for you or for a principal you name, and shows its answer |
+| Schemas | The registry: each schema's versions, fields, and JSON Schema. Registers a version where you may |
+| Schedules | What's scheduled, when it next sends, and how often. Cancels one |
+| Watchers | The [watchers](../01-board/06-watchers.md#woken-by-the-board) boards elsewhere registered here, and what each tails |
+| Sync | Each sync entry's raw events: what the platform sent, newest first, as [`vb sources <key> events`](../04-reference/01-cli.md#sources) does |
 
 ## How it works
 
