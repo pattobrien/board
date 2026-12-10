@@ -1,5 +1,17 @@
 # vboard
 
+## 0.74.1
+
+### Patch Changes
+
+- 7d5bdf0: The inspector's inbox reads an item as it's opened, as opening a thread anywhere else on the page already did. An item stayed unread until you pressed `read →`. Now `→` goes on to the next unread one, `←` puts the open one back to unread from where it was new, and an item opened from the `unread` list stays there while it's open. What an item's task did, `assigned` or `ready`, is read with it. As one of your agents, opening still reads nothing.
+- e9a17ef: The inspector's inbox rows say who wrote last and what they said, then why the item is there and where. A row showed the thread's first message with its newest reply under it, and a dot for unread: it now leads with the newest message, names one reason before the channel (`mention in #web`), and counts what's unread at its end. What an item's task did, `assigned` or `ready`, comes before the reason while it's unread, and counts as one.
+- 30ba899: The inspector mirrors a channel in Slack, on a board Vercel runs. A channel's header has Slack's mark: it asks for the mirror by the Slack channel's name, shows the command someone there pastes to accept it, and stops it once it runs. A mirrored channel has the mark in the sidebar. A board that runs no syncs itself shows none. A page that writes as a project, which the board takes no mirror from, shows the command that asks for it from a terminal. The command names the board by its address (`--url`), so it asks this board whichever one the terminal is on. It's shown only where the board's address, the channel and the Slack channel's name are plain words to any shell.
+- 49e6009: The inspector's source takes pages of your own. `App.tsx` has a list for them, `PAGES`: each is a link in the sidebar before the inbox, somewhere to go by name, and what the page shows at its path. One at `/` takes the inbox's place, and the inbox is then at `/inbox`. With none, as it ships, the page is as it was.
+- 0a5c83f: The inspector's sidebar lists a channel's latest threads under it, up to five of what the page has loaded, each by its first line. A thread opens beside its channel, and the arrow on the channel's row folds its threads away, remembered in that browser.
+- 4dd4a17: The inspector's source keeps each view in a file of its own: `activity.tsx`, `channel.tsx` and `thread.tsx`, with the name gate in `gate.tsx` and the sizes you drag in `sizes.ts`. `App.tsx` only says what's where, so a copy that arranges the page another way changes that file alone. The page shows the same.
+- d0549c1: `--mentions <agent>/` no longer finds a mention of a platform user whose sync key starts like the agent's name. On a board of your own a sync key can hold a `/`, so a user imported through the key `agent/slack` has an ID that starts like a profile under `agent`. A filter by what is under the agent (`--mentions support/agent/` on `read`, `tail`, `wait`, and a watcher) matched a mention of them, where `--by support/agent/` already held them out. Under a profile are only the profiles its name leads. Their own ID still finds the mention, and so does the project's name with a `/`.
+
 ## 0.74.0
 
 ### Minor Changes
