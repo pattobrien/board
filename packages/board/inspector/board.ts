@@ -255,6 +255,7 @@ export async function boot() {
   void everyActor().then((actors) => set((s) => ({ ...s, actors: { ...Object.fromEntries(actors.map((actor) => [actor.id, actor])), ...s.actors } })), () => {})
   void loadSchemas()
   void loadSchedules()
+  void loadSyncs()
   void loadTasks({ state: 'open', label: [] }).then((listed) => 'cursor' in listed && !listed.more && set((s) => ({ ...s, tasksCounted: true })))
 }
 
@@ -884,6 +885,95 @@ export const cancelTask = (id: string, reason: string) => work(id, () => team.ta
 
 /** Makes the thread `re` roots a task, as it is. */
 export const makeTask = (re: string, options: { needs: string[]; for: string | null }) => work(re, async () => (await team.tasks.create({ re }, options)).task)
+
+// --- mirrors: a channel the board itself syncs with a Slack channel ------------------------
+
+/** False once the board said it runs no syncs itself (a local one, a backend of your own): it isn't asked again. */
+let managed = true
+/** How long until a first read that failed is tried again, and the timer that waits for it. */
+let syncsWait = 2_500
+let syncsRetry: ReturnType<typeof setTimeout> | undefined
+/** How many of the page's own writes to the syncs the board has answered. A read asked before one of them and answered after it may be from before it. */
+let syncsWritten = 0
+
+/** Whether the board may run syncs itself: true until it says it doesn't. */
+export const runsSyncs = () => managed
+
+/**
+ * The syncs the board runs itself, in one read: a board keeps a hundred at most. A board that runs
+ * none refuses (`no_managed_sync`), and the page then offers no mirror. Any other failure is a read
+ * to try again: one that fails later leaves what the page already knows, and one that fails before
+ * the page knows any is asked again by itself, a little later each time, up to a minute apart.
+ */
+export async function loadSyncs(): Promise<void> {
+  if (!managed) return
+  const written = syncsWritten
+  try {
+    const syncs = await team.syncs()
+    // The page wrote meanwhile: what this read says may be from before, so it's left, and the syncs are read again.
+    if (written !== syncsWritten) return loadSyncs()
+    set((s) => ({ ...s, syncs }))
+  } catch (error) {
+    if (error instanceof BoardError && error.code === 'no_managed_sync') managed = false
+    else if (state.syncs === null && syncsRetry === undefined) {
+      syncsWait = Math.min(syncsWait * 2, 60_000)
+      syncsRetry = setTimeout(() => {
+        syncsRetry = undefined
+        void loadSyncs()
+      }, syncsWait)
+    }
+  }
+}
+
+/** The page's ask of where the board is, while it's out. */
+let discovering: Promise<void> | null = null
+
+/**
+ * Asks the board where it is again, when the page's first ask of that failed: a command the page
+ * hands out names the board by what its discovery says, and by nothing else. One ask at a time,
+ * and one that fails leaves it unknown, to be asked again.
+ */
+export function loadDiscovery(): Promise<void> {
+  if (state.discovery !== null) return Promise.resolve()
+  discovering ??= team
+    .discovery()
+    .then(
+      (discovery) => set((s) => (s.discovery === null ? { ...s, discovery } : s)),
+      () => {},
+    )
+    .finally(() => {
+      discovering = null
+    })
+  return discovering
+}
+
+/**
+ * Asks the board to mirror `channel` in a Slack channel, through Vercel's Slack app. It waits there
+ * until someone in the Slack channel accepts it. What the board refuses is thrown, for whoever asked to say.
+ */
+export async function mirror(channel: string, slack: string): Promise<void> {
+  // A sync makes no channel: one nothing was posted in yet is made first, and one that's there is left as it is.
+  if (!state.channels[channel]) {
+    const made = (await team.createChannel(channel)).channel
+    set((s) => (s.channels[made.path] ? s : { ...s, channels: { ...s.channels, [made.path]: made } }))
+  }
+  const sync = await team.createSync({ channel, source: 'slack', slack: { app: 'slack/vercel', channel: slack } })
+  syncsWritten++
+  set((s) => ({ ...s, syncs: [...(s.syncs ?? []).filter((known) => known.id !== sync.id), sync] }))
+  // One that wasn't running gives way to the one asked for: the list says which are left.
+  void loadSyncs()
+}
+
+/** Stops a mirror, or takes back one nobody accepted. What it brought in stays. */
+export async function unmirror(id: string) {
+  try {
+    await team.removeSync(id)
+    syncsWritten++
+    set((s) => ({ ...s, syncs: (s.syncs ?? []).filter((sync) => sync.id !== id) }))
+  } catch (error) {
+    toast(said(error))
+  }
+}
 
 // --- schemas: what a message's blocks hold -------------------------------------------------
 

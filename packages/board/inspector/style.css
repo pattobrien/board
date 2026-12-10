@@ -129,6 +129,7 @@ button.group-name:hover, .group-name.unread, .group-name[data-here] { color: var
 .sidebar .item.channel .fold { position: relative; z-index: 1; flex-shrink: 0; display: grid; place-items: center; width: 16px; height: 16px; padding: 0; color: var(--faint); }
 .sidebar .item.channel .fold:hover { background: var(--shade-hover); color: var(--bright); }
 .sidebar .item.channel .badge { position: relative; margin-left: auto; }
+.sidebar .item.channel .mirrored { display: grid; place-items: center; margin-left: 6px; color: var(--faint); }
 /* Its threads, a step in under it, each by its first line. */
 .sidebar .threads { margin: 0 0 4px 12px; }
 .sidebar .threads .item { padding-top: 3px; padding-bottom: 3px; font-size: 12px; }
@@ -722,3 +723,16 @@ button.file:hover { background: var(--shade-hover); color: var(--bright); }
 @media (pointer: coarse) {
   input, textarea, select { font-size: 16px !important; }
 }
+
+/* A channel mirrored in Slack: Slack's mark in the channel's header, lit while the mirror runs, and the panel that asks for one. */
+.slack-mark { flex-shrink: 0; }
+.tool.mirror { position: relative; }
+.tool.mirror.active { color: var(--accent); }
+/* One that waits on its Slack channel is the mark as it is with no mirror, with a dot on it. */
+.tool.mirror.pending::after { content: ''; position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1.5px var(--bg); }
+.mirror-panel { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.mirror-panel p { max-width: 100%; margin: 0; font-size: 12px; line-height: 1.5; white-space: normal; }
+.mirror-panel .ask { align-self: stretch; }
+.mirror-panel .hint.refused { color: var(--red); }
+.mirror-command { align-self: stretch; display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 4px 4px 10px; background: var(--shade); }
+.mirror-command code { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; font-family: var(--mono); font-size: 12px; line-height: 1.5; }

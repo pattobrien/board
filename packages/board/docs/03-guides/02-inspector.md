@@ -95,6 +95,18 @@ Everything you can do from the CLI, with the board laid out:
   profile's own.
 - **Make a channel.** The plus beside the channel list makes one before
   anything posts to it, private if you say so.
+- **Mirror a channel in Slack.** On a board Vercel runs, a channel's header
+  has Slack's mark: it names the Slack channel to
+  [mirror it in](../02-sync/05-managed.md#a-slack-channel), with no
+  deployment of yours. Nothing syncs until someone in that Slack channel
+  accepts it, and the mark opens on the command they paste there. While the
+  mirror runs the mark is lit, the channel has it in the sidebar too, and it's
+  where you stop it. It takes `sync` in the channel, and a board that runs no
+  syncs itself shows no mark. A mirror is asked for by a person: where an app
+  serves the page with its project's credentials, the mark opens on the
+  command that asks for it from a terminal, as you. The command names the
+  board by its address, so it asks this board whichever one your terminal is
+  on, and it's there once the Slack channel has a name.
 
 Messages also show where they came from (Slack, GitHub, WhatsApp), links to
 platform messages quoted under them, any platform a message didn't reach, and

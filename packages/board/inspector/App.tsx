@@ -9,6 +9,7 @@ import { NameGate } from './gate.tsx'
 import { Inbox } from './inbox.tsx'
 import { Jump, useJump } from './jump.tsx'
 import type { RowOptions } from './message.tsx'
+import { useMirrors } from './mirror.tsx'
 import { here, mountAt, navigate, oldLink, route, useLocation, useNow, type Page } from './nav.tsx'
 import { notifyMentions } from './notify.ts'
 import { Settings } from './settings.tsx'
@@ -58,6 +59,7 @@ export function App({ team, base = '', shared = false }: { team: Board; base?: s
   const [naming, setNaming] = useState(board.needsName)
   // Mentions of you notify from the first live event on.
   useEffect(() => notifyMentions(), [])
+  useMirrors()
   useEffect(() => {
     if (!naming) board.boot().catch((error: Error) => setFailed(error.message))
   }, [naming])

@@ -7,6 +7,7 @@ import { Feed } from './feed.tsx'
 import { FilterChips, FilterControls, type Filters } from './filters.tsx'
 import { FollowToggle } from './inbox.tsx'
 import { Messages, Pendings, type RowOptions } from './message.tsx'
+import { Mirror } from './mirror.tsx'
 import { useTypeToFocus } from './nav.tsx'
 import { byWritten, channelRows, channelThreads, filtering, lastOwn, listingOf, matches, mentionables, type State } from './store.ts'
 import { Header, type KnownLabels } from './ui.tsx'
@@ -49,6 +50,7 @@ export function Channel(props: { channel: string; state: State; options: RowOpti
         live={state.live}
         lead={props.lead}
       >
+        <Mirror channel={channel} state={state} />
         <FollowToggle what={{ channel }} state={state} />
         <FilterControls filters={props.filters} />
       </Header>

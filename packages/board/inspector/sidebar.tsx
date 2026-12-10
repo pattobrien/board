@@ -6,9 +6,10 @@ import { toast } from './chrome.ts'
 import { fold, useFolded } from './folds.ts'
 import { JUMP_KEYS } from './jump.tsx'
 import { Avatar } from './message.tsx'
+import { SlackMark, slackOf } from './mirror.tsx'
 import { inboxAt, Link, navigate, useLocation, useNow, type Page, type Route } from './nav.tsx'
 import { groupOf, groupsOver, held, nest, type Group } from './nest.ts'
-import { itemUnread, namesOf, openTasks, threadItem, threadsHeld, unreadIn, type State } from './store.ts'
+import { itemUnread, mirrorOf, namesOf, openTasks, threadItem, threadsHeld, unreadIn, type State } from './store.ts'
 import { ContextMenuArea, Menu, MenuItem, MenuSeparator } from './ui.tsx'
 import { boardWords, firstLine, shownName, unmarked, withNames } from './words.ts'
 
@@ -48,6 +49,7 @@ export function Sidebar({ state, current, pages = [], onCollapse, onJump }: { st
   const copy = (text: string) => void navigator.clipboard.writeText(text).then(() => toast(`copied ${text}`))
   const row = (path: string) => {
     const news = waits(path)
+    const mirror = mirrorOf(state, path)
     const under = threads.get(path) ?? []
     const shut = folded.includes(threadsOf(path))
     return (
@@ -64,6 +66,11 @@ export function Sidebar({ state, current, pages = [], onCollapse, onJump }: { st
           <div className={`item channel${news > 0 ? ' unread' : ''}`} data-current={(path === active && (open === null || shut || !under.some((root) => root.id === open))) || undefined}>
             <Link to={`/c/${path}`} className="link" current={path === active && open === null} title={path}>
               <span className="name">#{path.slice(path.lastIndexOf('/') + 1)}</span>
+              {mirror?.state === 'active' && (
+                <span className="mirrored" title={`mirrored in ${slackOf(mirror)}`}>
+                  <SlackMark size={11} />
+                </span>
+              )}
             </Link>
             {under.length > 0 && (
               <button type="button" className="fold" aria-expanded={!shut} aria-label={`threads in ${path}`} title={shut ? 'show its threads' : 'hide its threads'} onClick={() => fold(here, [threadsOf(path)], !shut)}>
