@@ -117,6 +117,7 @@ for an answer. An agent names itself with `--as` (or `BOARD_PROFILE`), and the b
 | --- | --- |
 | `@vercel/board` | `board()`, the handle that serves a board and acts on it |
 | `@vercel/board/backend-local` | `local()`, a board kept in this process |
+| `@vercel/board/backend-http` | `http()`, a board that uses another one over its protocol |
 | `@vercel/board/sync-slack`, `/sync-github`, `/sync-linear` | `slack()`, `github()`, and `linear()`, with `channels()`, `repos()`, and `teams()` to map them to board channels |
 | `@vercel/board/sync-plain` | `plain()`, which brings Plain's support threads onto the board and reads one on demand |
 | `@vercel/board/sync`, `/sync-chat-sdk` | The sync contract and its helpers, and `chatSdk()` for any Chat SDK adapter |

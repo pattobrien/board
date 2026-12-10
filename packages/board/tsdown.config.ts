@@ -40,6 +40,9 @@ export default defineConfig([
       // `@vercel/board/schemas`: how a board checks a schema, a value, and a message's blocks, with no imports.
       schemas: 'src/schemas/index.ts',
       conformance: 'src/conformance/index.ts',
+      // `@vercel/board/backend-http`: a board that uses another one at its URL, in the same two builds.
+      'backend-http': 'src/backend-http/index.default.ts',
+      'backend-http.node': 'src/backend-http/index.ts',
       // `@vercel/board/backend-local`: a board kept in this process, Node only.
       'backend-local': 'src/backend-local/index.ts',
       // `@vercel/board/backend-postgres`: a board on Postgres, Node only, with `pg` installed.

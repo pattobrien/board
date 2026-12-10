@@ -210,7 +210,7 @@ GitHub.
   `<App team={team} />`. `server.ts` serves the page, its bundle, and
   `/board/*`, a proxy that adds your credentials; `src/inspect/entry.ts` makes
   the handle `vb inspect`'s page runs on, `board({ backend: http(proxy, { fetch }) })`,
-  on the internal `http()` of the default builds, its `fetch` sending the
+  from the default builds, its `fetch` sending the
   per-run token. That file and `main.tsx` are the only part of the page outside
   the folder, and the only one that imports from `src/`. The page needs no
   inspector-specific API; if it wants something, add it to the board's API.
@@ -316,8 +316,8 @@ anyone else what the board's grants give), runs the
 (`{ identity, origin }`), which the backend trusts because only `board()`
 makes one. Nothing with side effects runs for a request before its access
 allows it. With no backend, `board()` is the team's board in Vercel's
-API (`vercel()`), or with `BOARD_URL` set, `http()` to that board: both
-internal, and neither exported.
+API (`vercel()`, internal and not exported), or with `BOARD_URL` set, `http()`
+to that board, which `@vercel/board/backend-http` exports.
 `local()` keeps a board in this process on an internal engine, A2's log
 (`src/server/a2.ts`, never in the public API or its types): SQLite under
 `.board/` or memory, its files beside it, and a scheduler in the process. The
