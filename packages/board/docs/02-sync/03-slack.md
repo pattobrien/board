@@ -116,7 +116,10 @@ most once a minute, while the other channels sync.
 - **Typing:** `team.typing('812', 'running tests…')`, or
   `vb typing 812 running tests…`, sets the thread's status in Slack, under the
   thread, until the app posts or about two minutes pass. The status is at most
-  50 characters; without one, Slack shows "Typing…".
+  50 characters; without one, Slack shows "Typing…". With a connector, a
+  status gets one try: when Slack refuses it or says to wait, its thread is
+  left out of the threads `typing` answers. An adapter of your own shows it
+  through its own client, with that client's retries.
 
 ## Messages post under their author's name
 

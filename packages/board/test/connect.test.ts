@@ -15,6 +15,11 @@ const connect = vi.hoisted(() => {
   }
 })
 vi.mock('@vercel/connect', () => connect)
+// Its Slack credentials ask Connect for the app's token through a path of their own: here they ask the fake above.
+vi.mock('@vercel/connect/chat', async (original) => {
+  const real = await original<typeof import('@vercel/connect/chat')>()
+  return { ...real, connectSlackAdapter: (connector: string) => ({ ...real.connectSlackAdapter(connector), botToken: () => connect.getToken(connector, { subject: { type: 'app' } }) }) }
+})
 
 const { slack } = await import('../src/sync/slack.ts')
 const { github, repos } = await import('../src/sync/github.ts')
@@ -45,6 +50,49 @@ describe('a Vercel Connect connector as the adapter', () => {
       expect(calls).toBe(4)
       expect(Date.now() - started).toBeLessThan(15_000)
     } finally {
+      vi.unstubAllEnvs()
+      api.close()
+    }
+  }, 30_000)
+
+  it('gives a typing status one try in Slack, and fails when Slack takes none', async () => {
+    const asked: { method: string; args: URLSearchParams }[] = []
+    let status: { code: number; headers?: Record<string, string>; body: string } = { code: 200, body: '{"ok":true}' }
+    const api = createServer((request, response) => {
+      let body = ''
+      request.on('data', (chunk: Buffer) => (body += chunk)).on('end', () => {
+        const method = (request.url ?? '').split('/').pop()!
+        asked.push({ method, args: new URLSearchParams(body) })
+        // Whatever else the adapter asks to start up is answered: only the status is in question.
+        const answer = method === 'assistant.threads.setStatus' ? status : { code: 200, body: '{"ok":true,"user_id":"U_BOT","team_id":"T1"}' }
+        response.writeHead(answer.code, { 'content-type': 'application/json', ...answer.headers }).end(answer.body)
+      })
+    })
+    await new Promise<void>((resolve) => api.listen(0, '127.0.0.1', resolve))
+    vi.stubEnv('SLACK_API_URL', `http://127.0.0.1:${(api.address() as AddressInfo).port}/api/`)
+    connect.getToken.mockResolvedValue('xoxb-test')
+    const statuses = () => asked.filter((one) => one.method === 'assistant.threads.setStatus')
+    try {
+      const provider = slack('slack/acme', channels({ C1: 'firehose' }))
+      await provider.startTyping('C1:1700000000.000100', null, 'running tests…')
+      expect(statuses().map((one) => Object.fromEntries(one.args))).toEqual([expect.objectContaining({ channel_id: 'C1', thread_ts: '1700000000.000100', status: 'running tests…' })])
+
+      // Slack says to wait half a minute: every other call of the sync waits and tries again, typing doesn't.
+      status = { code: 429, headers: { 'retry-after': '30' }, body: '{"ok":false,"error":"ratelimited"}' }
+      const started = Date.now()
+      await expect(provider.startTyping('C1:1700000000.000100', null)).rejects.toThrow(/rate-limit/)
+      expect(statuses()).toHaveLength(2)
+      expect(Date.now() - started).toBeLessThan(5_000)
+
+      // And one Slack refuses is no status shown: the board leaves that thread out of what took it.
+      status = { code: 200, body: '{"ok":false,"error":"channel_not_found"}' }
+      await expect(provider.startTyping('C1:1700000000.000100', null)).rejects.toThrow(/channel_not_found/)
+      expect(statuses()).toHaveLength(3)
+    } finally {
+      connect.getToken.mockReset()
+      connect.getToken.mockImplementation(async () => {
+        throw new connect.UserAuthorizationRequiredError('user_authorization_required')
+      })
       vi.unstubAllEnvs()
       api.close()
     }

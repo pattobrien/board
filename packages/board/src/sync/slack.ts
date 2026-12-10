@@ -51,6 +51,8 @@ export type SlackClient = {
     /** A message's link, with the workspace's own host and a reply's `thread_ts`. */
     getPermalink?(args: { channel: string; message_ts: string }): Promise<{ permalink?: string }>
   }
+  /** A thread's status, under it: how Slack shows that a reply is being written. */
+  assistant?: { threads: { setStatus(args: { channel_id: string; thread_ts: string; status: string; loading_messages: string[] }): Promise<unknown> } }
   /** Says which scopes the app has (`response_metadata.scopes`, from Slack's `x-oauth-scopes`). */
   /** Also whose a token is (`user_id`), for a person's own. */
   auth?: { test(args?: Record<string, unknown>): Promise<{ user_id?: string; user?: string; team_id?: string; response_metadata?: { scopes?: string[] } }> }
@@ -543,13 +545,25 @@ type SlackWithTokens = Adapter & { webClient?: SlackClient; withBotToken?<T>(tok
  */
 const SLACK_CLIENT = { retryConfig: { retries: 3, factor: 2, minTimeout: 500, randomize: true }, timeout: 30_000 }
 
-/** A Slack adapter and its client, from one Vercel Connect connector. */
+/**
+ * A typing status gets one try, and five seconds for it. One that Slack makes wait would land when
+ * whoever was typing may have posted since, and hold up whoever said so meanwhile. Slack's client
+ * keeps its retries per client, so typing has a client of its own.
+ */
+const SLACK_TYPING_CLIENT = { retryConfig: { retries: 0 }, rejectRateLimitedCalls: true, timeout: 5_000 }
+
+/** What Slack shows under a thread for typing that says nothing, as the adapter words it. */
+const TYPING = 'Typing...'
+
+/** A Slack adapter and its client, from one Vercel Connect connector, and the client its typing goes through. */
 function fromConnector(connector: string) {
   const credentials = connectSlackAdapter(connector)
-  const adapter = createSlackAdapter({ ...credentials, webClientOptions: SLACK_CLIENT }) as unknown as SlackWithTokens
   const botToken = credentials.botToken
-  const client = async () => adapter.withBotToken!(typeof botToken === 'function' ? await botToken() : botToken, () => adapter.webClient!)
-  return { adapter: adapter as Adapter, client }
+  const built = (webClientOptions: typeof SLACK_CLIENT | typeof SLACK_TYPING_CLIENT) => {
+    const adapter = createSlackAdapter({ ...credentials, webClientOptions }) as unknown as SlackWithTokens
+    return { adapter: adapter as Adapter, client: async () => adapter.withBotToken!(typeof botToken === 'function' ? await botToken() : botToken, () => adapter.webClient!) }
+  }
+  return { ...built(SLACK_CLIENT), typing: built(SLACK_TYPING_CLIENT).client }
 }
 
 export class SlackProvider extends ChatSyncProvider<SlackEvent> {
@@ -780,6 +794,17 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
       },
       uploadName: (file) => slackFileName(file.filename, file.mimeType),
       refusesFiles: (error) => REFUSED.has((error as { data?: { error?: string } } | null)?.data?.error ?? ''),
+      // With a connector, typing is one call on the client that tries once, and one Slack refuses throws, so
+      // the board lists only the threads that took it. An adapter of your own shows it itself, on its own client.
+      ...(connected
+        ? {
+            async startTyping(thread: string, _latest: string | null, status?: string) {
+              const { channel, threadTs } = (options.adapter as SlackInternals).decodeThreadId(thread)
+              const web = await connected.typing()
+              await web.assistant!.threads.setStatus({ channel_id: channel, thread_ts: threadTs, status: status ?? TYPING, loading_messages: [status ?? TYPING] })
+            },
+          }
+        : {}),
       async deleteFiles(ids) {
         const web = await client()
         for (const file of ids)
