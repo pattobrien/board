@@ -435,6 +435,8 @@ function fakeBoard(shared: Shared, boardId: string) {
   const schedules = new Map<string, Schedule>()
   /** The syncs the API runs itself, by ID, and each by the operation that made it, which a retry names again. */
   const managedSyncs = new Map<string, ManagedSync>()
+  /** Each time the API was asked to show typing, and where it did. */
+  const typed: { message: string; by: string; status?: string; targets: string[] }[] = []
   const managedSyncOperations = new Map<string, string>()
   /**
    * Sync, as Vercel's API keeps it: each key's owner, platform IDs to the board's, copies, bindings, and inboxes, all
@@ -2928,6 +2930,19 @@ function fakeBoard(shared: Shared, boardId: string) {
       const answered = syncsRoute(method, rest, actor, body, url)
       if (answered !== undefined) return answered
     }
+    if ((found = /^\/messages\/([^/]+)\/typing$/.exec(rest)) && method === 'POST') {
+      const message = messageNamed(decodeURIComponent(found[1]!))
+      const thread = message && threads.get(message.threadId)
+      if (!thread || !may(actor, 'read', thread.channelId)) throw new Refused(404, 'message_not_found')
+      need(actor, 'post', thread.channelId)
+      if (body.status !== undefined && (typeof body.status !== 'string' || body.status.length < 1 || body.status.length > 50)) throw new Refused(400, 'invalid_request')
+      // Each mirror of the thread's channel that runs shows it under its Slack thread, and nothing is written.
+      const targets = [...managedSyncs.values()]
+        .filter((sync) => sync.state === 'active' && sync.channelId === thread.channelId && sync.slack)
+        .map((sync) => `slack-${sync.slack!.workspaceId}:${sync.slack!.channelId}:${thread.id}`)
+      typed.push({ message: message.id, by: actor.id, ...(body.status === undefined ? {} : { status: body.status }), targets })
+      return { targets }
+    }
     if (method === 'POST' && rest === '/attachments') {
       const attachment: Attachment = { id: `att_${randomUUID()}`, boardId, name: body.name, type: body.type, size: body.size, sha256: body.sha256, state: 'pending', createdAt: now(), createdBy: actor }
       attachments.set(attachment.id, attachment)
@@ -3138,6 +3153,7 @@ function fakeBoard(shared: Shared, boardId: string) {
     registrations,
     /** The syncs the board runs itself, for a test to say what a source did: a Slack channel agreed, or the app can no longer reach it. */
     managedSyncs,
+    typed,
     schedules,
     send,
     grants: access.grants,
@@ -3481,8 +3497,9 @@ export function fakeMessageboard(
     if (method === 'POST' && /\/tasks\/batch$/.test(path) && new TextEncoder().encode(JSON.stringify(body)).byteLength > BATCH_BODY_BYTES)
       throw new Refused(413, 'entity_too_large', `A request's body is ${BATCH_BODY_BYTES.toLocaleString('en-US')} bytes at most.`)
     // Registering and acking watchers, completing uploads, and a reader's own inbox take no operation ID: each is
-    // idempotent as it is. Sync's routes take none either, but imports, and nor does a search, which writes nothing.
-    if (method !== 'GET' && !/\/watchers(\/|$)|\/complete$|\/sync\/(?!imports$)|\/me\/inbox(\/|$)|^\/boards\/[^/]+\/search$/.test(path)) {
+    // idempotent as it is. Sync's routes take none either, but imports, and nor does a search or showing typing, which
+    // write nothing.
+    if (method !== 'GET' && !/\/watchers(\/|$)|\/complete$|\/typing$|\/sync\/(?!imports$)|\/me\/inbox(\/|$)|^\/boards\/[^/]+\/search$/.test(path)) {
       if (typeof body.operationId !== 'string') throw new Refused(400, 'invalid_operation_id')
       // Every write's operation ID is a UUIDv7, and its time is read: with no receipt to answer it, a write is refused
       // unless that time is within the last 7 days and at most 5 minutes ahead. A hash laid out as one is almost never.
@@ -3565,10 +3582,12 @@ export function fakeMessageboard(
     return board.data.route(method, rest, url, body, actor, request.signal, version)
   }
 
-  const { registrations, managedSyncs, schedules, send, cutNextCompletion } = general.data
+  const { registrations, managedSyncs, typed, schedules, send, cutNextCompletion } = general.data
   return {
     /** The default board's own syncs, by ID, for a test to say what a source did: a Slack channel agreed, or the app can no longer reach it. */
     managedSyncs,
+    /** Each time the default board was asked to show typing where its own syncs have a thread: for which message, as whom, and the targets it answered. */
+    typed,
     /**
      * Ends the default board's next completion after its own write, as a request cut off there does: it readies the
      * dependents that fit in that write (15), and the rest wait for the next task request that sees them.
