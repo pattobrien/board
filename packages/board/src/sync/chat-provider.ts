@@ -65,7 +65,7 @@ export type ChatTransport = Omit<ProviderOptions, 'uploadsFiles'> & {
   join?(target: string): Promise<SourceJoin>
   avatar?(message: ChatMessage): Promise<string | null>
   fetchRoot?(thread: string): Promise<Omit<SyncRoot, 'raw'> & { raw?: unknown }>
-  intercept?(key: string, headers: Headers, body: string): ReceivedEvent[]
+  intercept?(key: string, headers: Headers, body: string): ReceivedEvent[] | Promise<ReceivedEvent[]>
   /** Edits and deletes in a webhook that the adapter doesn't emit itself, as the adapter would have. */
   missed?(headers: Headers, body: string): ChatInput[]
   uploadFiles?(thread: string, files: FileUpload[]): Promise<FileDelivery>
@@ -274,7 +274,7 @@ export abstract class ChatSyncProvider<E extends ProviderEvent = ProviderEvent> 
     if (response.ok && (this.transport.intercept || this.transport.missed)) {
       const handOver = (received: ReceivedEvent) => this.receiving.run(null, () => emit(received))
       for (const input of this.transport.missed?.(request.headers, body) ?? []) await handOver(await this.normalize(key, input))
-      for (const received of this.transport.intercept?.(key, request.headers, body) ?? []) await handOver(received)
+      for (const received of (await this.transport.intercept?.(key, request.headers, body)) ?? []) await handOver(received)
     }
     return response
   }

@@ -45,6 +45,10 @@ export const teams = (map: Record<string, SyncUnit<LinearEvent>>): SyncFn<Linear
 
 type CommentData = { id: string; body?: string; issueId?: string; parentId?: string | null; user?: User; issue?: { id?: string; identifier?: string } }
 type CommentPayload = { type: 'Comment'; action: string; url?: string; data: CommentData; organizationId: string }
+type AttachedPayload = {
+  type: 'Attachment' | 'Document'; action: string; data: { id: string; issueId?: string | null }
+  updatedFrom?: { issueId?: unknown }; actor?: User; webhookId?: string; webhookTimestamp?: number
+}
 type LinearRaw = { kind?: string; comment?: { url?: string; issueId?: string; parentId?: string; id?: string; body?: string; user?: { avatarUrl?: string } } }
 
 /** The adapter's own parsing, and its client for a Connect token outside a webhook. */
@@ -69,6 +73,7 @@ type Issue = {
 type LinearClient = {
   teams(args: { filter: { key: { eq: string } } }): Promise<{ nodes: { id: string; key: string }[] }>
   issue(id: string): Promise<Issue>
+  issues(args: { filter: { id: { eq: string } }; includeArchived: boolean; first: number }): Promise<{ nodes: Issue[] }>
   createIssue(input: { teamId: string; title: string; description: string }): Promise<{ issueId?: string }>
   updateIssue(id: string, input: { description: string }): Promise<unknown>
 }
@@ -153,6 +158,30 @@ export class LinearProvider extends ChatSyncProvider<LinearEvent> {
     const adapter = (typeof given.adapter === 'string'
       ? createLinearAdapter({ ...connectLinearAdapter(given.adapter), mode: 'comments' })
       : given.adapter) as unknown as LinearAdapter
+    // A link or a document on an issue, which its webhook names by ID alone: the issue is read from
+    // Linear, the one a document moved from too, and a root Linear opened is drawn again, with the
+    // labels it has.
+    const attached = async (key: string, delivery: string, payload: AttachedPayload): Promise<ReceivedEvent[]> => {
+      const ids = [...new Set([payload.data?.issueId, payload.updatedFrom?.issueId])].filter((id): id is string => typeof id === 'string')
+      const issues = await Promise.all(ids.map((id) => {
+        const read = async () => (await adapter.linearClient.issues({ filter: { id: { eq: id } }, includeArchived: true, first: 1 })).nodes[0]
+        return adapter.isConnectMode() ? adapter.withConnectClient(undefined, read) : read()
+      }))
+      return issues.flatMap((issue) => {
+        const team = issue && teamOf(issue.identifier)
+        if (!team) return []
+        return [{
+          event: {
+            kind: 'lifecycle', channel: `${key}:${team}`, thread: `${key}:${team}:${issue.id}`,
+            type: 'issue.updated', title: `${issue.identifier}: ${issue.title}`, url: issue.url, body: bodyOf(issue.description),
+            labels: { issue: issue.identifier }, unset: [], reply: null, createRoot: false, retitled: true,
+            author: author(payload.actor, false),
+          },
+          raw: payload,
+          dedupe: `lifecycle:${delivery}:${issue.id}`,
+        }]
+      })
+    }
     super({
       platform: 'linear',
       person: given.person,
@@ -202,20 +231,21 @@ export class LinearProvider extends ChatSyncProvider<LinearEvent> {
           ? [{ kind: 'edited', message }]
           : [{ kind: 'deleted', thread: message.threadId, message: message.id, raw: payload }]
       },
-      intercept(key, headers, body): ReceivedEvent[] {
-        let payload: IssuePayload
+      async intercept(key, headers, body): Promise<ReceivedEvent[]> {
+        let payload: IssuePayload | AttachedPayload
         try {
-          payload = JSON.parse(body) as IssuePayload
+          payload = JSON.parse(body) as IssuePayload | AttachedPayload
         } catch {
           return []
         }
+        const delivery = headers.get('linear-delivery') ?? `${payload.webhookId}:${payload.webhookTimestamp}`
+        if (payload.type !== 'Issue') return payload.type === 'Attachment' || payload.type === 'Document' ? attached(key, delivery, payload) : []
         // An issue the board opened: its root is the board's, recorded when the post returns,
         // so this event only labels it, and never opens a second root for the same issue.
         const found = issueLifecycle(payload, adapter.defaultBotUserId)
         if (!found) return []
         const { data } = payload
         const team = data.team?.key ?? teamOf(data.identifier)!
-        const delivery = headers.get('linear-delivery') ?? `${payload.webhookId}:${payload.webhookTimestamp}`
         return [{
           event: { kind: 'lifecycle', channel: `${key}:${team}`, thread: `${key}:${team}:${data.id}`, ...found.lifecycle, author: found.author },
           raw: payload,

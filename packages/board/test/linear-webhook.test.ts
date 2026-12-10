@@ -15,6 +15,9 @@ const ada = { id: 'user-ada', name: 'Ada Lovelace', url: 'https://linear.app/acm
 const board = { id: BOT, name: 'board', url: 'https://linear.app/acme/profiles/board', type: 'OauthClient' }
 const issue = { id: ISSUE, identifier: 'ENG-12', title: 'Sync Linear to the board', url: 'https://linear.app/acme/issue/ENG-12/sync-linear-to-the-board' }
 const thread = `linear:ENG:${ISSUE}`
+const DOCUMENT = '8b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e'
+const MOVED_TO = '5d6e7f8a-9b0c-4d1e-8f2a-3b4c5d6e7f8a'
+const fetched = { ...issue, description: 'Comments and states, both ways.', priority: 2, priorityLabel: 'High', team: { id: 'team-eng' }, state: { id: 'state-todo' }, reactions: [], sharedAccess: { isShared: false, sharedWithCount: 0, viewerHasOnlySharedAccess: false, sharedWithUsers: [], disallowedIssueFields: [] } }
 
 const readIssue = {
   ...issue, description: 'Line numbers are not read out.', createdAt: '2026-10-29T10:00:00Z', priority: 2, priorityLabel: 'High',
@@ -36,8 +39,10 @@ beforeEach(() => {
     const answer = (data: unknown) => new Response(JSON.stringify({ data }), { headers: { 'content-type': 'application/json' } })
     if (query.includes('LinearAdapterViewerOrganization')) return answer({ viewer: { id: BOT, displayName: 'board', organization: { id: 'org-1' } } })
     if (/query teams/i.test(query)) return answer({ teams: { nodes: [{ id: 'team-eng', key: 'ENG', name: 'Engineering' }], pageInfo: { hasNextPage: false } } })
-    if (/^\s*query issue\(/i.test(query)) {
-      return answer({ issue: { ...issue, description: 'Comments and states, both ways.', priority: 2, priorityLabel: 'High', team: { id: 'team-eng' }, state: { id: 'state-todo' }, reactions: [], sharedAccess: { isShared: false, sharedWithCount: 0, viewerHasOnlySharedAccess: false, sharedWithUsers: [], disallowedIssueFields: [] } } })
+    if (/^\s*query issue\(/i.test(query)) return answer({ issue: fetched })
+    if (/^\s*query issues\(/i.test(query)) {
+      const id = (variables.filter as { id: { eq: string } }).id.eq
+      return answer({ issues: { nodes: [ISSUE, OPENED, MOVED_TO].includes(id) ? [{ ...fetched, id }] : [], pageInfo: { hasNextPage: false } } })
     }
     if (/^\s*query workflowState\(/i.test(query)) return answer({ workflowState: { id: 'state-todo', name: 'Todo', type: 'unstarted', color: '#ccc', position: 1, team: { id: 'team-eng' } } })
     if (/issueCreate\(/.test(query)) return answer({ issueCreate: { success: true, lastSyncId: 1, issue: { id: OPENED } } })
@@ -209,6 +214,37 @@ it('marks a description change as a redraw of the root', async () => {
   expect(received.map((r) => r.event)).toMatchObject([{ retitled: true, body: 'New steps' }])
 })
 
+it("marks a link or a document added to an issue, changed, or removed as a redraw of the issue's root", async () => {
+  const { send } = setup()
+  const link = { id: 'attachment-1', issueId: ISSUE, title: 'feat(sync): mirror Linear #93', url: 'https://github.com/acme/web/pull/93' }
+  const document = { id: DOCUMENT, issueId: ISSUE, title: 'Sync design', slugId: '0a1b2c3d4e5f' }
+  for (const [type, data] of [['Attachment', link], ['Document', document]] as const) {
+    for (const payload of [{ action: 'create', data }, { action: 'update', data, updatedFrom: { title: 'Sync' } }, { action: 'remove', data }]) {
+      const { received } = await send({ type, actor: ada, ...payload })
+      expect(received.map((r) => r.event)).toMatchObject([{
+        kind: 'lifecycle', type: 'issue.updated', channel: 'linear:ENG', thread,
+        title: 'ENG-12: Sync Linear to the board', url: issue.url, body: 'Comments and states, both ways.',
+        labels: { issue: 'ENG-12' }, unset: [], createRoot: false, retitled: true, author: { handle: 'ada', isBot: false },
+      }])
+      expect(received[0]!.raw).toMatchObject({ type, data: { issueId: ISSUE } })
+    }
+  }
+})
+
+it("marks both issues' roots when a document moves from one to the other", async () => {
+  const { send } = setup()
+  const { received } = await send({ type: 'Document', action: 'update', actor: ada, data: { id: DOCUMENT, issueId: MOVED_TO, title: 'Sync design' }, updatedFrom: { issueId: ISSUE } })
+  expect(received.map((r) => r.event.thread).sort()).toEqual([`linear:ENG:${MOVED_TO}`, thread].sort())
+  expect(new Set(received.map((r) => r.dedupe)).size).toBe(2)
+})
+
+it('ignores a document of no issue, asking Linear nothing, and a link on an issue Linear no longer has', async () => {
+  const { send } = setup()
+  expect(await send({ type: 'Document', action: 'create', data: { id: DOCUMENT, projectId: 'project-1', title: 'Roadmap' }, actor: ada })).toEqual({ status: 200, received: [] })
+  expect(apiCalls()).toEqual([])
+  expect(await send({ type: 'Attachment', action: 'create', data: { id: 'attachment-2', issueId: 'gone' }, actor: ada })).toEqual({ status: 200, received: [] })
+})
+
 it('never opens a second root for an issue the board opened', async () => {
   const { send } = setup()
   const data = { ...issue, id: OPENED, team: { key: 'ENG' }, state: { name: 'Todo', type: 'unstarted' }, creatorId: BOT }
@@ -295,6 +331,13 @@ it('reaches Linear outside a webhook with a Connect token', async () => {
   })
 })
 
+it("reads a link's issue with a Connect token", async () => {
+  const connect = createLinearAdapter({ accessToken: async () => 'connect-token', webhookVerifier: async () => true, userName: 'board', mode: 'comments' }) as unknown as Adapter
+  const { send } = setup(connect)
+  const { received } = await send({ type: 'Attachment', action: 'create', data: { id: 'attachment-1', issueId: ISSUE }, actor: ada })
+  expect(received.map((r) => r.event)).toMatchObject([{ type: 'issue.updated', thread, retitled: true }])
+})
+
 it("puts an issue's description on its root, redraws it when the description changes, and keeps its labels in step", async () => {
   const adapter = createLinearAdapter({ apiKey: 'lin_api_test', webhookSecret: secret, userName: 'board' }) as unknown as Adapter
   const board = testBoard({ sync: { linear: linear({ adapter }, teams({ ENG: 'dev' })) } })
@@ -320,6 +363,75 @@ it("puts an issue's description on its root, redraws it when the description cha
   await send({ type: 'Issue', action: 'update', url: issue.url, data: { ...data, description: 'New steps', priority: 0, priorityLabel: 'No priority' }, updatedFrom: { description: 'Old steps', priority: 2 }, actor: ada })
   await vi.waitFor(async () => expect((await root())?.text).toBe(`ENG-12: Sync Linear to the board\n${issue.url}\n\nNew steps`))
   await vi.waitFor(async () => expect((await root())?.labels).toEqual({ issue: 'ENG-12', state: 'unstarted', project: 'v0-accessibility', 'project-lead': 'ada' }))
+})
+
+async function drawnByTheApp() {
+  const adapter = createLinearAdapter({ apiKey: 'lin_api_test', webhookSecret: secret, userName: 'board' }) as unknown as Adapter
+  const links: string[] = []
+  const board = testBoard({
+    sync: {
+      linear: linear({ adapter }, teams({
+        ENG: async (sync) => {
+          if (sync.direction === 'out') return void (sync.target === null ? await sync.start('ENG') : await sync.deliver())
+          await sync.import('dev', { root: (root) => ({ text: [root.text, ...links].join('\n') }) })
+        },
+      })),
+    },
+  })
+  const julian = caller(board.fetch, await personToken())
+  const send = (payload: Record<string, unknown>) => {
+    const body = JSON.stringify({ organizationId: 'org-1', webhookId: 'hook-1', webhookTimestamp: Date.now(), ...payload })
+    return board.fetch(new Request(`${BOARD_URL}/webhooks/linear`, {
+      method: 'POST', body,
+      headers: { 'content-type': 'application/json', 'linear-delivery': `delivery-${Math.random()}`, 'linear-signature': createHmac('sha256', secret).update(body).digest('hex') },
+    }))
+  }
+  return { julian, send, links }
+}
+
+it('lets a sync function redraw a root when a link or a document lands on its issue, and leaves its labels alone', async () => {
+  const { julian, send, links } = await drawnByTheApp()
+  const root = async () => ((await julian('GET', '/messages?channel=dev')).body.messages as { text: string; labels: Record<string, string> }[])[0]
+  const drawn = `ENG-12: Sync Linear to the board\n${issue.url}\n\nComments and states, both ways.`
+  const data = { ...issue, team: { key: 'ENG' }, state: { name: 'Todo', type: 'unstarted' }, description: 'Comments and states, both ways.', priority: 2, priorityLabel: 'High' }
+  await send({ type: 'Issue', action: 'create', url: issue.url, data, actor: ada })
+  await vi.waitFor(async () => expect((await root())?.text).toBe(drawn))
+
+  links.push('https://github.com/acme/web/pull/93')
+  await send({ type: 'Attachment', action: 'create', data: { id: 'attachment-1', issueId: ISSUE }, actor: ada })
+  await vi.waitFor(async () => expect((await root())?.text).toBe(`${drawn}\nhttps://github.com/acme/web/pull/93`))
+
+  links.push('https://linear.app/acme/document/sync-design-0a1b2c3d4e5f')
+  await send({ type: 'Document', action: 'create', data: { id: DOCUMENT, issueId: ISSUE, title: 'Sync design' }, actor: ada })
+  await vi.waitFor(async () => expect((await root())?.text).toBe(`${drawn}\nhttps://github.com/acme/web/pull/93\nhttps://linear.app/acme/document/sync-design-0a1b2c3d4e5f`))
+
+  links.length = 0
+  await send({ type: 'Attachment', action: 'remove', data: { id: 'attachment-1', issueId: ISSUE }, actor: ada })
+  await vi.waitFor(async () => expect((await root())?.text).toBe(drawn))
+  expect((await root())?.labels).toEqual({ issue: 'ENG-12', state: 'unstarted', priority: 'high' })
+})
+
+it('leaves a root the board opened as its author wrote it when a link lands on its issue', async () => {
+  const { julian, send, links } = await drawnByTheApp()
+  const posted = await julian('POST', '/messages', { channel: 'dev', text: 'Mirror links too\n\nAnd documents.' })
+  const shown = async () => (await julian('GET', `/messages/${posted.body.message.id}`)).body as { message: { text: string }; replies: { text: string }[] }
+  await vi.waitFor(() => expect(calls.some((call) => /issueCreate\(/.test(call.query))).toBe(true))
+  await vi.waitFor(async () => expect(((await julian('GET', `/messages/${posted.body.message.id}/sync`)).body.targets as { thread: string | null }[])[0]?.thread).toBe(`linear:ENG:${OPENED}`))
+
+  links.push('https://github.com/acme/web/pull/93')
+  await send({ type: 'Attachment', action: 'create', data: { id: 'attachment-1', issueId: OPENED }, actor: ada })
+  await send({ type: 'Comment', action: 'create', url: `${issue.url}#comment-9`, data: comment('comment-9', 'linked the pull', { issueId: OPENED, issue: { id: OPENED, title: 'Mirror links too' } }) })
+  await vi.waitFor(async () => expect((await shown()).replies.map((reply) => reply.text)).toEqual(['linked the pull']))
+  expect((await shown()).message.text).toBe('Mirror links too\n\nAnd documents.')
+})
+
+it('opens no root for a link on an issue the board has not seen', async () => {
+  const { julian, send } = await drawnByTheApp()
+  const roots = async () => ((await julian('GET', '/messages?channel=dev')).body.messages as { re: string | null; labels: Record<string, string> }[]).filter((message) => message.re === null)
+  await send({ type: 'Attachment', action: 'create', data: { id: 'attachment-1', issueId: ISSUE }, actor: ada })
+  // The comment after it opens the root, as Linear's API has the issue: one the link had opened would have only its `issue` label.
+  await send({ type: 'Comment', action: 'create', url: `${issue.url}#comment-1`, data: comment('comment-1', 'linked the pull') })
+  await vi.waitFor(async () => expect((await roots()).map((root) => root.labels)).toEqual([{ issue: 'ENG-12', state: 'unstarted', priority: 'high', 'tag.bug': 'Bug' }]))
 })
 
 it("drops a root's assignee and project labels once they're removed, which Linear says by leaving them out", async () => {
