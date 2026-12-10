@@ -1,0 +1,765 @@
+{
+  "packages/board/inspector/conventions.ts": {
+    "shed/temporal-no-date": {
+      "count": 4
+    },
+    "unicorn/no-array-reverse": {
+      "count": 1
+    }
+  },
+  "packages/board/inspector/markdown.ts": {
+    "typescript/consistent-type-assertions": {
+      "count": 1
+    },
+    "typescript/method-signature-style": {
+      "count": 1
+    },
+    "typescript/no-confusing-void-expression": {
+      "count": 1
+    },
+    "typescript/no-non-null-assertion": {
+      "count": 3
+    },
+    "typescript/no-this-alias": {
+      "count": 2
+    },
+    "typescript/no-unsafe-type-assertion": {
+      "count": 1
+    }
+  },
+  "packages/board/inspector/micromark.d.ts": {
+    "import/no-unassigned-import": {
+      "count": 1
+    }
+  },
+  "packages/board/inspector/principals.ts": {
+    "typescript/strict-boolean-expressions": {
+      "count": 5
+    }
+  },
+  "packages/board/inspector/queue.ts": {
+    "shed/temporal-no-date": {
+      "count": 3
+    },
+    "typescript/consistent-return": {
+      "count": 1
+    },
+    "typescript/consistent-type-assertions": {
+      "count": 2
+    },
+    "typescript/no-confusing-void-expression": {
+      "count": 1
+    },
+    "typescript/no-non-null-assertion": {
+      "count": 1
+    },
+    "typescript/no-unsafe-type-assertion": {
+      "count": 1
+    },
+    "typescript/strict-boolean-expressions": {
+      "count": 1
+    }
+  },
+  "packages/board/src/blob/neon.ts": {
+    "shed/temporal-no-date": {
+      "count": 2
+    },
+    "typescript/strict-boolean-expressions": {
+      "count": 1
+    }
+  },
+  "packages/board/src/cloudflare/access.ts": {
+    "typescript/consistent-type-assertions": {
+      "count": 1
+    },
+    "typescript/method-signature-style": {
+      "count": 1
+    },
+    "typescript/no-unsafe-type-assertion": {
+      "count": 1
+    }
+  },
+  "packages/board/src/cloudflare/callers.ts": {
+    "no-await-in-loop": {
+      "count": 1
+    }
+  },
+  "packages/board/src/cloudflare/inspector.ts": {
+    "typescript/require-await": {
+      "count": 1
+    }
+  },
+  "packages/board/src/cloudflare/tokens.ts": {
+    "typescript/no-non-null-assertion": {
+      "count": 2
+    }
+  },
+  "packages/board/src/inspect/route.ts": {
+    "max-lines-per-function": {
+      "count": 1
+    },
+    "no-await-in-loop": {
+      "count": 2
+    },
+    "promise/prefer-await-to-then": {
+      "count": 1
+    },
+    "typescript/consistent-type-assertions": {
+      "count": 2
+    },
+    "typescript/no-non-null-assertion": {
+      "count": 1
+    },
+    "typescript/no-unsafe-type-assertion": {
+      "count": 2
+    },
+    "typescript/strict-boolean-expressions": {
+      "count": 1
+    }
+  },
+  "packages/board/src/scheduler/alarm.ts": {
+    "max-lines-per-function": {
+      "count": 1
+    },
+    "no-await-in-loop": {
+      "count": 1
+    },
+    "promise/prefer-await-to-then": {
+      "count": 2
+    },
+    "shed/temporal-no-date": {
+      "count": 4
+    },
+    "typescript/method-signature-style": {
+      "count": 4
+    },
+    "typescript/no-base-to-string": {
+      "count": 3
+    },
+    "typescript/no-confusing-void-expression": {
+      "count": 2
+    },
+    "typescript/no-unsafe-assignment": {
+      "count": 1
+    },
+    "typescript/require-await": {
+      "count": 1
+    }
+  },
+  "packages/board/src/scheduler/durable-alarms.ts": {
+    "promise/prefer-await-to-then": {
+      "count": 1
+    },
+    "typescript/method-signature-style": {
+      "count": 1
+    },
+    "typescript/no-confusing-void-expression": {
+      "count": 1
+    }
+  },
+  "packages/board/src/server/cloudflare.ts": {
+    "promise/prefer-await-to-then": {
+      "count": 1
+    },
+    "typescript/method-signature-style": {
+      "count": 1
+    },
+    "typescript/no-base-to-string": {
+      "count": 1
+    },
+    "typescript/no-confusing-void-expression": {
+      "count": 1
+    },
+    "typescript/unbound-method": {
+      "count": 1
+    }
+  },
+  "packages/board/src/server/r2-blob.ts": {
+    "no-shadow": {
+      "count": 4
+    },
+    "shed/temporal-no-date": {
+      "count": 1
+    },
+    "typescript/method-signature-style": {
+      "count": 4
+    },
+    "typescript/no-unsafe-return": {
+      "count": 1
+    },
+    "typescript/strict-boolean-expressions": {
+      "count": 2
+    }
+  },
+  "packages/board/src/store/a2-internals.ts": {
+    "typescript/consistent-type-assertions": {
+      "count": 2
+    },
+    "typescript/no-non-null-assertion": {
+      "count": 1
+    },
+    "typescript/no-unnecessary-condition": {
+      "count": 1
+    },
+    "typescript/no-unnecessary-type-conversion": {
+      "count": 3
+    },
+    "typescript/no-unsafe-return": {
+      "count": 1
+    },
+    "typescript/no-unsafe-type-assertion": {
+      "count": 2
+    }
+  },
+  "packages/board/src/store/a2-sqlite.ts": {
+    "max-lines": {
+      "count": 1
+    },
+    "max-lines-per-function": {
+      "count": 13
+    },
+    "no-await-in-loop": {
+      "count": 1
+    },
+    "shed/temporal-no-date": {
+      "count": 8
+    },
+    "shed/temporal-no-date-type": {
+      "count": 1
+    },
+    "typescript/array-type": {
+      "count": 1
+    },
+    "typescript/await-thenable": {
+      "count": 1
+    },
+    "typescript/consistent-type-assertions": {
+      "count": 1
+    },
+    "typescript/method-signature-style": {
+      "count": 6
+    },
+    "typescript/no-confusing-void-expression": {
+      "count": 3
+    },
+    "typescript/no-non-null-assertion": {
+      "count": 1
+    },
+    "typescript/no-unnecessary-condition": {
+      "count": 4
+    },
+    "typescript/no-unsafe-assignment": {
+      "count": 1
+    },
+    "typescript/require-await": {
+      "count": 16
+    },
+    "unicorn/consistent-function-scoping": {
+      "count": 1
+    }
+  },
+  "packages/board/src/store/durable.ts": {
+    "typescript/array-type": {
+      "count": 1
+    },
+    "typescript/consistent-type-assertions": {
+      "count": 2
+    },
+    "typescript/method-signature-style": {
+      "count": 3
+    },
+    "typescript/no-unsafe-type-assertion": {
+      "count": 2
+    },
+    "typescript/require-await": {
+      "count": 3
+    }
+  },
+  "packages/board/src/sync/connect-chat.ts": {
+    "promise/prefer-await-to-then": {
+      "count": 1
+    }
+  },
+  "packages/board/src/sync/own-writes.ts": {
+    "promise/always-return": {
+      "count": 1
+    },
+    "promise/no-callback-in-promise": {
+      "count": 1
+    },
+    "promise/prefer-await-to-then": {
+      "count": 3
+    },
+    "typescript/method-signature-style": {
+      "count": 2
+    }
+  },
+  "packages/board/test/a2-sqlite.test.ts": {
+    "no-await-in-loop": {
+      "count": 2
+    },
+    "oxc/no-map-spread": {
+      "count": 2
+    },
+    "shed/temporal-no-date": {
+      "count": 4
+    },
+    "typescript/array-type": {
+      "count": 1
+    },
+    "typescript/method-signature-style": {
+      "count": 1
+    },
+    "typescript/no-confusing-void-expression": {
+      "count": 1
+    },
+    "typescript/require-await": {
+      "count": 1
+    },
+    "unicorn/consistent-function-scoping": {
+      "count": 2
+    },
+    "vitest/valid-expect": {
+      "count": 1
+    }
+  },
+  "packages/board/test/alarm-scheduler.test.ts": {
+    "no-await-in-loop": {
+      "count": 1
+    },
+    "shed/temporal-no-date": {
+      "count": 3
+    },
+    "typescript/array-type": {
+      "count": 1
+    },
+    "typescript/strict-void-return": {
+      "count": 1
+    },
+    "typescript/unbound-method": {
+      "count": 1
+    },
+    "unicorn/consistent-function-scoping": {
+      "count": 1
+    },
+    "vitest/no-restricted-vi-methods": {
+      "count": 1
+    }
+  },
+  "packages/board/test/blob-neon-workerd.test.ts": {
+    "promise/prefer-await-to-then": {
+      "count": 1
+    },
+    "typescript/no-unnecessary-condition": {
+      "count": 2
+    }
+  },
+  "packages/board/test/blob-neon.test.ts": {
+    "promise/prefer-await-to-then": {
+      "count": 1
+    },
+    "shed/temporal-no-date": {
+      "count": 9
+    },
+    "typescript/array-type": {
+      "count": 1
+    }
+  },
+  "packages/board/test/blob-r2.test.ts": {
+    "typescript/unbound-method": {
+      "count": 1
+    }
+  },
+  "packages/board/test/board-schemas.test.ts": {
+    "no-await-in-loop": {
+      "count": 7
+    },
+    "typescript/array-type": {
+      "count": 1
+    },
+    "typescript/unbound-method": {
+      "count": 3
+    },
+    "unicorn/no-array-reverse": {
+      "count": 1
+    }
+  },
+  "packages/board/test/cloudflare-host-workerd.test.ts": {
+    "no-await-in-loop": {
+      "count": 1
+    },
+    "preserve-caught-error": {
+      "count": 1
+    },
+    "typescript/method-signature-style": {
+      "count": 2
+    },
+    "typescript/no-confusing-void-expression": {
+      "count": 3
+    },
+    "typescript/no-unnecessary-condition": {
+      "count": 2
+    },
+    "typescript/strict-void-return": {
+      "count": 6
+    }
+  },
+  "packages/board/test/cloudflare-host.test.ts": {
+    "no-await-in-loop": {
+      "count": 13
+    },
+    "no-underscore-dangle": {
+      "count": 1
+    },
+    "shed/temporal-no-date": {
+      "count": 2
+    },
+    "typescript/array-type": {
+      "count": 1
+    },
+    "typescript/await-thenable": {
+      "count": 1
+    },
+    "typescript/prefer-regexp-exec": {
+      "count": 1
+    },
+    "typescript/require-await": {
+      "count": 1
+    },
+    "typescript/strict-void-return": {
+      "count": 1
+    },
+    "typescript/unbound-method": {
+      "count": 1
+    }
+  },
+  "packages/board/test/cloudflare.test.ts": {
+    "shed/temporal-no-date": {
+      "count": 3
+    },
+    "typescript/no-confusing-void-expression": {
+      "count": 7
+    },
+    "typescript/no-meaningless-void-operator": {
+      "count": 2
+    },
+    "typescript/no-unnecessary-condition": {
+      "count": 1
+    },
+    "typescript/prefer-optional-chain": {
+      "count": 1
+    },
+    "typescript/strict-void-return": {
+      "count": 6
+    },
+    "unicorn/consistent-function-scoping": {
+      "count": 2
+    },
+    "unicorn/no-array-sort": {
+      "count": 1
+    }
+  },
+  "packages/board/test/cloudflare/harness.ts": {
+    "no-shadow": {
+      "count": 1
+    },
+    "typescript/no-confusing-void-expression": {
+      "count": 1
+    },
+    "typescript/no-unsafe-argument": {
+      "count": 1
+    },
+    "typescript/prefer-optional-chain": {
+      "count": 1
+    },
+    "unicorn/consistent-function-scoping": {
+      "count": 1
+    }
+  },
+  "packages/board/test/cloudflare/worker.ts": {
+    "typescript/no-unsafe-argument": {
+      "count": 1
+    }
+  },
+  "packages/board/test/connect-lazy.test.ts": {
+    "shed/temporal-no-date": {
+      "count": 1
+    },
+    "typescript/array-type": {
+      "count": 1
+    },
+    "typescript/require-await": {
+      "count": 4
+    },
+    "unicorn/consistent-function-scoping": {
+      "count": 1
+    },
+    "vitest/no-restricted-vi-methods": {
+      "count": 2
+    }
+  },
+  "packages/board/test/durable-alarms.test.ts": {
+    "typescript/no-confusing-void-expression": {
+      "count": 2
+    }
+  },
+  "packages/board/test/durable-storage.ts": {
+    "oxc/no-map-spread": {
+      "count": 2
+    },
+    "shed/temporal-no-date": {
+      "count": 1
+    },
+    "typescript/array-type": {
+      "count": 2
+    },
+    "typescript/consistent-type-assertions": {
+      "count": 3
+    },
+    "typescript/method-signature-style": {
+      "count": 1
+    },
+    "typescript/no-confusing-void-expression": {
+      "count": 1
+    },
+    "typescript/no-unsafe-type-assertion": {
+      "count": 2
+    },
+    "typescript/require-await": {
+      "count": 2
+    }
+  },
+  "packages/board/test/durable.test.ts": {
+    "no-await-in-loop": {
+      "count": 2
+    }
+  },
+  "packages/board/test/fake-s3.ts": {
+    "shed/temporal-no-date": {
+      "count": 2
+    },
+    "typescript/no-non-null-assertion": {
+      "count": 1
+    }
+  },
+  "packages/board/test/fixtures/cloudflare-host/published.ts": {
+    "typescript/method-signature-style": {
+      "count": 2
+    },
+    "typescript/require-await": {
+      "count": 1
+    }
+  },
+  "packages/board/test/fixtures/cloudflare-host/worker.ts": {
+    "typescript/array-type": {
+      "count": 1
+    },
+    "typescript/method-signature-style": {
+      "count": 5
+    },
+    "typescript/require-await": {
+      "count": 3
+    },
+    "typescript/strict-void-return": {
+      "count": 1
+    }
+  },
+  "packages/board/test/github-static.test.ts": {
+    "max-params": {
+      "count": 1
+    },
+    "promise/prefer-await-to-then": {
+      "count": 1
+    },
+    "typescript/array-type": {
+      "count": 2
+    },
+    "typescript/method-signature-style": {
+      "count": 1
+    },
+    "typescript/no-confusing-void-expression": {
+      "count": 8
+    },
+    "typescript/no-meaningless-void-operator": {
+      "count": 1
+    },
+    "typescript/require-await": {
+      "count": 2
+    },
+    "typescript/unbound-method": {
+      "count": 1
+    },
+    "unicorn/consistent-function-scoping": {
+      "count": 2
+    },
+    "vitest/no-restricted-vi-methods": {
+      "count": 1
+    }
+  },
+  "packages/board/test/inspect-client.test.ts": {
+    "typescript/consistent-type-imports": {
+      "count": 2
+    }
+  },
+  "packages/board/test/inspect-text.test.ts": {
+    "typescript/array-type": {
+      "count": 3
+    },
+    "typescript/consistent-type-imports": {
+      "count": 1
+    },
+    "unicorn/consistent-function-scoping": {
+      "count": 1
+    }
+  },
+  "packages/board/test/linear-static.test.ts": {
+    "max-params": {
+      "count": 1
+    },
+    "shed/no-hardcoded-hex-color": {
+      "count": 1
+    },
+    "shed/temporal-no-date": {
+      "count": 2
+    },
+    "typescript/array-type": {
+      "count": 3
+    },
+    "typescript/method-signature-style": {
+      "count": 2
+    },
+    "typescript/no-confusing-void-expression": {
+      "count": 12
+    },
+    "typescript/no-meaningless-void-operator": {
+      "count": 1
+    },
+    "typescript/no-unnecessary-type-conversion": {
+      "count": 2
+    },
+    "typescript/prefer-includes": {
+      "count": 7
+    },
+    "typescript/require-await": {
+      "count": 2
+    },
+    "typescript/unbound-method": {
+      "count": 2
+    },
+    "unicorn/consistent-function-scoping": {
+      "count": 3
+    },
+    "vitest/no-restricted-vi-methods": {
+      "count": 1
+    }
+  },
+  "packages/board/test/r2-blob.test.ts": {
+    "promise/prefer-await-to-then": {
+      "count": 1
+    },
+    "shed/temporal-no-date": {
+      "count": 4
+    },
+    "typescript/prefer-promise-reject-errors": {
+      "count": 1
+    }
+  },
+  "packages/board/test/r2-bucket.ts": {
+    "typescript/no-non-null-assertion": {
+      "count": 1
+    },
+    "typescript/require-await": {
+      "count": 2
+    },
+    "typescript/strict-boolean-expressions": {
+      "count": 1
+    }
+  },
+  "packages/board/test/sqlite-driver.ts": {
+    "typescript/consistent-type-assertions": {
+      "count": 2
+    },
+    "typescript/method-signature-style": {
+      "count": 1
+    },
+    "typescript/no-confusing-void-expression": {
+      "count": 2
+    },
+    "typescript/no-unsafe-type-assertion": {
+      "count": 2
+    }
+  },
+  "packages/board/test/sync-workerd.test.ts": {
+    "shed/temporal-no-date": {
+      "count": 1
+    },
+    "typescript/array-type": {
+      "count": 1
+    },
+    "typescript/method-signature-style": {
+      "count": 1
+    },
+    "typescript/no-misused-promises": {
+      "count": 1
+    },
+    "typescript/no-unnecessary-condition": {
+      "count": 1
+    },
+    "typescript/prefer-includes": {
+      "count": 1
+    },
+    "typescript/strict-void-return": {
+      "count": 2
+    }
+  },
+  "packages/board/test/workerd/neon-worker.mjs": {
+    "shed/temporal-no-date": {
+      "count": 2
+    },
+    "typescript/no-unsafe-argument": {
+      "count": 3
+    },
+    "typescript/no-unsafe-assignment": {
+      "count": 8
+    },
+    "typescript/no-unsafe-call": {
+      "count": 3
+    },
+    "typescript/no-unsafe-member-access": {
+      "count": 9
+    }
+  },
+  "packages/board/test/workerd/sync-worker.mjs": {
+    "typescript/no-unsafe-argument": {
+      "count": 1
+    },
+    "typescript/no-unsafe-assignment": {
+      "count": 11
+    },
+    "typescript/no-unsafe-call": {
+      "count": 3
+    },
+    "typescript/no-unsafe-member-access": {
+      "count": 13
+    },
+    "typescript/require-await": {
+      "count": 1
+    },
+    "typescript/strict-boolean-expressions": {
+      "count": 1
+    }
+  },
+  "scripts/release/fork-next-version.ts": {
+    "no-console": {
+      "count": 1
+    }
+  },
+  "scripts/release/fork-publish.ts": {
+    "no-console": {
+      "count": 2
+    },
+    "typescript/array-type": {
+      "count": 1
+    }
+  }
+}

@@ -28,8 +28,9 @@ function tablesAsShortLivedAsTheLog({ storage }: ObjectState): Db {
     storage.sql.exec(query.text.replace(/\$(\d+)/g, '?$1'), ...query.values.map((value) => (typeof value === 'boolean' ? Number(value) : (value ?? null)))).toArray()
   const kept = storage.sql.exec("select name from sqlite_master where type = 'table' and name like 'board!_%' escape '!'").toArray()
   for (const { name } of kept) storage.sql.exec(`drop table "${String(name)}"`)
-  for (const statement of ddl()) storage.sql.exec(statement)
+  for (const statement of ddl('sqlite')) storage.sql.exec(statement)
   return {
+    dialect: 'sqlite',
     all: async (query) => run(query),
     read: async (queries) => queries.map(run),
     commit: async (claim, writes) =>
