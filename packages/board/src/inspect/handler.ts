@@ -55,8 +55,8 @@ export function inspector(options: { board: BoardClient; basePath: string }): In
     }
     // The handle is the deployment, which is no one visiting: a write names whose it is. Reads are the
     // same whoever asks, and the page's handle reads some (`/`, `/me`) as itself.
-    if (!reading && (as === null || nameOf(as) === nameOf(await started().catch(() => null))))
-      return json(401, { error: { code: 'profile_required', message: "name a profile to write as, other than the app's own: this page doesn't know who you are" } })
+    if (!reading && (as === null || isOrAbove(nameOf(as), nameOf(await started().catch(() => null)))))
+      return json(401, { error: { code: 'profile_required', message: "name a profile to write as, other than the app's own or one above it: this page doesn't know who you are" } })
     let body: Uint8Array<ArrayBuffer> | undefined
     if (!reading) {
       const limit = path === '/attachments' ? ATTACHMENT_BYTES_MAX : BODY_MAX
@@ -156,6 +156,12 @@ const nameOf = (profile: ProfileOption): string | null => {
   if (profile === null) return null
   return (typeof profile === 'string' ? profile : profile.name).toLowerCase()
 }
+
+/**
+ * Whether a profile is the app's own, or one above it: the profile above one changes what it wrote
+ * (`factory` edits what `factory/run` posted), so neither is a visitor's to write as.
+ */
+const isOrAbove = (name: string | null, own: string | null): boolean => name !== null && own !== null && (own === name || own.startsWith(`${name}/`))
 
 /** A write's `Origin` is this server's, as the request reached it. */
 function sameOrigin(request: Request): boolean {

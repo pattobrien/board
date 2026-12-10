@@ -5,7 +5,7 @@ import { mentionsIn, mentionTerms } from '../src/contract/mentions.ts'
 
 const VECTORS = new URL('./mention-vectors.json', import.meta.url)
 // The same file sits beside every other implementation: change every copy and this hash together.
-const MENTION_VECTORS_SHA256 = 'e8731833896766710cea2cf30393d6629e9fc7f8d6b3255e6e25f401a6e01b5d'
+const MENTION_VECTORS_SHA256 = 'cf85d28b6f64b92fd4f554f066e252cc378dd86787ba5c85cc087a0da03e36b3'
 const vectors = JSON.parse(readFileSync(VECTORS, 'utf8')) as {
   terms: [string, string[]][]
   match: [string, { terms: string[]; prefixes: string[] }, boolean][]

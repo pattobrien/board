@@ -94,6 +94,31 @@ describe('the inspector in a route handler', () => {
     expect((await write('ada')).status).toBe(201)
   })
 
+  it("won't write as a profile above its handle's own, which could change what the app wrote", async () => {
+    const url = `${server.origin}/api/board`
+    const app = createBoardClient({ url, token: await personToken('u_julian', url), profile: 'factory/run' })
+    const asRun = inspector({ board: app, basePath: '/board' })
+    const posted = await app.post('ops', 'from the app')
+    const change = (profile: string, how: 'edit' | 'delete') =>
+      asRun(
+        new Request(`${ORIGIN}/board/board/messages/${posted.id}/${how}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...PAGE, 'x-board-profile': profile },
+          body: JSON.stringify(how === 'edit' ? { text: 'not the app' } : {}),
+        }),
+      )
+    for (const profile of ['factory', 'Factory', 'factory/run', 'Factory/RUN']) {
+      for (const how of ['edit', 'delete'] as const) {
+        const refused = await change(profile, how)
+        expect(refused.status).toBe(401)
+        expect(await refused.json()).toMatchObject({ error: { code: 'profile_required' } })
+      }
+    }
+    // Anyone else writes as themselves, and the board keeps the app's message from them.
+    for (const profile of ['ada', 'fact', 'factory/other', 'factory/run/visitor']) expect((await change(profile, 'delete')).status).toBe(403)
+    expect((await app.thread(posted.id)).message.text).toBe('from the app')
+  })
+
   it('streams board events to the page', async () => {
     const controller = new AbortController()
     const events = page().events({ channel: 'live-handler' }, { signal: controller.signal })

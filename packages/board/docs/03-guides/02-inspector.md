@@ -320,7 +320,8 @@ The page is at `/board`, its bundle at `/board/app.js`, and its proxy at
 profile the page picks, so a person who names themselves `ada` posts as
 `ada via <your app>`. The handle is your app, not whoever's visiting, so the
 page asks who's posting before it loads, and the proxy refuses a write that
-names no profile (401 `profile_required`). Reads need none.
+names no profile, your app's own, or one above it, which could change what
+your app wrote (401 `profile_required`). Reads need none.
 
 Whoever reaches the route reads and writes as that handle, so put it behind
 something that turns strangers away, like Vercel's Deployment Protection,
