@@ -10,9 +10,13 @@
     "build": "pnpm -r --workspace-concurrency=1 build",
     "test": "pnpm --filter @vercel/board test && pnpm -r --filter '!@vercel/board' test",
     "typecheck": "pnpm -r typecheck",
-    "check": "pnpm build && pnpm typecheck && pnpm test"
+    "check": "pnpm build && pnpm typecheck && pnpm test",
+    "lint": "oxlint"
   },
   "devDependencies": {
-    "@changesets/cli": "^3.0.3"
+    "@changesets/cli": "^3.0.3",
+    "@pattobrien/lints": "^0.3.0",
+    "oxlint": "^1.97.0",
+    "oxlint-tsgolint": "^7.0.2009"
   }
 }
