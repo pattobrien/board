@@ -81,4 +81,29 @@ describe("the inspector's page, at a path", () => {
     // A channel named like a view is still a channel.
     expect(nav.route('/c/activity')).toEqual({ view: 'channel', channel: 'activity' })
   })
+
+  it('opens a page of your own at its path, and your inbox at /inbox when that path is /', () => {
+    const home = { path: '/', name: 'home', show: () => null }
+    const about = { path: '/about', name: 'about', show: () => null }
+    expect(nav.route('/', [home])).toEqual({ view: 'page', page: home })
+    expect(nav.route('/inbox', [home])).toEqual({ view: 'inbox' })
+    // A page anywhere else leaves the inbox where it was, and /inbox names nothing.
+    expect(nav.route('/about', [about])).toEqual({ view: 'page', page: about })
+    expect(nav.route('/', [about])).toEqual({ view: 'inbox' })
+    expect(nav.route('/inbox', [about])).toEqual({ view: 'missing' })
+    expect(nav.route('/inbox')).toEqual({ view: 'missing' })
+  })
+
+  it('sends a link from before where it goes now, and leaves a page of your own at its path', () => {
+    expect(nav.oldLink('/t/12')).toBe('/activity?thread=12')
+    expect(nav.oldLink('/inbox/slack')).toBe('/settings/sync/slack')
+    expect(nav.oldLink('/settings')).toBe('/settings/access')
+    expect(nav.oldLink('/settings/access')).toBeNull()
+    expect(nav.oldLink('/c/web')).toBeNull()
+    // A page of your own at one of those paths is shown there: nothing moves it.
+    const own = ['/t/12', '/inbox/slack', '/settings'].map((path) => ({ path, name: path, show: () => null }))
+    expect(own.map((page) => nav.oldLink(page.path, own))).toEqual([null, null, null])
+    // And only at its own: another link from before still goes on.
+    expect(nav.oldLink('/t/13', own)).toBe('/activity?thread=13')
+  })
 })

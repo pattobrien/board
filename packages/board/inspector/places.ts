@@ -1,19 +1,22 @@
+import { inboxAt, type Page } from './nav.tsx'
+
 // Where you can go by name: the board's views, and every channel. What you type finds them.
 
 /** Somewhere to go: a view of the board, or a channel, by the page's own path for it. */
 export type Place = { key: string; kind: 'view' | 'channel'; name: string; to: string }
 
-/** The board's views, in the order the sidebar has them. */
-const VIEWS: Place[] = [
-  { key: 'view:inbox', kind: 'view', name: 'inbox', to: '/' },
+/** The views, in the order the sidebar has them: your own pages, then the board's. */
+const views = (pages: readonly Page[]): Place[] => [
+  ...pages.map((page): Place => ({ key: `page:${page.path}`, kind: 'view', name: page.name, to: page.path })),
+  { key: 'view:inbox', kind: 'view', name: 'inbox', to: inboxAt(pages) },
   { key: 'view:activity', kind: 'view', name: 'activity', to: '/activity' },
   { key: 'view:tasks', kind: 'view', name: 'tasks', to: '/tasks' },
   { key: 'view:settings', kind: 'view', name: 'settings', to: '/settings/access' },
 ]
 
 /** Everywhere there is to go: the views, then the channels by name. */
-export const places = (channels: readonly string[]): Place[] => [
-  ...VIEWS,
+export const places = (channels: readonly string[], pages: readonly Page[] = []): Place[] => [
+  ...views(pages),
   ...[...channels].sort((a, b) => a.localeCompare(b)).map((channel): Place => ({ key: `channel:${channel}`, kind: 'channel', name: channel, to: `/c/${channel}` })),
 ]
 

@@ -40,6 +40,21 @@ handle it started with.
 The page runs in a browser only: it reads the address bar and local storage. In a framework that
 renders on a server, load it on the client alone.
 
+## Add a page of your own
+
+`App.tsx` has a list for them, empty as it ships. Each page is a link in the sidebar before the
+inbox, somewhere to go by name, and what the page shows at its path:
+
+```tsx App.tsx
+import { House } from 'lucide-react'
+import { Home } from '../home.tsx'
+
+const PAGES: readonly Page[] = [{ path: '/', name: 'home', icon: <House size={14} />, show: ({ lead }) => <Home lead={lead} /> }]
+```
+
+`lead` is the button that brings the sidebar back, for your page's header. A page at `/` takes the
+inbox's place there, and the inbox is then at `/inbox`.
+
 ## What's in it
 
 - `board.ts` is the page's data: every read and write is a `team.*` call on the handle.

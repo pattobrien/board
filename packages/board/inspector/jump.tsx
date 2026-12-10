@@ -2,7 +2,7 @@ import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@
 import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from '@ui-sdk/react/dialog'
 import { Hash } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { navigate } from './nav.tsx'
+import { navigate, type Page } from './nav.tsx'
 import { find, places } from './places.ts'
 
 // Going somewhere by its name. Cmd+K or Cmd+P, Ctrl off a Mac, puts a field over the page: what's
@@ -31,14 +31,14 @@ export function useJump(): [boolean, (open: boolean) => void] {
 }
 
 /** The field over the page, while it's open: made anew each time, so it opens with nothing typed. */
-export function Jump({ channels, open, onOpenChange }: { channels: readonly string[]; open: boolean; onOpenChange: (open: boolean) => void }) {
-  return open ? <Field channels={channels} onOpenChange={onOpenChange} /> : null
+export function Jump({ channels, pages = [], open, onOpenChange }: { channels: readonly string[]; pages?: readonly Page[]; open: boolean; onOpenChange: (open: boolean) => void }) {
+  return open ? <Field channels={channels} pages={pages} onOpenChange={onOpenChange} /> : null
 }
 
 /** The field, and under it the places that answer what's typed. */
-function Field({ channels, onOpenChange }: { channels: readonly string[]; onOpenChange: (open: boolean) => void }) {
+function Field({ channels, pages, onOpenChange }: { channels: readonly string[]; pages: readonly Page[]; onOpenChange: (open: boolean) => void }) {
   const [typed, setTyped] = useState('')
-  const all = places(channels)
+  const all = places(channels, pages)
   const found = find(all, typed)
   return (
     <Dialog open onOpenChange={onOpenChange}>

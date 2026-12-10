@@ -198,8 +198,20 @@ export function Ago({ iso, prefix = '' }: { iso: string; prefix?: string }) {
 export const SECTIONS = ['access', 'schemas', 'schedules', 'watchers', 'sync'] as const
 export type Section = (typeof SECTIONS)[number]
 
-/** The view a path names. Settings is one view: its section, and what's open in it (a schema, a sync entry). */
+/**
+ * A page of your own, beside the board's views: its path, its name in the sidebar and where you go
+ * by name, the mark before that name, and what it shows. `lead` is the button that brings the
+ * sidebar back, for the page's header. A path is the page's alone: one at `/` takes the inbox's
+ * place, and the inbox is then at `/inbox`.
+ */
+export type Page = { path: string; name: string; icon?: ReactNode; show: (props: { lead: ReactNode }) => ReactNode }
+
+/** The inbox's path: `/`, or `/inbox` when a page of your own is at `/`. */
+export const inboxAt = (pages: readonly Page[]) => (pages.some((page) => page.path === '/') ? '/inbox' : '/')
+
+/** The view a path names. Settings is one view: its section, and what's open in it (a schema, a sync entry). A page of your own is a view too. */
 export type Route =
+  | { view: 'page'; page: Page }
   | { view: 'inbox' }
   | { view: 'activity' }
   | { view: 'tasks' }
@@ -207,14 +219,16 @@ export type Route =
   | { view: 'settings'; section: Section; open: string | null }
   | { view: 'missing' }
 
-export function route(path: string): Route {
+export function route(path: string, pages: readonly Page[] = []): Route {
   let decoded: string
   try {
     decoded = decodeURIComponent(path)
   } catch {
     return { view: 'missing' }
   }
-  if (decoded === '/') return { view: 'inbox' }
+  const page = pages.find((own) => own.path === decoded)
+  if (page) return { view: 'page', page }
+  if (decoded === inboxAt(pages)) return { view: 'inbox' }
   if (decoded === '/activity') return { view: 'activity' }
   if (decoded === '/tasks') return { view: 'tasks' }
   if (decoded.startsWith('/c/') && decoded.length > 3) return { view: 'channel', channel: decoded.slice(3) }
@@ -222,4 +236,18 @@ export function route(path: string): Route {
   if (settings === 'settings' && (SECTIONS as readonly string[]).includes(section ?? 'access'))
     return { view: 'settings', section: (section ?? 'access') as Section, open: rest.join('/') || null }
   return { view: 'missing' }
+}
+
+/**
+ * Where a link from before goes now: `/t/12` is the thread pane over the activity view, a sync
+ * entry's inbox is in settings, and settings opens on a section. Null for a path that isn't one of
+ * those, and for a page of your own: its path is its own, whatever was there before.
+ */
+export function oldLink(path: string, pages: readonly Page[] = []): string | null {
+  if (route(path, pages).view === 'page') return null
+  const thread = /^\/t\/(\d+)$/.exec(path)
+  if (thread) return `/activity?thread=${thread[1]}`
+  const inbox = /^\/inbox\/(.+)$/.exec(path)
+  if (inbox) return `/settings/sync/${inbox[1]}`
+  return path === '/settings' ? '/settings/access' : null
 }

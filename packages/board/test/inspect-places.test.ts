@@ -24,6 +24,16 @@ describe('going somewhere by name', () => {
     expect(opens('settings')).toEqual({ view: 'settings', section: 'access', open: null })
   })
 
+  it('lists your own pages before the views, and goes to the inbox where one at / moved it', () => {
+    const home = { path: '/', name: 'home', show: () => null }
+    const all = places(['general'], [home])
+    expect(all.map((place) => place.name)).toEqual(['home', 'inbox', 'activity', 'tasks', 'settings', 'general'])
+    const opens = (name: string) => route(all.find((place) => place.name === name)!.to, [home])
+    expect(opens('home')).toEqual({ view: 'page', page: home })
+    expect(opens('inbox')).toEqual({ view: 'inbox' })
+    expect(find(all, 'ho').map((place) => place.name)).toEqual(['home'])
+  })
+
   it('puts a name that starts with what was typed first, then a part that does, then a name that holds it', () => {
     expect(found('deploys')).toEqual(['#deploys', '#ops/deploys', '#teams/web/deploys', '#redeploys'])
   })

@@ -6,7 +6,7 @@ import { toast } from './chrome.ts'
 import { fold, useFolded } from './folds.ts'
 import { JUMP_KEYS } from './jump.tsx'
 import { Avatar } from './message.tsx'
-import { Link, navigate, useNow, type Route } from './nav.tsx'
+import { inboxAt, Link, navigate, useNow, type Page, type Route } from './nav.tsx'
 import { groupOf, groupsOver, held, nest, type Group } from './nest.ts'
 import { openTasks, unreadIn, type State } from './store.ts'
 import { ContextMenuArea, Menu, MenuItem, MenuSeparator } from './ui.tsx'
@@ -14,7 +14,8 @@ import { boardWords, shownName } from './words.ts'
 
 // --- sidebar -------------------------------------------------------------------------
 
-export function Sidebar({ state, current, onCollapse, onJump }: { state: State; current: Route; onCollapse: () => void; onJump: () => void }) {
+/** The board's views and its channels, with who you post as at its foot. `pages` are your own, listed first. */
+export function Sidebar({ state, current, pages = [], onCollapse, onJump }: { state: State; current: Route; pages?: readonly Page[]; onCollapse: () => void; onJump: () => void }) {
   // What's unread is the inbox's to say: the same numbers in every browser.
   const now = useNow()
   const unread = useMemo(() => unreadIn(state, now), [state.inbox, now])
@@ -123,7 +124,13 @@ export function Sidebar({ state, current, onCollapse, onJump }: { state: State; 
         </span>
       </div>
       <div className="sidebar-scroll">
-        <Link to="/" className={`item${unread.total > 0 ? ' unread' : ''}`} current={current.view === 'inbox'}>
+        {pages.map((page) => (
+          <Link key={page.path} to={page.path} className="item" current={current.view === 'page' && current.page.path === page.path}>
+            {page.icon}
+            <span className="name">{page.name}</span>
+          </Link>
+        ))}
+        <Link to={inboxAt(pages)} className={`item${unread.total > 0 ? ' unread' : ''}`} current={current.view === 'inbox'}>
           <span className="name">inbox</span>
           {unread.total > 0 && (
             <span className="badge" title={`${unread.total} unread`}>

@@ -9,7 +9,7 @@ import { NameGate } from './gate.tsx'
 import { Inbox } from './inbox.tsx'
 import { Jump, useJump } from './jump.tsx'
 import type { RowOptions } from './message.tsx'
-import { here, mountAt, navigate, route, useLocation, useNow } from './nav.tsx'
+import { here, mountAt, navigate, oldLink, route, useLocation, useNow, type Page } from './nav.tsx'
 import { notifyMentions } from './notify.ts'
 import { Settings } from './settings.tsx'
 import { Sidebar } from './sidebar.tsx'
@@ -22,6 +22,14 @@ import { boardWords } from './words.ts'
 
 // What's where: the sidebar, the view the address names, and the thread open beside it. Each of
 // them is a file of its own, so a page that arranges them another way changes this file alone.
+
+/**
+ * Pages of your own, beside the board's views. Each is a link in the sidebar, before the inbox,
+ * somewhere to go by name, and what the page shows at its path:
+ * `{ path: '/', name: 'home', icon: <House size={14} />, show: ({ lead }) => <Home lead={lead} /> }`.
+ * One at `/` takes the inbox's place there, and the inbox is then at `/inbox`.
+ */
+const PAGES: readonly Page[] = []
 
 /**
  * The page. `team` is the handle it reads and writes through, and the only thing it must be given:
@@ -54,13 +62,10 @@ export function App({ team, base = '', shared = false }: { team: Board; base?: s
     if (!naming) board.boot().catch((error: Error) => setFailed(error.message))
   }, [naming])
 
-  // Old links: /t/12 is the thread pane over the activity view, and a sync entry's inbox is in settings.
+  // A link from before goes where it goes now. A page of your own is never one: its path is its own.
   useEffect(() => {
-    const old = /^\/t\/(\d+)$/.exec(where.path)
-    if (old) navigate(`/activity?thread=${old[1]}`, true)
-    const inbox = /^\/inbox\/(.+)$/.exec(where.path)
-    if (inbox) navigate(`/settings/sync/${inbox[1]}`, true)
-    if (where.path === '/settings') navigate('/settings/access', true)
+    const now = oldLink(where.path, PAGES)
+    if (now !== null) navigate(now, true)
   }, [where.path])
 
   useEffect(() => {
@@ -73,11 +78,11 @@ export function App({ team, base = '', shared = false }: { team: Board; base?: s
     return () => removeEventListener('keydown', close)
   }, [where])
 
-  const current = route(where.path)
+  const current = route(where.path, PAGES)
   // The tab says which board too, so two inspectors side by side tell apart.
   const named = boardWords(state.discovery).name
   useEffect(() => {
-    document.title = `${current.view === 'channel' ? `#${current.channel}` : current.view === 'settings' ? `${current.section} · settings` : current.view === 'missing' ? 'nothing here' : current.view} · ${named}`
+    document.title = `${current.view === 'page' ? current.page.name : current.view === 'channel' ? `#${current.channel}` : current.view === 'settings' ? `${current.section} · settings` : current.view === 'missing' ? 'nothing here' : current.view} · ${named}`
   }, [where.path, named])
 
   const known = useMemo(() => knownLabels(state), [state.messages])
@@ -114,6 +119,7 @@ export function App({ team, base = '', shared = false }: { team: Board; base?: s
           <Sidebar
             state={state}
             current={current}
+            pages={PAGES}
             onCollapse={() => {
               if (nav) setNav(false)
               else sidebar.collapse(true)
@@ -127,6 +133,7 @@ export function App({ team, base = '', shared = false }: { team: Board; base?: s
         </nav>
       )}
       <main className="main">
+        {current.view === 'page' && <current.page.show key={current.page.path} lead={expand} />}
         {current.view === 'inbox' && (
           <Inbox
             state={state}
@@ -166,7 +173,7 @@ export function App({ team, base = '', shared = false }: { team: Board; base?: s
           <ThreadPane key={where.thread} id={where.thread} target={where.target} state={state} viewer={viewer} now={now} known={known} />
         </aside>
       )}
-      <Jump channels={Object.keys(state.channels)} open={jumping} onOpenChange={setJumping} />
+      <Jump channels={Object.keys(state.channels)} pages={PAGES} open={jumping} onOpenChange={setJumping} />
       <Toasts />
     </div>
   )
