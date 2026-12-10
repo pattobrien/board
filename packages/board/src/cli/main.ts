@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { parseArgs } from 'node:util'
-import { CHANNELS_LIMIT_MAX, GRANT_BATCH_MAX, THREADS_LIMIT_DEFAULT, THREADS_LIMIT_MAX, type FollowView, type GrantInput, type InboxEventView, type InboxItemView, type Me, type MessageView } from '../api/routes.ts'
+import { ACTORS_LIMIT_MAX, CHANNELS_LIMIT_MAX, GRANT_BATCH_MAX, THREADS_LIMIT_DEFAULT, THREADS_LIMIT_MAX, type FollowView, type GrantInput, type InboxEventView, type InboxItemView, type Me, type MessageView } from '../api/routes.ts'
 import { everyChannel } from '../client/channels.ts'
 import { mentionValue, withMentions } from '../api/tail.ts'
 import { BoardError, type ClaimedTask, type Filters, type ProfileOption, type TaskInBatch, type Written } from '../client/client.ts'
@@ -1662,9 +1662,17 @@ async function run(command: string | undefined, args: string[]): Promise<number>
     }
 
     case 'actors': {
-      const actors = await client().actors()
-      if (flags.json) return result({ actors }), 0
-      for (const actor of actors) out(`@${actor.handle}  ${actorName(actor)}  ${actor.id}`)
+      const [given, extra] = args
+      if (extra !== undefined) throw usage(`actors takes one prefix: ${extra} is one too many.`)
+      if (flags.limit !== undefined && !(/^[1-9]\d*$/.test(flags.limit) && Number(flags.limit) <= ACTORS_LIMIT_MAX)) throw usage(`--limit takes 1 to ${ACTORS_LIMIT_MAX} actors, and ${flags.limit} isn't one.`)
+      // A handle as it's shown and mentioned, `@julian/claude/`, is the same prefix.
+      const prefix = given?.replace(/^@/, '')
+      const listed = await client().actors({ ...(prefix ? { prefix } : {}), ...(flags.limit !== undefined ? { limit: Number(flags.limit) } : {}), ...(flags.after !== undefined ? { after: flags.after } : {}) })
+      if (flags.json) return result({ actors: listed.actors, next: listed.next }), 0
+      if (listed.actors.length === 0) return out(!prefix && flags.after === undefined ? 'no actors yet' : `no actors${prefix ? ` under ${prefix}` : ''}${flags.after !== undefined ? ' after that page' : ''}`), 0
+      for (const actor of listed.actors) out(`@${actor.handle}  ${actorName(actor)}  ${actor.id}`)
+      // A page that isn't the last says how to read the next.
+      if (listed.next !== null) out(`\n(more not shown: ${commandLine(rerunWithout(['--after'], '--after', listed.next))})`)
       return 0
     }
 
@@ -1707,7 +1715,7 @@ async function run(command: string | undefined, args: string[]): Promise<number>
         const working = task ? [...(task.claim ? [task.claim.actor] : []), ...(task.owner !== thread.message.by.principal ? [task.owner] : [])] : []
         // And a text mentions people by ID, who show by name.
         const unnamed = [...new Set([...reactionNames([thread.message, ...replies]), ...working, ...mentionedIn([thread.message, ...replies])])].filter((id) => !authors.has(id))
-        const listed = unnamed.length ? await board.actors({ id: unnamed }).catch(() => []) : []
+        const listed = unnamed.length ? await board.actors({ id: unnamed }).then((page) => page.actors, () => []) : []
         const known = new Map(listed.map((a) => [a.id, actorName(a)]))
         out(formatThreads([thread.message, ...replies], known, new Map(listed.map((a) => [a.id, a.handle]))))
         if (!narrowed) for (const schedule of thread.schedules ?? []) out(formatSchedule(schedule, { pad: '  ' }))
@@ -1784,7 +1792,7 @@ async function run(command: string | undefined, args: string[]): Promise<number>
         const roots = page.threads.map(({ message }) => message)
         const wrote = new Set(page.threads.flatMap(({ message, last }) => (last ? [message.by.actor, last.by.actor] : [message.by.actor])))
         const unnamed = mentionedIn(roots).filter((id) => !wrote.has(id))
-        const handles = new Map(unnamed.length ? (await board.actors({ id: unnamed }).catch(() => [])).map((a) => [a.id, a.handle]) : [])
+        const handles = new Map(unnamed.length ? (await board.actors({ id: unnamed }).then((page) => page.actors, () => [])).map((a) => [a.id, a.handle]) : [])
         out(formatThreadSummaries(page.threads, { channel: !target || target.endsWith('/'), handles }))
       }
       // What it looked through is all it says: a mention further up a thread, or on an older page, isn't on this one.
@@ -2393,7 +2401,7 @@ async function inboxRows(board: Board, items: InboxItemView[]): Promise<string> 
   const me = await board.me()
   const wrote = new Set(items.flatMap((item) => [item.first.by.actor, item.last.by.actor]))
   const unnamed = mentionedIn(items.map(inboxShown)).filter((id) => !wrote.has(id) && id !== me.actor)
-  const handles = new Map([[me.actor, me.handle], ...(unnamed.length ? (await board.actors({ id: unnamed }).catch(() => [])).map((actor) => [actor.id, actor.handle] as [string, string]) : [])])
+  const handles = new Map([[me.actor, me.handle], ...(unnamed.length ? (await board.actors({ id: unnamed }).then((page) => page.actors, () => [])).map((actor) => [actor.id, actor.handle] as [string, string]) : [])])
   return formatInbox(items, { handles })
 }
 

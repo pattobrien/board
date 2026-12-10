@@ -1,5 +1,5 @@
 import type { Protocol } from '../api/protocol.ts'
-import { CHANNELS_LIMIT_DEFAULT, CHANNELS_LIMIT_MAX, EVENTS_LAST_MAX, LEASE_DEFAULT_S, RegisterBody, THREADS_LIMIT_DEFAULT, type ActorView, type BoardEventView, type ChannelView, type Discovery, type FollowView, type GrantView, type SourceEvent, type InboxChange, type InboxItemView, type ManagedSyncView, type MessageView, type RegistrationView, type ScheduleView, type SchemaView, type TaskClaim, type TaskView, type ThreadSummaryView } from '../api/routes.ts'
+import { ACTORS_LIMIT_DEFAULT, CHANNELS_LIMIT_DEFAULT, CHANNELS_LIMIT_MAX, EVENTS_LAST_MAX, LEASE_DEFAULT_S, RegisterBody, THREADS_LIMIT_DEFAULT, type ActorView, type BoardEventView, type ChannelView, type Discovery, type FollowView, type GrantView, type SourceEvent, type InboxChange, type InboxItemView, type ManagedSyncView, type MessageView, type RegistrationView, type ScheduleView, type SchemaView, type TaskClaim, type TaskView, type ThreadSummaryView } from '../api/routes.ts'
 import { duration, refusalCode, type ProfileOption } from '../client/client.ts'
 import { sha256 } from '../client/ids.ts'
 import { IMPORT_BYTES_MAX, MESSAGE_TEXT_MAX, RemoteWatcherId, TASK_LABEL, type Attachment, type Author, type Labels, type TaskState } from '../contract/schemas.ts'
@@ -7,6 +7,7 @@ import type { ExternalAuthor, Link, Origin } from '../contract/external.ts'
 import { blocksIn } from '../contract/blocks.ts'
 import { formatProfileHeader } from '../contract/profile-header.ts'
 import { mentionsIn, mentionTerm, meTerms, replaceMentions, type MentionMatch } from '../contract/mentions.ts'
+import { actorsPage } from './actors-page.ts'
 import { actorParts, importedHandle, isProfileName, platformProfile, underPrincipal, type Via } from '../contract/profiles.ts'
 import { VERSION } from '../version.ts'
 import { compileAccess, parseCan, parsePattern, PERMISSIONS, type AccessSummary, type Permission } from './access.ts'
@@ -2905,6 +2906,11 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     if ('self' in caller && caller.can !== undefined) throw new HttpError(403, 'forbidden', `this handle is narrowed with a can, so it can't ${what}: that's its project's sync's job`)
   }
 
+  /** How long the API's list of actors is kept for the pages and prefixes cut from it. */
+  const ACTORS_KEPT_MS = 5000
+  /** The API's whole list of actors as the last call read it, and for whom. */
+  let actorsRead: { who: string; at: number; views: Promise<ApiActorView[]> } | null = null
+
   /** Who a caller acts as there: its profile, beside this deployment's credentials. */
   function whoOf(caller: Caller): Who {
     if ('identity' in caller) throw servesNone()
@@ -4234,16 +4240,37 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       const { created } = await ensureChannel(whoOf(caller), path)
       return { channel: { path }, created }
     },
-    async actors(caller, { id: only }, signal) {
+    async actors(caller, { id: only, handle: handles, prefix, after, limit = ACTORS_LIMIT_DEFAULT }, signal) {
       const who = whoOf(caller)
+      // The API lists its actors whole, so a page after the first, a list by a prefix, and the ones named by handle
+      // are cut from the list the call just before read, for a few seconds: a write that settles its handles reads
+      // the API's list once.
+      const whole = async (): Promise<ApiActorView[]> => {
+        const key = JSON.stringify(who)
+        const fresh = async () => {
+          const read = { who: key, at: Date.now(), views: all<ApiActorView>(who, await onBoard(who, '/actors'), 'actors', {}, signal) }
+          actorsRead = read
+          // A read that failed is no one's to reuse.
+          read.views.catch(() => {
+            if (actorsRead === read) actorsRead = null
+          })
+          return read.views
+        }
+        const kept = actorsRead
+        if ((prefix === undefined && after === undefined && handles === undefined) || kept?.who !== key || Date.now() - kept.at >= ACTORS_KEPT_MS) return fresh()
+        // The kept read is another call's, under its signal: one that was cut short is read again here.
+        return kept.views.catch(() => fresh())
+      }
+      // Named by handle: whoever has one of them in full, as the API's list shows them here.
+      const byHandle = handles ? new Set(handles.map((handle) => handle.toLowerCase())) : null
       // A few by ID, asked for with everyone else named in this turn, or kept from a read that named them: never the
       // whole list, a request a page of it, for them. An API that doesn't answer by ID gives its list, kept to them.
       const wanted = only ? [...new Set(only)] : null
-      const named = wanted && namesById ? await Promise.all(wanted.map((id) => byId(who, id, true))) : null
+      const named = wanted && !byHandle && namesById ? await Promise.all(wanted.map((id) => byId(who, id, true))) : null
       const views =
         named && !named.includes(null)
           ? named.filter((view) => view !== undefined && view !== null)
-          : (await all<ApiActorView>(who, await onBoard(who, '/actors'), 'actors', {}, signal)).filter((view) => !wanted || wanted.includes(view.id))
+          : (await whole()).filter((view) => byHandle !== null || !wanted || wanted.includes(view.id))
       const names = projectNamesOf(views.map((view) => [view.id, view] as const))
       const listed = views.map((actor) => {
         const { profile } = actorParts(actor.id)
@@ -4266,7 +4293,11 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
           verified: true as const,
         }
       })
-      return { actors: listed, cursor: cursorOf({ t: Date.now(), feeds: {} }) }
+      // A handle is as it shows here, which a project's or a platform user's isn't always as the API has it.
+      const asked = byHandle ? listed.filter((actor) => byHandle.has(actor.handle.toLowerCase()) || (wanted?.includes(actor.id) ?? false)) : listed
+      // The API lists its actors whole: a page of them, by handle, is cut from that list here, until it pages by prefix itself.
+      const page = actorsPage(asked, { prefix, after, limit, named: wanted !== null || byHandle !== null })
+      return { actors: page.actors, cursor: cursorOf({ t: Date.now(), feeds: {} }), next: page.next }
     },
     async channelMessages(caller, query, signal) {
       const who = whoOf(caller)

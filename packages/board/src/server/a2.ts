@@ -13,11 +13,12 @@ import { type Actor, type ExternalCopy, type Message } from '../contract/folds.t
 import { actorAbove, importedHandle, isProfileName, shownName, userIdOf } from '../contract/profiles.ts'
 import { extractMentions, isEmail, replaceMentions } from '../contract/mentions.ts'
 import { ATTACHMENT_BYTES_MAX, ATTACHMENTS_PER_MESSAGE_MAX, IMPORT_BYTES_MAX, MESSAGE_TEXT_MAX, platformAvatar, RemoteWatcherId, type Labels } from '../contract/schemas.ts'
-import { CHANNELS_LIMIT_DEFAULT, INBOX_EVENT_ID_MAX, REGISTERED_WATCHERS_MAX, type Discovery, type SourceEvent, type Me, type ScheduleView } from '../api/routes.ts'
+import { ACTORS_LIMIT_DEFAULT, CHANNELS_LIMIT_DEFAULT, INBOX_EVENT_ID_MAX, REGISTERED_WATCHERS_MAX, type Discovery, type SourceEvent, type Me, type ScheduleView } from '../api/routes.ts'
 import type { Protocol } from '../api/protocol.ts'
 import { FULL_ACCESS, parseCan, type Access, type Permission } from './access.ts'
 import { authenticates, type Granted } from './auth.ts'
 import { avatarAbove, viaOf } from './actors.ts'
+import { actorsPage } from './actors-page.ts'
 import { SYNC, type Backend, type BackendRoute, type BoardBinding, type Caller, type ProtocolMethods, type SelfCaller, type Trust } from './backend.ts'
 import { BoardError } from '../client/client.ts'
 import { attachmentBody, attachmentNotFound, finishUpload, ownUpload, readUpload, startUpload, writeUpload, type BlobStore, type Uploader } from './blob.ts'
@@ -364,8 +365,23 @@ function build(options: A2Options, binding: BoardBinding) {
     return { filter: readableFilter(filter, Object.keys(state), access), through: index }
   }
 
-  /** Who wrote, was mentioned by actor ID (`@[actor-id]`), or reacted in the channels `access` reads, a page at a time. */
-  async function actorsIn(access: Access): Promise<Set<string>> {
+  /** Who `access` sees, as last worked out, and where the tables stood then: asked again there, it's the same answer. */
+  let seenIn: { access: Access; position: number; ids: ReadonlySet<string> } | null = null
+
+  /**
+   * Who wrote, was mentioned by actor ID (`@[actor-id]`), or reacted in the channels `access` reads, a page at a time.
+   * It reads every message `access` reads, so it's worked out once for a caller at one position of the tables:
+   * a write that lists actors more than once, a page and then the handles it names, reads them once.
+   */
+  async function actorsIn(access: Access): Promise<ReadonlySet<string>> {
+    const position = await reads.position()
+    if (seenIn && seenIn.access === access && seenIn.position === position) return seenIn.ids
+    const ids = await scanActorsIn(access)
+    seenIn = { access, position, ids }
+    return ids
+  }
+
+  async function scanActorsIn(access: Access): Promise<Set<string>> {
     const ids = new Set<string>()
     const { filter } = await readable({}, access)
     for (let before: number | undefined; ; ) {
@@ -525,26 +541,27 @@ function build(options: A2Options, binding: BoardBinding) {
     async createChannel(caller, { path }) {
       return writeChannel(writes, { identity: await identityOf(caller), path })
     },
-    async actors(caller, { id: only }) {
+    async actors(caller, { id: only, handle: handles, prefix, after, limit = ACTORS_LIMIT_DEFAULT }) {
       const { principal, actor } = (await identityOf(caller))
       const { state, index } = await session.state(actorsReducer)
       // A reader of every channel sees everyone; anyone else, who wrote, was mentioned by ID, or reacted where they read, and themselves.
       let seen: ((id: string) => boolean) | null = null
       if (!principal.access.readsAll) {
         const ids = await actorsIn(principal.access)
-        ids.add(actor.id)
-        seen = (id) => ids.has(id)
+        seen = (id) => id === actor.id || ids.has(id)
       }
-      const wanted = only ? new Set(only) : null
-      const actors = (wanted ? [...wanted].flatMap((id) => (Object.hasOwn(state.byId, id) ? [state.byId[id]!] : [])) : Object.values(state.byId))
-        .filter((a) => seen === null || seen(a.id))
-        .sort((a, b) => a.handle.localeCompare(b.handle))
-        .map((found) => {
-          const { host: _host, via: _via, ...a } = found
-          const via = viaOfRecord(found)
-          return { ...a, ...(via ? { via } : {}), ...(verifiedRecord(found) ? { verified: true as const } : {}) }
-        })
-      return { actors, cursor: ref(index) }
+      // Named by ID, or by a handle in full: whoever has it, since several can.
+      const having = (handle: string) => (Object.hasOwn(state.byHandle, handle.toLowerCase()) ? state.byHandle[handle.toLowerCase()]! : [])
+      const wanted = only || handles ? new Set([...(only ?? []), ...(handles ?? []).flatMap(having)]) : null
+      const visible = (wanted ? [...wanted].flatMap((id) => (Object.hasOwn(state.byId, id) ? [state.byId[id]!] : [])) : Object.values(state.byId)).filter((a) => seen === null || seen(a.id))
+      // By handle, a page at a time: what's under a profile only by a prefix that reaches it, or by name.
+      const page = actorsPage(visible, { prefix, after, limit, named: wanted !== null })
+      const actors = page.actors.map((found) => {
+        const { host: _host, via: _via, ...a } = found
+        const via = viaOfRecord(found)
+        return { ...a, ...(via ? { via } : {}), ...(verifiedRecord(found) ? { verified: true as const } : {}) }
+      })
+      return { actors, cursor: ref(index), next: page.next }
     },
     async channelMessages(caller, query) {
       const { principal } = (await identityOf(caller))

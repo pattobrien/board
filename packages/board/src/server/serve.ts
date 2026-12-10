@@ -1,4 +1,6 @@
 import {
+  ACTORS_BY_ID_MAX,
+  ACTORS_LIMIT_MAX,
   AckBody,
   AssignTaskBody,
   TaskNeedsBody,
@@ -494,7 +496,9 @@ export async function createServe(context: BoardContext): Promise<Serve> {
    * exactly one of the actors the caller can see is written as that, and one that names none or
    * several stays as typed, a mention of no one. Of several, one on the board wins over platform
    * users (a synced user's handle is their display name, theirs to set), and else it's the one who
-   * wrote in `thread`, if exactly one did. The actors are read once, for the first text that has a handle. A board behind
+   * wrote in `thread`, if exactly one did. The actors are read once, for the first text that has a handle: the
+ * list down to the profiles directly under a principal, a page at a time, and for the handles that could name a
+ * profile under another (`julian/claude/812`), which that list leaves out, whoever has them, asked by name in one read. A board behind
    * this one settles them itself, and a schedule's send goes as it was settled when it was made: a
    * handle that mentioned no one then mentions no one later. An ID is longer than a handle, so where
    * settling would take a text past what a message holds, it stays as typed, each handle's actor a
@@ -502,26 +506,61 @@ export async function createServe(context: BoardContext): Promise<Serve> {
    */
   function settler(caller: Caller, signal: AbortSignal) {
     let listed: Promise<MentionedActor[]> | null = null
+    /** Each handle asked for by name, and the read that answers it. */
+    const named = new Map<string, Promise<MentionedActor[]>>()
     // Platform users, whose handle is whatever their platform calls them: see `prefer` below.
     const external = new Set<string>()
+    /** Every page of a list of actors, as who a mention could name. */
+    const pages = async (query: { handle?: string[] }) => {
+      const found: MentionedActor[] = []
+      for (let after: string | undefined; ; ) {
+        const page = await backend.actors(caller, { ...query, limit: ACTORS_LIMIT_MAX, ...(after !== undefined ? { after } : {}) }, signal)
+        for (const { id, handle, name, kind } of page.actors) {
+          if (kind === 'external') external.add(id)
+          found.push({ id, handle, name })
+        }
+        if (!page.next) return found
+        after = page.next
+      }
+    }
     // A caller that may not list the board's actors can name no one by handle.
-    const actors = () =>
-      (listed ??= backend.actors(caller, {}, signal).then(
-        (answer) =>
-          answer.actors.map(({ id, handle, name, kind }) => {
-            if (kind === 'external') external.add(id)
-            return { id, handle, name }
-          }),
-        (error: unknown) => {
-          if (error instanceof HttpError && (error.status === 403 || error.status === 404)) return []
-          throw error
-        },
-      ))
+    const allowed = (read: Promise<MentionedActor[]>) =>
+      read.catch((error: unknown) => {
+        if (error instanceof HttpError && (error.status === 403 || error.status === 404)) return []
+        throw error
+      })
+    const listing = () => (listed ??= allowed(pages({})))
+    /**
+     * Whoever has one of `handles` in full, at any depth: the ones not asked for yet go in one read, a hundred a
+     * request as the list takes them, so a text costs the same read whether it names one or many.
+     */
+    const having = async (handles: readonly string[]) => {
+      const fresh = handles.filter((handle) => !named.has(handle))
+      for (let at = 0; at < fresh.length; at += ACTORS_BY_ID_MAX) {
+        const batch = fresh.slice(at, at + ACTORS_BY_ID_MAX)
+        const read = allowed(pages({ handle: batch }))
+        for (const handle of batch) named.set(handle, read)
+      }
+      return (await Promise.all([...new Set(handles.map((handle) => named.get(handle)!))])).flat()
+    }
+    /**
+     * Who the handles of `text` could name: the list, and whoever has a handle long enough to be a profile under
+     * another, which the list leaves out, each actor once. One in the list is asked for too, since a profile under
+     * another can share its handle.
+     */
+    const actors = async (text: string) => {
+      const known = await listing()
+      const deeper = extractMentions(text).flatMap((token) => (token.kind === 'handle' && token.handle.split('/').length > 2 ? [token.handle] : []))
+      if (deeper.length === 0) return known
+      const found = new Map(known.map((actor) => [actor.id, actor]))
+      for (const actor of await having(deeper)) if (!found.has(actor.id)) found.set(actor.id, actor)
+      return [...found.values()]
+    }
     return async (text: string, thread: () => Promise<string | undefined>): Promise<{ text: string; mentions: Mentioned[] }> => {
       if (backend.settlesMentions || caller.origin.via?.kind === 'schedule' || !extractMentions(text).some((token) => token.kind === 'handle')) return { text, mentions: [] }
       const fitting = (settled: { text: string; mentions: Mentioned[] }) =>
         settled.text.length <= MESSAGE_TEXT_MAX || text.length > MESSAGE_TEXT_MAX ? settled : { text, mentions: settled.mentions.map(unsettled) }
-      const settled = settleMentions(text, await actors())
+      const settled = settleMentions(text, await actors(text))
       if (!settled.mentions.some((mention) => mention.candidates.length > 1)) return fitting(settled)
       const id = await thread()
       const writers = new Set<string>()
@@ -534,7 +573,7 @@ export async function createServe(context: BoardContext): Promise<Serve> {
         }
       }
       return fitting(
-        settleMentions(text, await actors(), (candidates) => {
+        settleMentions(text, await actors(text), (candidates) => {
           // A platform user takes the handle their platform shows, which anyone there can set to a
           // board user's: one who's on the board is who it means, wherever the platform user wrote.
           const board = candidates.filter((actor) => !external.has(actor.id))

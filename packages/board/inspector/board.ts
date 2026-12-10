@@ -188,6 +188,21 @@ async function everyChannel(): Promise<ChannelView[]> {
   return channels
 }
 
+/** The most actors a board lists in one read. */
+const ACTORS = 500
+
+/** Every actor the board lists, a page at a time: people, and the profiles directly under them. */
+async function everyActor() {
+  const actors: Awaited<ReturnType<Board['actors']>>['actors'] = []
+  let after: string | undefined
+  do {
+    const page = await team.actors({ limit: ACTORS, ...(after !== undefined ? { after } : {}) })
+    actors.push(...page.actors)
+    after = page.next ?? undefined
+  } while (after !== undefined)
+  return actors
+}
+
 /** How many of the feed's newest events fill the activity view: the most one read of them answers. */
 const RECENT = 100
 
@@ -237,7 +252,7 @@ export async function boot() {
     (feed) => set((s) => ({ ...s, live: feed === 'live' ? 'live' : 'reconnecting' })),
   ).catch((error) => toast(`live updates stopped: ${said(error)}`))
   // Who's who, for the names of a task's owner and holder; and the open tasks, for their count.
-  void team.actors().then((actors) => set((s) => ({ ...s, actors: { ...Object.fromEntries(actors.map((actor) => [actor.id, actor])), ...s.actors } })), () => {})
+  void everyActor().then((actors) => set((s) => ({ ...s, actors: { ...Object.fromEntries(actors.map((actor) => [actor.id, actor])), ...s.actors } })), () => {})
   void loadSchemas()
   void loadSchedules()
   void loadTasks({ state: 'open', label: [] }).then((listed) => 'cursor' in listed && !listed.more && set((s) => ({ ...s, tasksCounted: true })))

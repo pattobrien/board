@@ -1,3 +1,4 @@
+import { everyActor } from '../client/actors.ts'
 import { everyChannel } from '../client/channels.ts'
 import { INBOX_EVENT_ID_MAX, type Explanation, type GrantView, type InboxEventView, type InboxItemView, type Me, type MessageView, type RegistrationView } from '../api/routes.ts'
 import { BoardError, type ExplainPrincipal, type InboxQuery, type TaskInBatch, type TaskOptions } from '../client/client.ts'
@@ -1256,8 +1257,63 @@ const CHECKS: Check[] = [
       // A board counts what it keeps, and leaves out what it doesn't: Vercel's API keeps no counts.
       for (const field of ['lastIndex', 'messages', 'threads'] as const)
         check(found[field] === undefined || typeof found[field] === 'number', `a channel's ${field} should be a number or left out, got ${show(found[field])}`)
-      const actors = await ctx.board.actors()
+      const { actors } = await ctx.board.actors({ id: [ctx.me.actor] })
       check(actors.some((a) => a.id === ctx.me.actor), `the actors should include ${ctx.me.actor}`)
+    },
+  },
+  {
+    group: 'core',
+    name: 'lists actors a page at a time, by handle, and the ones a prefix reaches or a handle names',
+    run: async (ctx) => {
+      needRoot(ctx)
+      const first = await ctx.board.actors({ limit: 1 })
+      same(first.actors.length, 1, 'how many actors a page of one has, on a board this run wrote to')
+      isRef(first.cursor, "the actors' cursor")
+      check(first.next === null || typeof first.next === 'string', `a page's next should be a string, or null on the last, got ${show(first.next)}`)
+      if (first.next !== null) {
+        const second = await ctx.board.actors({ limit: 1, after: first.next })
+        same(second.actors.length, 1, 'how many actors the page after a page of one has')
+        const [a, b] = [first.actors[0]!, second.actors[0]!]
+        check(a.id !== b.id, `the page after one should hold another actor, got ${a.id} twice`)
+        check(a.handle.toLowerCase() <= b.handle.toLowerCase(), `actors should list by handle, got ${show(a.handle)} before ${show(b.handle)}`)
+      }
+      // Whoever this run writes as has its handle, so a list by that handle has them, whatever else starts with it.
+      const mine = await everyActor(ctx.board, ctx.me.handle)
+      check(mine.some((actor) => actor.id === ctx.me.actor), `the actors whose handle starts with ${show(ctx.me.handle)} should include ${ctx.me.actor}`)
+      const starting = mine.filter((actor) => !actor.handle.toLowerCase().startsWith(ctx.me.handle.toLowerCase()))
+      check(starting.length === 0, `every actor a prefix lists should have a handle that starts with it, got ${show(starting.map((actor) => actor.handle))}`)
+      // A handle in full names whoever has it, in any case, and no one whose handle only starts with it.
+      const named = (await ctx.board.actors({ handle: [ctx.me.handle.toUpperCase()] })).actors
+      check(named.some((actor) => actor.id === ctx.me.actor), `the actors named by the handle ${show(ctx.me.handle)}, in capitals, should include ${ctx.me.actor}`)
+      const others = named.filter((actor) => actor.handle.toLowerCase() !== ctx.me.handle.toLowerCase())
+      check(others.length === 0, `every actor a handle names should have that handle in full, got ${show(others.map((actor) => actor.handle))}`)
+      await rejects(ctx.board.actors({ after: `conformance:no-actor-${ctx.labels.conformance}` }), 400, 'invalid_cursor', 'a page after an actor the board has none of')
+    },
+  },
+  {
+    group: 'core',
+    name: 'lists a profile under another only by a prefix that runs past the one above it, by its ID, or by its handle',
+    run: async (ctx) => {
+      const found = await profileUnder(ctx)
+      if (typeof found === 'string') return found
+      const { above, under, actor, aboveActor } = found
+      // It's met once it writes, and so is the one above it.
+      const posted = await under.post(ctx.channel, { text: 'conformance: a profile under another, to list', labels: ctx.labels, noSync: true })
+      ctx.posted.push(posted.id)
+      await leaveInbox(under, [posted.id])
+      const { handle } = await above.me()
+      const has = (actors: { id: string }[], id: string) => actors.some((listed) => listed.id === id)
+      const beside = await everyActor(ctx.board, handle)
+      check(has(beside, aboveActor), `the actors whose handle starts with ${show(handle)} should include ${aboveActor}`)
+      check(!has(beside, actor), `the actors whose handle starts with ${show(handle)} shouldn't include ${actor}, a profile under it: the prefix stops at the one above it`)
+      const beneath = await everyActor(ctx.board, `${handle}/`)
+      check(has(beneath, actor), `the actors whose handle starts with ${show(`${handle}/`)} should include ${actor}`)
+      check(!has(beneath, aboveActor), `the actors whose handle starts with ${show(`${handle}/`)} shouldn't include ${aboveActor}`)
+      check(has((await ctx.board.actors({ id: [actor] })).actors, actor), `the actors named by ID should include ${actor}, whatever it's under`)
+      const whole = `${handle}/${ctx.labels.conformance}`
+      const byHandle = (await ctx.board.actors({ handle: [whole] })).actors
+      check(has(byHandle, actor), `the actors named by the handle ${show(whole)} should include ${actor}, whatever it's under`)
+      check(!has((await ctx.board.actors({ handle: [handle] })).actors, actor), `the actors named by the handle ${show(handle)} shouldn't include ${actor}, whose handle only starts with it`)
     },
   },
   {
@@ -1373,7 +1429,7 @@ const CHECKS: Check[] = [
       same(message.author?.kind, 'agent', 'its kind')
       same(message.author?.name, 'conformance', "its name, the path's first part")
       // The profile above it is someone from then on, whether or not it ever wrote: it has a handle to be mentioned by.
-      const met = (await ctx.board.actors({ id: [aboveActor] })).find((known) => known.id === aboveActor)
+      const met = (await ctx.board.actors({ id: [aboveActor] })).actors.find((known) => known.id === aboveActor)
       check(met, `the actors should have ${aboveActor}, the profile above one that wrote`)
       same(message.author?.handle, `${met.handle}/${ctx.labels.conformance}`, 'its handle: the one above it, a /, and its last part')
     },
@@ -3223,7 +3279,7 @@ const CHECKS: Check[] = [
         // A sync elsewhere's user is a profile of its principal, mentioned or writing.
         const actor = `${ctx.me.principal}+${cc.id}`
         same((await ctx.board.thread(imported.message!)).message.text, `conformance: cc @[${actor}]`, "the import's text, its mention by the actor's ID")
-        const met = (await ctx.board.actors()).find((known) => known.id === actor)
+        const met = (await ctx.board.actors({ id: [actor] })).actors.find((known) => known.id === actor)
         check(met !== undefined, `the board should know the user the import mentioned as ${actor}`)
         same(met?.name, cc.name, "the mentioned user's name")
       } finally {
@@ -3264,7 +3320,7 @@ const CHECKS: Check[] = [
         // Naming a person gives the platform user nothing of theirs: the message is still the platform user's.
         check(linked.by.actor !== person && linked.by.principal !== person, `the message should stay the platform user's, got ${show(linked.by)}`)
         same(linked.author?.kind, 'external', "the author's kind")
-        same((await ctx.board.actors()).find((known) => known.id === linked.by.actor)?.person, person, 'their person in the actors list')
+        same((await ctx.board.actors({ id: [linked.by.actor] })).actors.find((known) => known.id === linked.by.actor)?.person, person, 'their person in the actors list')
         // Each import says who its author is anew: one that names no person ends it. It's another user's, whom
         // nothing has read yet: a handle may keep who an actor is for a while.
         const gone = await post('unlinked')
@@ -3277,7 +3333,7 @@ const CHECKS: Check[] = [
         for (const name of ['unfurled', 'deleted']) isRef((await post(name)).message, "an import's message")
         await ctx.board.syncImport({ op: 'links', author: user('unfurled'), from: key, origin: origin('unfurled'), links: [] })
         await ctx.board.syncImport({ op: 'delete', author: user('deleted'), from: key, origin: origin('deleted') })
-        const known = await ctx.board.actors()
+        const known = await everyActor(ctx.board)
         for (const [name, change] of [['unfurled', 'links'], ['deleted', 'delete']] as const) {
           // The platform user, or the importing principal's profile of them.
           const actor = known.find(({ id }) => id === user(name).id || id.endsWith(`+${user(name).id}`))

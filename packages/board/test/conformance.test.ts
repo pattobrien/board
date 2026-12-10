@@ -88,6 +88,7 @@ const TASKS_OWNED = 'lets a profile change only the tasks it made, and its princ
 const OWN_PROFILES = ['keeps a task assigned to a profile for that actor alone', "this handle's profiles are principals of their own, so none is its principal's actor"]
 /** The checks of a profile under another, which a board's own code skips the same way: a path there is a principal of its own, under no other. */
 const NONE_UNDER = "this handle's profiles are principals of their own, so none is under another"
+const LISTED_UNDER = 'lists a profile under another only by a prefix that runs past the one above it, by its ID, or by its handle'
 const PATHS = [
   "takes a path as a profile's name: an actor of its own, shown by the path's first part, with the profile above it met",
   'lets a profile change what the profiles under it wrote, and never what the one above it wrote',
@@ -188,7 +189,7 @@ describe('the conformance kit', () => {
     expect([...new Set(report.checks.map((check) => check.group))]).toEqual(['core', 'paging', 'search', 'schedules', 'tasks', 'inbox', 'grants', 'schemas', 'attachments', 'watchers', 'sync'])
     expect(report.checks.filter((check) => check.group === 'tasks').map((check) => check.status)).toEqual(Array.from({ length: 25 }, () => 'passed'))
     expect(report.checks.filter((check) => check.group === 'inbox').map((check) => check.status)).toEqual(Array.from({ length: 12 }, () => 'passed'))
-    expect(report.checks.filter((check) => [...PATHS, TASK_UNDER].includes(check.name)).map((check) => check.status)).toEqual(['passed', 'passed', 'passed'])
+    expect(report.checks.filter((check) => [...PATHS, TASK_UNDER, LISTED_UNDER, 'lists actors a page at a time, by handle, and the ones a prefix reaches or a handle names'].includes(check.name)).map((check) => check.status)).toEqual(Array(5).fill('passed'))
     // Its reader's inbox is as it found it: nothing in it, and nothing followed.
     const reader = client.as('conformance')
     expect((await reader.inbox.items({ snoozed: true })).items).toEqual([])
@@ -208,6 +209,7 @@ describe('the conformance kit', () => {
     // of its profiles is a principal of its own there, so none is an actor a task of its own could be for,
     // and none has an inbox beside its principal's. The rest of the inbox checks run: another actor reads.
     expect(skipped(report)).toEqual([
+      [LISTED_UNDER, NONE_UNDER],
       [NARROWED[0], NO_CAN],
       [HEADERS[0], NO_HEADERS],
       [HEADERS[1], NO_HEADERS],
