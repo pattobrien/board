@@ -64,8 +64,8 @@ export type Sync<E extends ProviderEvent = ProviderEvent> = SyncIn<E> | SyncOut
  */
 export type SyncFn<E extends ProviderEvent = ProviderEvent> = (sync: Sync<E>) => unknown
 
-/** Whether a helper's function routes a platform channel, which the webhook keeps events for. */
-export type Routes = (channel: string, resolve: (name: string) => Promise<string>) => Promise<boolean>
+/** Whether a helper's function routes a platform channel, which the webhook keeps events for. `keys` are a map's own, as it was written. */
+export type Routes = ((channel: string, resolve: (name: string) => Promise<string>) => Promise<boolean>) & { keys?: readonly string[] }
 const ROUTES = Symbol.for('board.syncRoutes')
 
 /** A helper's function, marked with the channels it routes. */
@@ -155,12 +155,14 @@ export function channels<E extends ProviderEvent = ProviderEvent>(map: Record<st
   // An event an ID that couldn't be checked may route is kept: the function decides once it
   // resolves. One only a name may route throws: the webhook refuses it, and the platform sends it
   // again, rather than storing every channel's events while the name is unknown.
-  return withRoutes(fn, async (channel, resolve) => {
+  const routes: Routes = async (channel, resolve) => {
     const { found, pending } = await resolved(resolve)
     if (found.has(channel)) return true
     const unchecked = pending(channel)
     if (!unchecked) return false
     if (unchecked.key.startsWith('#')) throw unchecked.reason
     return true
-  })
+  }
+  routes.keys = units.map(([name]) => name)
+  return withRoutes(fn, routes)
 }
