@@ -1,5 +1,12 @@
 # vboard
 
+## 0.73.0
+
+### Minor Changes
+
+- f161721: The inspector's composer lists who an `@` can mention. Type `@` and a few letters of a handle or a name: the arrows pick one, and Enter or Tab writes their handle. A pick names that actor exactly, also where several actors share the handle, which a typed `@handle` can't.
+- 96c1c30: `typing()` and `vb typing` on Vercel's board now show typing where the board runs the sync itself: under the thread in a Slack channel mirrored with `vb sync <channel> slack/vercel:#channel`. A handle that runs no sync asks Vercel's API to show it. A deployment's own sync reads the thread's first message and its 20 newest replies to show typing, in one request, in place of the whole thread.
+
 ## 0.72.0
 
 ### Minor Changes
