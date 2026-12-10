@@ -142,3 +142,11 @@ export function FilterChips({ filter, onChange }: { filter: Filter; onChange: (f
     </div>
   )
 }
+
+/** A view's filter, as its header and its chips take it: what's on, how it changes, and what there is to pick from. */
+export type Filters = { filter: Filter; setFilter: (filter: Filter) => void; sources: string[]; known: KnownLabels }
+
+/** The filter's button in a view's header. */
+export function FilterControls({ filters }: { filters: Filters }) {
+  return <FilterButton filter={filters.filter} onChange={filters.setFilter} sources={filters.sources} known={filters.known} />
+}

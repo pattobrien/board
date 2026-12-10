@@ -45,7 +45,10 @@ renders on a server, load it on the client alone.
 - `board.ts` is the page's data: every read and write is a `team.*` call on the handle.
 - `store.ts` is its state, as pure functions: views merge by their `version`, and your writes are
   overlays until the board confirms them.
-- `App.tsx` and the other `.tsx` files render from that state. `style.css` is all of its CSS.
+- `App.tsx` says what's where: the sidebar, the view the address names, and the thread open beside
+  it. Each of those is a file of its own (`sidebar.tsx`, `inbox.tsx`, `channel.tsx`, `thread.tsx`,
+  and the rest) that renders from that state, so a page that arranges them another way changes
+  `App.tsx` alone. `style.css` is all of its CSS.
 - `emoji.ts`, `mentions.ts`, and `logos.ts` are the page's own: the reactions it offers, how it
   reads mentions in a text, and the marks of the platforms a message came from.
 

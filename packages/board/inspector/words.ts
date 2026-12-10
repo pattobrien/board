@@ -197,3 +197,6 @@ export function notice(message: MessageView, names: Record<string, string>, boar
     tag: `board:${board}:${message.id}`,
   }
 }
+
+/** How many of something, with its noun: `1 thread`, `3 threads`. */
+export const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
