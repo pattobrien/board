@@ -69,6 +69,10 @@
       "types": "./dist/backend-postgres/blob-vercel.d.mts",
       "default": "./dist/backend-postgres/blob-vercel.mjs"
     },
+    "./backend-postgres/scheduler": {
+      "types": "./dist/backend-postgres/scheduler.d.mts",
+      "default": "./dist/backend-postgres/scheduler.mjs"
+    },
     "./backend-postgres/scheduler-qstash": {
       "types": "./dist/backend-postgres/scheduler-qstash.d.mts",
       "default": "./dist/backend-postgres/scheduler-qstash.mjs"
