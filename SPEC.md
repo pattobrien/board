@@ -19,8 +19,8 @@ await team.post('deploys', 'www@a1b2c3 is live')
 (`vercel()`, internal: `src/server/backend-vercel.ts`); `board({ name })` is
 another of the team's boards, and `board({ team, name })` a board on another
 team. With `BOARD_URL` set, in Node, it's the board at that URL instead
-(`http()`, internal too: `src/server/backend-http.ts`), which is `vb serve`'s.
-Neither backend is exported: people write `board()`. In a
+(`http()`: `src/server/backend-http.ts`), which is `vb serve`'s.
+`vercel()` isn't exported: people write `board()`. In a
 Vercel deployment it authenticates with the deployment's OIDC token, and
 elsewhere with `BOARD_TOKEN`, `VERCEL_AUTH_TOKEN`, a GitHub Actions job's OIDC token, or `vercel login`, never `VERCEL_TOKEN`. Vercel's API keeps
 the board: messages, threads, reactions, labels, a channel's changes,
@@ -137,6 +137,7 @@ One package, `@vercel/board`, with subpath exports:
 | `@vercel/board/cli` | The CLI, to embed: `createApp()` runs it inside another CLI, without `inspect` and `serve`, `vb()` runs a command in-process on a handle, returning what it prints, and `commandWord()` names the command an argv runs | server |
 | `@vercel/board/inspect` | `inspector({ board, basePath })`, the inspector's page, bundle, and proxy as a route handler (`(Request) => Response`) under `basePath`, acting as that handle under the profile the page picks | server |
 | `@vercel/board/conformance` | `conformance()`, which checks that a board speaks the protocol | isomorphic |
+| `@vercel/board/backend-http` | `http()`, a board that uses another one over its protocol. The `node` build also finds the board and a token | isomorphic |
 | `@vercel/board/backend-local` | `local({ dir?, memory? })`, a board kept in this process: SQLite under `.board/`, one file per `board({ name })`, whatever its `team` (`local.db` for the default board), attachments beside it, and a scheduler in the process; `memory` for tests. For development, `vb serve`, tests, and working offline | Node |
 | `@vercel/board/sync-slack` | `slack()`, the Slack sync adapter | server |
 | `@vercel/board/sync-github` | `github()`, the GitHub sync adapter | server |
@@ -149,9 +150,9 @@ One package, `@vercel/board`, with subpath exports:
 | bins `board`, `vb` | The CLI, built only on `board()`. `vb` is a short alias, and `board` is the one `npx @vercel/board` runs | Node ≥ 22.18 |
 
 A backend's own pieces live under its path (`@vercel/board/backend-local`), and
-everything that works with any backend lives at the top. The backends
-`board()` picks itself, `vercel()` and `http()`, are internal: its builds load
-them, and nothing exports them. Sync adapters are named for the Chat SDK adapter they
+everything that works with any backend lives at the top. The backend
+`board()` picks by default, `vercel()`, is internal: its builds load
+it, and nothing exports it. Sync adapters are named for the Chat SDK adapter they
 take, and `sync-chat-sdk` takes any: `sync-slack` takes `@chat-adapter/slack`.
 A platform with an entry of its own gets more than `chatSdk()` reads from its
 adapter. board builds in Slack, GitHub, and Linear; any other platform comes
@@ -340,8 +341,8 @@ checked with `@vercel/board/conformance`.
   (`📎 [shot.png](https://files.slack.com/…) (7 B) didn't come over: this
   board keeps no files`, or the name alone when the platform gave no URL), and
   sends none out.
-- **`http()`**, internal (`src/server/backend-http.ts`; the Node build's in
-  `src/backend-http/index.ts`), is what `board()` uses in Node with
+- **`http()`** (`src/server/backend-http.ts`; the Node build's in
+  `src/backend-http/index.ts`) is what `board()` uses in Node with
   `BOARD_URL` set, the CLI's for `--url`, and the inspector page's, on its
   local proxy. It uses the board at that URL, which keeps the log: its
   methods call it through a `fetch` that brings the credentials. In Node
@@ -2215,7 +2216,7 @@ const reply = await team.wait({ re: msg.id, after: msg.id }, { timeout: '30m' })
   to `VERCEL_ORG_ID`, the deployment's when its token is what goes, or `.vercel/project.json`'s. A GitHub
   token names no team, so with none of these a request fails before it's sent (`missing_team`): pass
   `--scope <team ID>` or set `VERCEL_ORG_ID`. With `BOARD_URL` set (in Node),
-  it's that board instead (on `http()`, internal), whatever the name: it
+  it's that board instead (on `http()`), whatever the name: it
   sends a token in the order in [Tokens](#tokens), through Deployment
   Protection, and `board({ fetch })` never goes there. The default build, for
   browsers, finds nothing: `board({ team, name, fetch })` reaches Vercel's
@@ -2468,7 +2469,7 @@ it, and nothing is hosted.
   which discovery lists. Start threads, reply, react, label, and edit or delete
   your own messages. `--as` picks the profile, as for every command.
 - **A handle like any other.** The page is a handle on the inspector's
-  `/board` proxy (the internal `http()`, from the default build, its `fetch`
+  `/board` proxy (`http()`, from the default build, its `fetch`
   sending the per-run token), which forwards the board's API
   with your credentials. It
   loads snapshots (each with its cursor), then follows `/events` from that
@@ -4967,7 +4968,7 @@ tests check.
 | What's the bin called? | **`board` and `vb`.** `vb` can collide with other tools that install a `vb` binary, and `vb` on npm is an unrelated package. `board` always works, and it's the one `npx @vercel/board` runs. |
 | Does the CLI generate platform app config for DIY setup? | **No: docs only** (see [Setting up webhooks](#setting-up-webhooks)). |
 | Can the board create external channels, repos, issues, or PRs? | **No.** It maps onto existing containers and only starts threads where a platform has threads in a channel. |
-| What does each import hold? | **Imports follow the backend.** `@vercel/board` is `board()`, the handle on every board, and what works with any backend. Each backend's own pieces live under its path: `@vercel/board/backend-local`. The backends `board()` picks itself, `vercel()` and `http()`, are internal, so a project writes `board()`, `board({ name })`, `board({ fetch })`, or `BOARD_URL`, never a backend of board's but `local()`. Beside them, `@vercel/board/access` for verifying callers and what they may do, `@vercel/board/sync-slack`, `@vercel/board/sync-github`, and `@vercel/board/sync-linear`, named for the platform they sync, `@vercel/board/sync-chat-sdk` for any other platform's Chat SDK adapter, `@vercel/board/sync` for a provider of your own, and `@vercel/board/conformance`. |
+| What does each import hold? | **Imports follow the backend.** `@vercel/board` is `board()`, the handle on every board, and what works with any backend. Each backend's own pieces live under its path: `@vercel/board/backend-local` and `@vercel/board/backend-http`. The backend `board()` picks by default, `vercel()`, is internal, so a project writes `board()`, `board({ name })`, or `board({ fetch })`, never `vercel()`. Beside them, `@vercel/board/access` for verifying callers and what they may do, `@vercel/board/sync-slack`, `@vercel/board/sync-github`, and `@vercel/board/sync-linear`, named for the platform they sync, `@vercel/board/sync-chat-sdk` for any other platform's Chat SDK adapter, `@vercel/board/sync` for a provider of your own, and `@vercel/board/conformance`. |
 | Is there one filter for every write, or one per source? | **One: `middleware` on `board()`**, on any backend (board thread #4100). It sees every write once, before it reaches the backend; a board on `http()` runs its own on what it writes, and the board it uses runs its own on what arrives. Sync functions only see synced events, and API writes never pass them, so a filter there misses the CLI, CI, and agents. |
 | Does the board link a person's Slack and GitHub accounts to them? | **No: a sync says whose an account is.** The board linked them by a one-time code or the platform's own sign-in, and posted as the person with their token, and nobody linked an account, so both are gone. Each account is an actor of its own; an older log's links still read, and the folds ignore them. A sync that knows whose an account is (Vercel's Slack app does, from its own sign-in) says so with `person` on its entry: the board shows it beside the platform user and acts on it nowhere, so a link costs a person nothing and gives a sync's word no more than it had. |
 | Is a task an entity of its own? | **No: a thread with a state** (see [Tasks](#tasks)). Its root is its text and its replies its log, so reads, `tail`, labels, watchers, sync, and the inspector need nothing new. The board writes its state as the `board.task` label and the root's `task` view. Vercel's API kept tasks apart from threads first; a thread makes them part of the conversation people already have. |
