@@ -24,8 +24,9 @@ export type PostgresOptions = {
   max?: number
   /**
    * What runs the board's timers: scheduled messages, leases running out, and watchers' and sync's
-   * retries. `vercelQueues()` from `@vercel/board/backend-postgres/scheduler-vercel`, mounted as
-   * `POST` in a route of its own. Default: timers in this process.
+   * retries. `vercelQueues()` from `@vercel/board/backend-postgres/scheduler-vercel`, or `qstash()`
+   * from `@vercel/board/backend-postgres/scheduler-qstash`, mounted as `POST` in a route of its
+   * own. Default: timers in this process.
    */
   scheduler?: Scheduler
   /**
