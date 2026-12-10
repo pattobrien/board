@@ -60,6 +60,12 @@ export default defineConfig({
   categories,
   ignorePatterns: ["**", "!**/", ...forkOwned.map((path) => `!${path}`)],
   rules: all.rules,
-  overrides: all.overrides,
+  overrides: [
+    ...all.overrides,
+    {
+      files: ["packages/board/test/**"],
+      rules: { "shed/test-files-in-tests-dir": "off" },
+    },
+  ],
   options: { typeAware: true, typeCheck: true },
 });
