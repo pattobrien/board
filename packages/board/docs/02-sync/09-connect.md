@@ -153,6 +153,11 @@ const team = board({
 export const GET = team.fetch, POST = team.fetch
 ```
 
+`githubEvents` and `linearEvents`, from `@vercel/board/sync-connect` itself,
+are GitHub's and Linear's: [a thread for each PR and issue](./04-github.md#events-only),
+and [a thread for each Linear issue](./07-linear.md#events-only), from the
+webhooks alone.
+
 A reader of your own takes the delivery and the connector's channel, and
 returns the events the delivery lands as, in order. This one keeps a pager's
 incidents, each a thread by whoever opened it:

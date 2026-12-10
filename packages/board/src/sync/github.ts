@@ -1,7 +1,5 @@
 import { ChatSyncProvider } from './chat-provider.ts'
-import { slug, tagOf } from './tags.ts'
 import type { Adapter, Message as ChatMessage } from 'chat'
-import type { ExternalAuthor, ExternalEvent } from '../contract/external.ts'
 import { markdownOf } from './chat.ts'
 import { z } from 'zod'
 import { envelope, eventSchema } from './events.ts'
@@ -9,22 +7,13 @@ import type { PersonOf, ReceivedEvent, ResolvedTarget, SyncContext } from './pro
 import { createGitHubAdapter } from '@chat-adapter/github'
 import { connectGitHubAdapter } from '@vercel/connect/chat'
 import { into, withRoutes, type SyncFn, type SyncUnit } from './fn.ts'
+import { author, itemLifecycle, tagsOf, workflowRun, type Item, type User } from './github-events.ts'
 
 /** `owner/repo:12` (and its review threads) → `owner/repo:pulls`; `owner/repo:issue:3` → `owner/repo:issues`. */
 function channelOf(thread: string): string {
   const match = /^([^:]+):(issue:)?\d+/.exec(thread)
   return match ? `${match[1]}:${match[2] ? 'issues' : 'pulls'}` : thread
 }
-
-type User = { login?: string; id?: number; type?: string; avatar_url?: string }
-
-const author = (user: User | undefined): ExternalAuthor => ({
-  id: `github:user:${user?.id ?? 'unknown'}`,
-  handle: user?.login ?? 'unknown',
-  name: user?.login ?? 'unknown',
-  avatar: user?.avatar_url ?? null,
-  isBot: user?.type === 'Bot',
-})
 
 type Comment = { id: number; in_reply_to_id?: number; user?: User; body?: string }
 type Repository = { name: string; owner: { login: string } }
@@ -42,8 +31,6 @@ type CommentParser = {
   parseReviewComment(comment: Comment, repository: Repository, number: number, threadId: string): ChatMessage
 }
 
-type Label = { name?: string }
-type Item = { labels?: Label[]; assignees?: User[] }
 type GitHubItem = Item & {
   number: number
   title: string
@@ -63,182 +50,6 @@ type GitHubClient = {
       deleteForIssue(args: { owner: string; repo: string; issue_number: number; reaction_id: number }): Promise<unknown>
     }
   }
-}
-
-/** A PR's or issue's current labels and assignees, as board labels. */
-function tagsOf(item: Item): Record<string, string> {
-  const tags = [
-    ...(item.labels ?? []).map((label) => tagOf('tag', label.name)),
-    ...(item.assignees ?? []).map((user) => tagOf('assignee', user.login)),
-  ]
-  return Object.fromEntries(tags.filter((tag) => tag !== null))
-}
-
-/** Actions that change only labels and assignees, which every PR and issue event reconciles. */
-const TAG_ACTIONS = ['labeled', 'unlabeled', 'assigned', 'unassigned']
-
-/**
- * The label key prefixes the mirror owns on a GitHub root: keys under them that GitHub doesn't have are unset.
- * A prefix is owned only when the payload carries its array, so a trimmed payload doesn't unset every key.
- */
-function ownedBy(item: Item): string[] {
-  return [...(Array.isArray(item.labels) ? ['tag.'] : []), ...(Array.isArray(item.assignees) ? ['assignee.'] : [])]
-}
-
-type Lifecycle = Omit<Extract<ExternalEvent, { kind: 'lifecycle' }>, 'kind' | 'channel' | 'thread' | 'author'>
-
-/** Maps a raw `pull_request`, `pull_request_review`, or `issues` webhook to a lifecycle event. */
-function lifecycle(name: string, body: Record<string, unknown>): { lifecycle: Lifecycle; number: number; user: User } | null {
-  const action = String(body.action ?? '')
-  const sender = body.sender as User | undefined
-  if (name === 'pull_request') {
-    const pr = body.pull_request as { number: number; title: string; html_url: string; draft?: boolean; merged?: boolean; head?: { sha?: string } }
-    // The commit the PR is at, so a watcher can tell which commit it judged and notice when that's no longer it.
-    const sha = pr.head?.sha
-    const head: Record<string, string> = sha ? { head: sha } : {}
-    const pr_label = { pr: `${(body.repository as { full_name: string }).full_name}#${pr.number}`, ...head }
-    const base = { title: `PR #${pr.number}: ${pr.title}`, url: pr.html_url, unset: [] as string[] }
-    if (TAG_ACTIONS.includes(action))
-      return { number: pr.number, user: sender ?? {}, lifecycle: { ...base, type: `pr.${action}`, labels: {}, reply: null, createRoot: false } }
-    switch (action) {
-      case 'opened':
-        return {
-          number: pr.number,
-          user: sender ?? {},
-          lifecycle: { ...base, type: 'pr.opened', labels: { ...pr_label, state: pr.draft ? 'draft' : 'open' }, reply: null, createRoot: true },
-        }
-      // A new title is the root's; an edit to only the description isn't on the board.
-      case 'edited':
-        if (!(body.changes as { title?: unknown } | undefined)?.title) return null
-        return { number: pr.number, user: sender ?? {}, lifecycle: { ...base, type: 'pr.edited', labels: {}, reply: null, createRoot: false, retitled: true } }
-      // New commits: only `head` changes, with no reply, since GitHub's own timeline already lists the pushes.
-      case 'synchronize':
-        if (!sha) return null
-        // The last commit's CI results aren't this one's.
-        return { number: pr.number, user: sender ?? {}, lifecycle: { ...base, type: 'pr.synchronized', labels: head, reply: null, createRoot: false, owns: [ciPrefix((body.repository as { id: number }).id, pr.number)] } }
-      case 'ready_for_review':
-        return { number: pr.number, user: sender ?? {}, lifecycle: { ...base, type: 'pr.ready', labels: { ...pr_label, state: 'open' }, reply: null, createRoot: true } }
-      case 'converted_to_draft':
-        return { number: pr.number, user: sender ?? {}, lifecycle: { ...base, type: 'pr.draft', labels: { state: 'draft' }, reply: null, createRoot: false } }
-      case 'reopened':
-        return {
-          number: pr.number,
-          user: sender ?? {},
-          // A draft closed and reopened is still a draft.
-          lifecycle: { ...base, type: 'pr.reopened', labels: { ...pr_label, state: pr.draft ? 'draft' : 'open' }, reply: `reopened by ${sender?.login ?? 'someone'}`, createRoot: true },
-        }
-      case 'closed':
-        return {
-          number: pr.number,
-          user: sender ?? {},
-          lifecycle: {
-            ...base,
-            type: 'pr.closed',
-            labels: { state: pr.merged ? 'merged' : 'closed' },
-            reply: `${pr.merged ? 'merged' : 'closed'} by ${sender?.login ?? 'someone'}`,
-            createRoot: false,
-          },
-        }
-      default:
-        return null
-    }
-  }
-  if (name === 'pull_request_review') {
-    const pr = body.pull_request as { number: number; title: string; html_url: string }
-    const review = body.review as { state?: string; body?: string | null }
-    const base = { title: `PR #${pr.number}: ${pr.title}`, url: pr.html_url, createRoot: false }
-    if (action === 'dismissed')
-      return { number: pr.number, user: sender ?? {}, lifecycle: { ...base, type: 'review.dismissed', labels: {}, unset: ['review'], reply: null } }
-    if (action !== 'submitted') return null
-    const state = String(review.state ?? '').toLowerCase()
-    const verdict = state === 'approved' ? 'approved' : state === 'changes_requested' ? 'changes requested' : null
-    const text = [verdict ? `${verdict} by ${sender?.login ?? 'someone'}` : null, review.body || null].filter(Boolean).join('\n\n')
-    if (!text) return null
-    return {
-      number: pr.number,
-      user: sender ?? {},
-      lifecycle: {
-        ...base,
-        type: 'review.submitted',
-        labels: verdict ? { review: state } : {},
-        unset: [],
-        reply: text,
-      },
-    }
-  }
-  if (name === 'issues') {
-    const issue = body.issue as { number: number; title: string; html_url: string }
-    const label = { issue: `${(body.repository as { full_name: string }).full_name}#${issue.number}` }
-    const base = { title: `Issue #${issue.number}: ${issue.title}`, url: issue.html_url, unset: [] as string[] }
-    if (TAG_ACTIONS.includes(action))
-      return { number: issue.number, user: sender ?? {}, lifecycle: { ...base, type: `issue.${action}`, labels: {}, reply: null, createRoot: false } }
-    if (action === 'opened')
-      return { number: issue.number, user: sender ?? {}, lifecycle: { ...base, type: 'issue.opened', labels: { ...label, state: 'open' }, reply: null, createRoot: true } }
-    if (action === 'edited' && (body.changes as { title?: unknown } | undefined)?.title)
-      return { number: issue.number, user: sender ?? {}, lifecycle: { ...base, type: 'issue.edited', labels: {}, reply: null, createRoot: false, retitled: true } }
-    if (action === 'closed')
-      return { number: issue.number, user: sender ?? {}, lifecycle: { ...base, type: 'issue.closed', labels: { state: 'closed' }, reply: `closed by ${sender?.login ?? 'someone'}`, createRoot: false } }
-    if (action === 'reopened')
-      return { number: issue.number, user: sender ?? {}, lifecycle: { ...base, type: 'issue.reopened', labels: { ...label, state: 'open' }, reply: `reopened by ${sender?.login ?? 'someone'}`, createRoot: true } }
-  }
-  return null
-}
-
-/**
- * A PR's CI labels, `ci.<repo ID>-<number>.`: a board thread can join several PRs, even in other
- * repos, and each PR's results and pushes touch only its own. Two numbers keep it short and
- * unambiguous, where a repo's name can be long and hold the separators.
- */
-const ciPrefix = (repo: number, number: number) => `ci.${repo}-${number}.`
-
-/** Conclusions that mean a workflow failed. `cancelled` usually means a newer push superseded it. */
-const FAILED = ['failure', 'timed_out', 'startup_failure']
-/** Who CI results are posted as: GitHub Actions' bot, so they don't read as the person who pushed. */
-const ACTIONS: User = { login: 'github-actions[bot]', id: 41898282, type: 'Bot' }
-
-type WorkflowRun = {
-  name?: string
-  /** `.github/workflows/check.yml`: unique in its repo, where two workflows' names needn't be. */
-  path?: string
-  conclusion?: string | null
-  head_sha?: string
-  html_url?: string
-  pull_requests?: { number: number; head?: { sha?: string } }[]
-}
-
-/**
- * Maps a completed `workflow_run` to a lifecycle event on each PR it ran for, at the commit the PR
- * is at: a failure replies and sets `ci.<repo ID>-<number>.<workflow file>=<conclusion>`, a pass unsets it. A fork's PRs
- * aren't in `pull_requests`, so their runs reach no thread.
- */
-function workflowRun(body: Record<string, unknown>): { lifecycle: Lifecycle; number: number; user: User }[] {
-  if (body.action !== 'completed') return []
-  const run = body.workflow_run as WorkflowRun | undefined
-  const { full_name: repo, id } = (body.repository ?? {}) as { full_name?: string; id?: number }
-  if (!run?.name || !run.path || !run.head_sha || !run.conclusion || !repo || typeof id !== 'number') return []
-  const file = run.path.slice(run.path.lastIndexOf('/') + 1).replace(/\.ya?ml$/, '')
-  if (!slug(file)) return []
-  const failed = FAILED.includes(run.conclusion)
-  if (!failed && run.conclusion !== 'success') return []
-  return (run.pull_requests ?? [])
-    .filter((pr) => pr.head?.sha === run.head_sha)
-    .map((pr) => {
-      const key = `${ciPrefix(id, pr.number)}${slug(file)}`.slice(0, 64)
-      const verdict = run.conclusion === 'failure' ? 'failed' : run.conclusion!.replace('_', ' ')
-      return {
-        number: pr.number,
-        user: ACTIONS,
-        lifecycle: {
-          type: failed ? 'ci.failed' : 'ci.passed',
-          title: `PR #${pr.number}`,
-          url: `https://github.com/${repo}/pull/${pr.number}`,
-          labels: failed ? { [key]: run.conclusion! } : {},
-          unset: failed ? [] : [key],
-          reply: failed ? `${run.name} ${verdict} on ${repo.slice(repo.indexOf('/') + 1)}#${pr.number} at ${run.head_sha!.slice(0, 7)}${run.html_url ? `: ${run.html_url}` : ''}` : null,
-          createRoot: false,
-        },
-      }
-    })
 }
 
 const GitHubSubject = z.object({ type: z.enum(['pull_request', 'issue']), repo: z.string(), number: z.number().int().positive() })
@@ -479,11 +290,8 @@ export class GitHubProvider extends ChatSyncProvider<GitHubEvent> {
             dedupe: `lifecycle:${delivery}:${found.number}`,
           }))
         }
-        const found = lifecycle(name, parsed)
+        const found = itemLifecycle(name, parsed)
         if (!found) return []
-        // Every PR and issue event carries all of its labels and assignees, so each one reconciles whichever it has.
-        const item = (parsed.pull_request ?? parsed.issue) as Item | undefined
-        if (item) Object.assign(found.lifecycle, { labels: { ...tagsOf(item), ...found.lifecycle.labels }, owns: [...ownedBy(item), ...(found.lifecycle.owns ?? [])] })
         const thread = name === 'issues' ? `${key}:${repo}:issue:${found.number}` : `${key}:${repo}:${found.number}`
         const delivery = headers.get('x-github-delivery') ?? `${name}:${found.lifecycle.type}:${found.number}`
         return [

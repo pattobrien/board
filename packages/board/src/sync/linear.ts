@@ -1,6 +1,5 @@
 import { ChatSyncProvider, type ChatInput } from './chat-provider.ts'
 import type { Adapter, Message as ChatMessage } from 'chat'
-import type { ExternalAuthor } from '../contract/external.ts'
 import { markdownOf } from './chat.ts'
 import { z } from 'zod'
 import { envelope, eventSchema } from './events.ts'
@@ -8,7 +7,7 @@ import { UnreadableError, type ProviderDelivery, type ProviderPost, type PersonO
 import { createLinearAdapter } from '@chat-adapter/linear'
 import { connectLinearAdapter } from '@vercel/connect/chat'
 import { channels, type SyncFn, type SyncUnit } from './fn.ts'
-import { slug, tagOf } from './tags.ts'
+import { author, bodyOf, handleOf, issueLifecycle, propertiesOf, stateOf, teamOf, type IssuePayload, type User } from './linear-events.ts'
 import type { SourceMessage, SourceRead } from '../api/routes.ts'
 
 export const LinearEvent = eventSchema('linear', 'comment')
@@ -44,73 +43,8 @@ export function linear(app: string | LinearOptions, sync: SyncFn<LinearEvent>): 
  */
 export const teams = (map: Record<string, SyncUnit<LinearEvent>>): SyncFn<LinearEvent> => channels(map)
 
-type User = { id?: string; name?: string; displayName?: string; url?: string; avatarUrl?: string | null; type?: string }
-
-/** A person's handle, the end of their profile URL (`…/profiles/ada`), as the adapter reads it. */
-const handleOf = (user: User | undefined) => /\/profiles\/([^/?#]+)/.exec(user?.url ?? '')?.[1] ?? user?.displayName ?? user?.name
-
-const author = (user: User | undefined, isBot: boolean): ExternalAuthor => ({
-  id: `linear:user:${user?.id ?? 'unknown'}`,
-  handle: handleOf(user) ?? 'unknown',
-  name: user?.name ?? user?.displayName ?? 'unknown',
-  avatar: user?.avatarUrl ?? null,
-  // A webhook's actor is a person (`user`) or an app (`OauthClient`, `Integration`).
-  isBot: isBot || (user?.type !== undefined && user.type !== 'user'),
-})
-
-/** `ENG` from `ENG-123`, or from a Linear URL that names an issue (`…/issue/ENG-123/…`). */
-const teamOf = (identifierOrUrl: string | undefined | null) => /(?:^|\/issue\/)([A-Z0-9_]+)-\d+/i.exec(identifierOrUrl ?? '')?.[1]?.toUpperCase() ?? null
-
 type CommentData = { id: string; body?: string; issueId?: string; parentId?: string | null; user?: User; issue?: { id?: string; identifier?: string } }
 type CommentPayload = { type: 'Comment'; action: string; url?: string; data: CommentData; organizationId: string }
-type IssueData = {
-  id: string; identifier: string; title: string; url?: string; description?: string | null
-  team?: { key?: string }; state?: { name?: string; type?: string }
-  creatorId?: string | null; archivedAt?: string | null
-  priority?: number; priorityLabel?: string
-  assigneeId?: string | null; assignee?: User | null
-  labels?: { name?: string }[]
-  projectId?: string | null; project?: { name?: string } | null
-}
-type IssuePayload = {
-  type: 'Issue'; action: string; url?: string; data: IssueData
-  updatedFrom?: { stateId?: unknown; title?: unknown; description?: unknown }; actor?: User; webhookId?: string; webhookTimestamp?: number
-}
-
-/** An issue's description, or null when it has none. */
-const bodyOf = (description: string | null | undefined) => description?.trim() || null
-
-/**
- * An issue's properties as board labels: `priority=high`, `project=v0-accessibility`, a label per
- * Linear label (`tag.bug`), and its assignee (`assignee.ada`). Only what the payload says: a
- * property it carries empty is unset, and one it names without its details is left as it was.
- * Linear leaves an empty assignee or project out of the payload rather than sending `null`, so
- * either one missing, with no ID either, is empty.
- * `priority` and `project` are single keys, so they're unset by name; `tag.` and `assignee.` are
- * prefixes the mirror owns, so a key under them that Linear doesn't have goes.
- */
-function propertiesOf(data: IssueData): { labels: Record<string, string>; unset: string[]; owns: string[] } {
-  const labels: Record<string, string> = {}
-  const unset: string[] = []
-  const owns: string[] = []
-  if (data.priority === 0 || data.priorityLabel === 'No priority') unset.push('priority')
-  else if (data.priorityLabel && slug(data.priorityLabel)) labels.priority = slug(data.priorityLabel).slice(0, 256)
-  if (data.project?.name && slug(data.project.name)) labels.project = slug(data.project.name).slice(0, 256)
-  else if (!data.project && !data.projectId) unset.push('project')
-  if (Array.isArray(data.labels)) {
-    owns.push('tag.')
-    for (const label of data.labels) {
-      const tag = tagOf('tag', label.name)
-      if (tag) labels[tag[0]] = tag[1]
-    }
-  }
-  if (data.assignee) {
-    owns.push('assignee.')
-    const tag = tagOf('assignee', handleOf(data.assignee))
-    if (tag) labels[tag[0]] = tag[1]
-  } else if (!data.assigneeId) owns.push('assignee.')
-  return { labels, unset, owns }
-}
 type LinearRaw = { kind?: string; comment?: { url?: string; issueId?: string; parentId?: string; id?: string; body?: string; user?: { avatarUrl?: string } } }
 
 /** The adapter's own parsing, and its client for a Connect token outside a webhook. */
@@ -158,10 +92,6 @@ function titleOf(markdown: string) {
   // Without the label `render` opens a message with (`**ada**: `, on a line of its own before a block): the description keeps it.
   const line = markdown.replace(/^\*\*[^*\n]+\*\*:\s*/, '').split('\n').map((text) => text.trim()).find(Boolean) ?? ''
   return line.replace(/\*\*|__|`/g, '').replace(/^[#>\s]+/, '').replace(/\s+/g, ' ').trim().slice(0, 255) || 'Untitled'
-}
-
-function stateOf(state: { name?: string; type?: string } | undefined) {
-  return state?.type ?? state?.name?.toLowerCase() ?? null
 }
 
 type ReadIssue = {
@@ -279,44 +209,15 @@ export class LinearProvider extends ChatSyncProvider<LinearEvent> {
         } catch {
           return []
         }
-        if (payload.type !== 'Issue' || !payload.data?.identifier) return []
-        const { data } = payload
-        const created = payload.action === 'create'
-        if (!created && payload.action !== 'update') return []
-        const retitled = payload.action === 'update' && (payload.updatedFrom?.title !== undefined || payload.updatedFrom?.description !== undefined)
-        const team = data.team?.key ?? teamOf(data.identifier)!
-        const state = stateOf(data.state)
         // An issue the board opened: its root is the board's, recorded when the post returns,
         // so this event only labels it, and never opens a second root for the same issue.
-        const bot = adapter.defaultBotUserId
-        const own = payload.actor?.id !== undefined && payload.actor.id === bot
-        // An edit opens the thread of an issue the board hasn't seen, so issues that predate the
-        // mirror, or moved into a mirrored team, come in when someone next touches them. Not an
-        // issue the board created (its root is recorded when the post returns, and an edit in
-        // that window would open a second one), and not Linear's own automations or an archive,
-        // which sweep through old issues in bulk.
-        const opens = created
-          ? !own
-          : !own && (bot === null || data.creatorId !== bot) && payload.actor?.type === 'user' && !data.archivedAt
+        const found = issueLifecycle(payload, adapter.defaultBotUserId)
+        if (!found) return []
+        const { data } = payload
+        const team = data.team?.key ?? teamOf(data.identifier)!
         const delivery = headers.get('linear-delivery') ?? `${payload.webhookId}:${payload.webhookTimestamp}`
-        const properties = propertiesOf(data)
         return [{
-          event: {
-            kind: 'lifecycle',
-            channel: `${key}:${team}`,
-            thread: `${key}:${team}:${data.id}`,
-            type: created ? 'issue.created' : 'issue.updated',
-            title: `${data.identifier}: ${data.title}`,
-            url: data.url ?? payload.url ?? null,
-            body: bodyOf(data.description),
-            labels: { issue: data.identifier, ...(state ? { state } : {}), ...properties.labels },
-            unset: properties.unset,
-            owns: properties.owns,
-            reply: null,
-            createRoot: opens,
-            ...(retitled ? { retitled: true } : {}),
-            author: author(payload.actor, own),
-          },
+          event: { kind: 'lifecycle', channel: `${key}:${team}`, thread: `${key}:${team}:${data.id}`, ...found.lifecycle, author: found.author },
           raw: payload,
           dedupe: `lifecycle:${delivery}`,
         }]

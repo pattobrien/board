@@ -182,6 +182,42 @@ needs it (GraphQL's `viewer`, the one call an installation token can make about
 itself); with App credentials, the adapter does. Pass `botUserId` to skip the
 lookup.
 
+## Events only
+
+`githubEvents` reads the same webhooks with no adapter and no token. It is a
+[reader](./09-connect.md#one-thread-for-one-thing) for `connector()`: a
+connector's events come in, and nothing goes back.
+
+```ts app/api/board/[[...path]]/route.ts
+import { board } from '@vercel/board'
+import { into } from '@vercel/board/sync'
+import { connector, githubEvents } from '@vercel/board/sync-connect'
+
+const team = board({
+  sync: {
+    github: connector('github/acme', into('prs'), { read: githubEvents }),
+  },
+})
+export const GET = team.fetch, POST = team.fetch
+```
+
+It lands [a PR's life](#a-prs-whole-life-in-one-thread) and an issue's, with
+the same [events](#events) and [labels](#state-labels), for every repo the
+connector's app is installed on.
+
+| Thing | ID |
+| --- | --- |
+| A connector, the channel | `github:github/acme` |
+| A PR or an issue | `github:github/acme:<repoId>:<number>` |
+
+- **Nothing is asked of GitHub.** A comment on a PR or issue the board hasn't
+  seen opens its thread from the comment's own webhook: its title, author,
+  state, labels, and assignees.
+- **A thread goes by its repo's ID,** GitHub's number for it, so a renamed repo
+  keeps its threads.
+- **A review comment is a reply in its PR's thread,** with its file and line.
+  Review threads aren't grouped.
+
 ## Setup
 
 1. Create a GitHub App, through Vercel Connect or by hand.

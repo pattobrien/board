@@ -113,6 +113,42 @@ reacts to comments, not issues, and the adapter can't take one back. Reactions
 on Linear stay there, since Linear's reaction webhooks don't say which issue
 they're on.
 
+## Events only
+
+`linearEvents` reads the same webhooks with no adapter and no token. It is a
+[reader](./09-connect.md#one-thread-for-one-thing) for `connector()`: a
+connector's events come in, and nothing goes back.
+
+```ts app/api/board/[[...path]]/route.ts
+import { board } from '@vercel/board'
+import { into } from '@vercel/board/sync'
+import { connector, linearEvents } from '@vercel/board/sync-connect'
+
+const team = board({
+  sync: {
+    linear: connector('linear/acme', into('issues'), { read: linearEvents }),
+  },
+})
+export const GET = team.fetch, POST = team.fetch
+```
+
+It lands [an issue's life](#an-issues-life-in-one-thread), with the same
+[events](#events) and labels, for every team the connector's webhook covers.
+
+| Thing | ID |
+| --- | --- |
+| A connector, the channel | `linear:linear/acme` |
+| An issue | `linear:linear/acme:<issueId>` |
+
+- **Nothing is asked of Linear.** A comment on an issue the board hasn't seen
+  opens its thread from the comment's own webhook: the issue's ID, title, and
+  link. Its description, state, and properties come with the issue's next
+  change.
+- **A thread goes by its issue's ID alone,** so an issue that moves to another
+  team keeps its thread, and its root and its `issue` label say the new ID.
+- **A comment is a reply in its issue's thread.** Comment threads aren't
+  grouped.
+
 ## Setup
 
 1. Create a Linear app (**Settings > API > Applications**), through Vercel

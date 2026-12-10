@@ -46,6 +46,10 @@ export type ConnectEvent = z.infer<ReturnType<typeof eventOf>>
  */
 export type ConnectReader = (delivery: ConnectDelivery, channel: string) => ExternalEvent[]
 
+// A reader for each service whose events a connector's default lands as threads.
+export { githubEvents } from './github-events.ts'
+export { linearEvents } from './linear-events.ts'
+
 export type ConnectOptions = {
   /**
    * Whether each event's message carries the event, as its service sent it, as a file:
