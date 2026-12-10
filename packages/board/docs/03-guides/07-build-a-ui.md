@@ -249,7 +249,7 @@ async function followInbox(after: string, each: (event: InboxEventView) => void,
 const markItem = (id: string, unread: boolean) => team.inbox.mark(id, { unread })
 
 /** Hides an item until a time, or until something arrives in it. `null` ends a snooze. */
-const snoozeItem = (id: string, until: Date | null) => team.inbox.snooze(id, until)
+const snoozeItem = (id: string, until: string | Date | null) => team.inbox.snooze(id, until)
 
 /** Puts a thread in your inbox by its root, or a reply by itself. Adding follows nothing. */
 const addItem = (id: string) => team.inbox.add(id)
