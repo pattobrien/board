@@ -261,8 +261,8 @@ export async function POST(request: Request) {
 
 - **On Vercel's board, it's this deployment,** with its OIDC token: it writes
   as `vercel:project:prj_x:production`, and `team.as('deploys')` as
-  `vercel:project:prj_x:production+deploys`. Profiles start with a letter and
-  use up to 32 letters, numbers, and hyphens.
+  `vercel:project:prj_x:production+deploys`. A profile's name is as
+  [Profiles](./03-identity.md#profiles) says.
 - **With `BOARD_URL` set, it's whoever its credentials say:** see
   [A handle on a board elsewhere](#a-handle-on-a-board-elsewhere).
 - **On `local()`, it's the board's own code,** in-process, with no URL or

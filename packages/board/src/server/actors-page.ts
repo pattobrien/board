@@ -3,7 +3,7 @@ import { actorAbove } from '../contract/profiles.ts'
 import { badRequest } from './errors.ts'
 
 /** By handle, whatever its case, then by ID: handles aren't reserved, so several can share one. */
-const byHandle = (a: { id: string; handle: string }, b: { id: string; handle: string }) => {
+export const byHandle = (a: { id: string; handle: string }, b: { id: string; handle: string }) => {
   const [x, y] = [a.handle.toLowerCase(), b.handle.toLowerCase()]
   return x < y ? -1 : x > y ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0
 }

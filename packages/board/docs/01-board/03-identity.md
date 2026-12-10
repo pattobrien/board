@@ -209,10 +209,6 @@ mentioned  claude  @julian/claude
 - **A name has to fit.** An actor's ID, `<principal>+<name>`, holds 256
   characters: a name that takes it past that is 400 `invalid_profile`.
 
-> [!NOTE]
-> Vercel's board takes a profile's name as one part of up to 32 characters
-> for now. A handle on it answers `as('claude/812')` with 501 `not_supported`.
-
 ### Platform users
 
 A Slack, GitHub, or Linear user arrives through [sync](../02-sync/01-overview.md),

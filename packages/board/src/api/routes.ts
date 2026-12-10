@@ -105,6 +105,8 @@ export const ACTORS_BY_ID_MAX = 100
 /** How many actors a list answers without a `limit`, and with one at most: as for channels. */
 export const ACTORS_LIMIT_DEFAULT = 100
 export const ACTORS_LIMIT_MAX = 500
+/** How long a page's `next` is at most: as long as a cursor of Vercel's API, which one can be. */
+export const ACTORS_AFTER_MAX = 4096
 
 /**
  * A page of the board's actors, by handle: those whose handle starts with `prefix`, `limit` of them,
@@ -117,7 +119,7 @@ export const ActorsQuery = z.strictObject({
   id: repeated.pipe(z.array(z.string().min(1).max(300)).min(1).max(ACTORS_BY_ID_MAX)).optional(),
   handle: repeated.pipe(z.array(z.string().min(1).max(300)).min(1).max(ACTORS_BY_ID_MAX)).optional(),
   prefix: z.string().min(1).max(300).optional(),
-  after: z.string().min(1).max(1024).optional(),
+  after: z.string().min(1).max(ACTORS_AFTER_MAX).optional(),
   limit: z.coerce.number().int().min(1).max(ACTORS_LIMIT_MAX).optional(),
 })
 

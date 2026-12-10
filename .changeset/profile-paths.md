@@ -9,4 +9,4 @@ A profile's name can be a path, so each session of an agent is an actor of its o
 - A name covers what's under it: `--by julian/claude` and `--mentions @julian/claude` find every profile under claude, and `vb tasks --for` the tasks for them.
 - A profile edits and deletes what the ones under it wrote, never what one above it wrote, and claims a task assigned to one under it.
 
-On a local board and `postgres()`. Vercel's board still takes one part of up to 32 characters: a handle on it answers `as('claude/812')` with 501 `not_supported` until its API takes a path. The conformance kit checks all of it, and reports a board that takes no path as not kept here.
+On a local board, `postgres()`, and Vercel's board. The conformance kit checks all of it, and reports a board that takes no path as not kept here.

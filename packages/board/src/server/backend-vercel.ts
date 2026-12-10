@@ -1,14 +1,14 @@
 import type { Protocol } from '../api/protocol.ts'
-import { ACTORS_LIMIT_DEFAULT, CHANNELS_LIMIT_DEFAULT, CHANNELS_LIMIT_MAX, EVENTS_LAST_MAX, LEASE_DEFAULT_S, RegisterBody, THREADS_LIMIT_DEFAULT, type ActorView, type BoardEventView, type ChannelView, type Discovery, type FollowView, type GrantView, type SourceEvent, type InboxChange, type InboxItemView, type ManagedSyncView, type MessageView, type RegistrationView, type ScheduleView, type SchemaView, type TaskClaim, type TaskView, type ThreadSummaryView } from '../api/routes.ts'
+import { ACTORS_AFTER_MAX, ACTORS_LIMIT_DEFAULT, CHANNELS_LIMIT_DEFAULT, CHANNELS_LIMIT_MAX, EVENTS_LAST_MAX, LEASE_DEFAULT_S, RegisterBody, THREADS_LIMIT_DEFAULT, type ActorView, type BoardEventView, type ChannelView, type Discovery, type FollowView, type GrantView, type SourceEvent, type InboxChange, type InboxItemView, type ManagedSyncView, type MessageView, type RegistrationView, type ScheduleView, type SchemaView, type TaskClaim, type TaskView, type ThreadSummaryView } from '../api/routes.ts'
 import { duration, refusalCode, type ProfileOption } from '../client/client.ts'
 import { sha256 } from '../client/ids.ts'
-import { IMPORT_BYTES_MAX, MESSAGE_TEXT_MAX, RemoteWatcherId, TASK_LABEL, type Attachment, type Author, type Labels, type TaskState } from '../contract/schemas.ts'
+import { ACTOR_ID_MAX, IMPORT_BYTES_MAX, MESSAGE_TEXT_MAX, RemoteWatcherId, TASK_LABEL, type Attachment, type Author, type Labels, type TaskState } from '../contract/schemas.ts'
 import type { ExternalAuthor, Link, Origin } from '../contract/external.ts'
 import { blocksIn } from '../contract/blocks.ts'
 import { formatProfileHeader } from '../contract/profile-header.ts'
 import { mentionsIn, mentionTerm, meTerms, replaceMentions, type MentionMatch } from '../contract/mentions.ts'
-import { actorsPage } from './actors-page.ts'
-import { actorParts, importedHandle, isProfileName, platformProfile, underPrincipal, type Via } from '../contract/profiles.ts'
+import { actorsPage, byHandle as inHandleOrder } from './actors-page.ts'
+import { actorParts, importedHandle, isProfileName, leads, platformProfile, profileAbove, PROFILE_MAX, PROFILE_RULE, profileShownName, underPrefix, underPrincipal, type Via } from '../contract/profiles.ts'
 import { VERSION } from '../version.ts'
 import { compileAccess, parseCan, parsePattern, PERMISSIONS, type AccessSummary, type Permission } from './access.ts'
 import { type Backend, type BackendRoute, type BoardBinding, type Caller, type ProtocolMethods } from './backend.ts'
@@ -288,8 +288,6 @@ export type VercelEnvironment = {
 /** Who a call to the API is: the profile it writes as, and the `can` a handle's `as()` narrowed it to, sent as `x-board-can`. */
 type Who = { profile: { name: string; avatar?: string } | null; can?: string }
 
-/** A profile's name as Vercel's API takes one: a single part. A path (`claude/812`) waits for the API to take one. */
-const PROFILE = /^[A-Za-z][A-Za-z0-9-]{0,31}$/
 /** A GitHub repository as `owner/name`. */
 const REPOSITORY = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/
 /** A word of a hint's command as a shell reads it back: a board's name can hold anything but a `/`. */
@@ -747,6 +745,41 @@ function shownHandle(id: string, view: ApiActorView, names: Map<string, string>)
 const goingBy = (views: Iterable<readonly [string, ApiActorView]>, names: Map<string, string>, handle: string) =>
   [...views].filter(([id, view]) => view.handle.toLowerCase() === handle || shownHandle(id, view, names).toLowerCase() === handle).map(([id]) => id)
 
+/** What a handle holds past a profile's own, where it reaches the profiles under it: parts in full, each with its `/`, and the start of the last. */
+const UNDER_REST = /^(?:[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?\/)*(?:[a-z0-9][a-z0-9_-]*)?$/
+/**
+ * Where the profiles `handle` reaches are, for one that runs past a profile's own handle: under that
+ * profile, or under one its next parts name, with what's left of it the start of their last part. The
+ * API keeps a profile under another out of its list, with the one above it, and lists those by `under`.
+ * `tops` is its list, and `handle` in lowercase. Handles aren't reserved, so several actors can lead one.
+ */
+const beneath = (tops: readonly ApiActorView[], handle: string): { under: string; part: string }[] =>
+  tops.flatMap((top) => {
+    const lead = `${top.handle.toLowerCase()}/`
+    const { profile } = actorParts(top.id)
+    // A principal's profiles are in the list, and a platform user's profile has none under it.
+    if (profile === null || profile.includes(':') || !handle.startsWith(lead)) return []
+    const rest = handle.slice(lead.length)
+    // No profile's name and no actor's ID is longer than these, so nothing is there to find.
+    if (!UNDER_REST.test(rest) || profile.length + 1 + rest.length > PROFILE_MAX || top.id.length + 1 + rest.length > ACTOR_ID_MAX) return []
+    const cut = rest.lastIndexOf('/')
+    return [{ under: cut === -1 ? top.id : `${top.id}/${rest.slice(0, cut)}`, part: rest.slice(cut + 1) }]
+  })
+/** The ID a handle in full would have as a profile under one in the actors list (`julian/claude/812`, under `julian/claude`): the API lists no profile under another. */
+const underBy = (tops: readonly ApiActorView[], handle: string) => beneath(tops, handle).flatMap(({ under, part }) => (/[a-z0-9]$/.test(part) ? [`${under}/${part}`] : []))
+
+/**
+ * Whether an actor is under one of `ids`: an agent is the profiles under it too, as on any board. A principal's
+ * profiles aren't the principal, and a name that is no ID has no one under it.
+ */
+function underAny(ids: Iterable<string>): (actor: string) => boolean {
+  const prefixes = [...ids].flatMap((id) => {
+    const prefix = isId(id) && actorParts(id).profile !== null ? underPrefix(id) : null
+    return prefix === null ? [] : [prefix]
+  })
+  return (actor) => prefixes.some((prefix) => leads(prefix, actor))
+}
+
 /** The person a handle is, by their agents in a read of the actors list (`ada/fixer` is Ada's), as principals: one who never wrote as themselves is in it only so. */
 const personBy = (views: Iterable<readonly [string, ApiActorView]>, handle: string) =>
   handle.includes('/')
@@ -789,7 +822,8 @@ function actorView(actor: ApiActor, view?: ApiActorView, project?: string): Acto
     const handle = view ? importedHandleOf(view.handle, principal, view, userId, project) : actor.id
     return { id: actor.id, kind: 'external', handle, name: profile.name, avatar: null, via: viaFor(principal, view, project), platform: view?.platform ?? platform ?? key, ...(view?.person ? { person: view.person } : {}), verified: true }
   }
-  if (profile) return { id: actor.id, kind: 'agent', handle: profile.name, name: profile.name, avatar: profile.avatar ?? null, via: viaFor(principal, view, project), verified: true }
+  // A profile under another shows by its first part, as the one above it does.
+  if (profile) return { id: actor.id, kind: 'agent', handle: profile.name, name: profileShownName(profile.name), avatar: profile.avatar ?? null, via: viaFor(principal, view, project), verified: true }
   if (principal.type === 'project') return { id: actor.id, kind: 'deployment', ...deploymentNamed(principal, project), avatar: null, verified: true }
   const handle = shortName(principal)
   return { id: actor.id, kind: principal.type === 'user' ? 'person' : 'workflow', handle, name: handle, avatar: null, verified: true }
@@ -1999,7 +2033,8 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
 
   /**
    * Who `--by` names: `me`, the actor itself; or an actor, a principal and its agents, a profile, or
-   * a handle as the board shows it (`julian`, `julian/claude`), a person's covering their agents.
+   * a handle as the board shows it (`julian`, `julian/claude`), a person's covering their agents and
+   * an agent's the profiles under it (`julian/claude/812`).
    */
   async function byOf(who: Who, by: string | undefined): Promise<By | undefined> {
     if (by === undefined) return undefined
@@ -2008,8 +2043,10 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       return (actor) => actor.id === me
     }
     const named = await idsBy(who, by)
-    // A profile name covers that agent of anyone's; a platform user a sync imported is only ever themselves.
-    return (actor) => named.has(actor.id) || named.has(principalId(actor)) || (actor.profile !== undefined && !actor.profile.platform && named.has(actor.profile.name))
+    const under = underAny(named)
+    // A profile name covers that agent of anyone's, and the profiles under it; a platform user a sync imported is only ever themselves.
+    const profiled = (name: string | null): boolean => name !== null && (named.has(name) || profiled(profileAbove(name)))
+    return (actor) => named.has(actor.id) || named.has(principalId(actor)) || under(actor.id) || (actor.profile !== undefined && !actor.profile.platform && profiled(actor.profile.name))
   }
 
   /**
@@ -2036,7 +2073,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     const named = new Set([by])
     if (!by.startsWith('vercel:')) {
       const handle = by.toLowerCase()
-      for (const id of await lookUp(who, handle, (views, names) => [...goingBy(views, names, handle), ...personBy(views, handle)])) named.add(id)
+      for (const id of await lookUp(who, handle, (views, names) => [...goingBy(views, names, handle), ...personBy(views, handle), ...underBy([...views.values()], handle)])) named.add(id)
     }
     return named
   }
@@ -2080,10 +2117,10 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
 
   /**
    * What `--mentions` matches, for a read, a tail and a wait alike, once for each: `me` as the caller's ID and handle;
-   * an actor ID, what is under it (`<id>+`), and the handle it goes by with what is under that (`<handle>/`); a name as
-   * written and what is under it (`<name>/`), with each actor the actors list shows by it (their ID, and under it) and
-   * the person of each agent under it (their principal, and under it). A caller the API lists no actors to gets the
-   * name alone. Null for a value that mentions nothing on any board (white space or `]`).
+   * an actor ID, what is under it (a principal's profiles, `<id>+`, or a profile's own, `<id>/`), and the handle it goes
+   * by with what is under that (`<handle>/`); a name as written and what is under it (`<name>/`), with each actor the
+   * actors list shows by it (their ID, and under it), the profile it names under one of them, and the person of each
+   * agent under it (their principal, and under it). A caller the API lists no actors to gets the name alone. Null for a value that mentions nothing on any board (white space or `]`).
    */
   async function mentionMatchOf(who: Who, value: string): Promise<MentionMatch | null> {
     if (value === '' || /[\s\]]/.test(value)) return null
@@ -2095,23 +2132,25 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       // An actor ID covers the handle it goes by, and what's under that, as on a board of one's own.
       const handle = await shownHandleOf(who, value)
       const own = handle === null ? null : mentionTerm(handle)
-      return { terms: [value, ...(own !== null && own !== value ? [own] : [])], prefixes: [`${value}+`, ...(own !== null ? [`${own}/`] : [])] }
+      const under = underPrefix(value)
+      return { terms: [value, ...(own !== null && own !== value ? [own] : [])], prefixes: [...(under !== null ? [under] : []), ...(own !== null ? [`${own}/`] : [])] }
     }
     const v = mentionTerm(value)
     // An actor by the handle the board shows them by: an import goes by its project's name before its own.
-    const listed = await lookUp(who, v, (views, names) =>
-      [...views].flatMap(([id, view]) => {
+    const listed = await lookUp(who, v, (views, names) => [
+      ...[...views].flatMap(([id, view]) => {
         const shown = mentionTerm(shownHandle(id, view, names))
         if (shown === v) return [id]
         return shown.startsWith(`${v}/`) ? [actorParts(id).principal] : []
       }),
-    ).catch((error: unknown) => {
+      ...underBy([...views.values()], v),
+    ]).catch((error: unknown) => {
       // Only a list the API refuses this caller is no actors; a read of it that failed, any page, fails the read.
       if (noAccess(error)) return []
       throw error
     })
     const ids = [...new Set(listed)]
-    return { terms: [v, ...ids.filter((id) => id !== v)], prefixes: [...new Set([`${v}/`, ...ids.map((id) => `${id}+`)])] }
+    return { terms: [v, ...ids.filter((id) => id !== v)], prefixes: [...new Set([`${v}/`, ...ids.flatMap((id) => underPrefix(id) ?? [])])] }
   }
   /** A mention's terms and prefixes as the search takes them, written as they are sent: 501 for more, or longer, than it takes. */
   function mentionSearched(match: MentionMatch): MentionMatch {
@@ -2908,6 +2947,25 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
 
   /** How long the API's list of actors is kept for the pages and prefixes cut from it. */
   const ACTORS_KEPT_MS = 5000
+  /** How many of the profiles under an actor the API answers in one page at most. */
+  const UNDER_AT_ONCE = 100
+  /** A page's `next` where it was merged from several actors' profiles: the last actor it showed, and each of those actors' place. */
+  type MergedActors = { last: { handle: string; id: string }; at: Record<string, string | 0> }
+  const MERGED_ACTORS = 'm1.'
+  const mergedActorsCursor = (place: MergedActors) => `${MERGED_ACTORS}${base64url(new TextEncoder().encode(JSON.stringify(place)))}`
+  /** What a merged page's `next` holds, or null for anything else. */
+  function mergedActorsPlace(after: string): MergedActors | null {
+    if (!after.startsWith(MERGED_ACTORS)) return null
+    try {
+      const bytes = Uint8Array.from(atob(after.slice(MERGED_ACTORS.length).replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
+      const { last, at } = JSON.parse(new TextDecoder().decode(bytes)) as Partial<MergedActors>
+      const whole =
+        typeof last?.handle === 'string' && typeof last.id === 'string' && typeof at === 'object' && at !== null && !Array.isArray(at) && Object.values(at).every((value) => value === 0 || (typeof value === 'string' && value !== ''))
+      return whole ? { last: { handle: last.handle, id: last.id }, at: Object.assign(Object.create(null) as Record<string, string | 0>, at) } : null
+    } catch {
+      return null
+    }
+  }
   /** The API's whole list of actors as the last call read it, and for whom. */
   let actorsRead: { who: string; at: number; views: Promise<ApiActorView[]> } | null = null
 
@@ -2917,11 +2975,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     const named = (profile: ProfileOption): Who['profile'] => {
       if (profile === null) return null
       const name = typeof profile === 'string' ? profile : profile.name
-      if (!PROFILE.test(name)) {
-        // A name a board takes, and Vercel's doesn't yet: said as what it is, so nothing reads it as a bad name.
-        if (isProfileName(name)) throw new HttpError(501, 'not_supported', `as: ${name}: Vercel's board takes no profile under another yet: there a profile's name is one part, up to 32 letters, numbers, and hyphens`)
-        throw new HttpError(400, 'invalid_profile', `as: ${name}: profiles start with a letter and use up to 32 letters, numbers, and hyphens`)
-      }
+      if (!isProfileName(name)) throw new HttpError(400, 'invalid_profile', `as: ${name}: ${PROFILE_RULE}`)
       return typeof profile === 'string' || !profile.avatar ? { name } : { name, avatar: profile.avatar }
     }
     if (caller.origin.via?.kind === 'client') {
@@ -3423,7 +3477,7 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     const views = listed.map((actor) => [actor.id, actor] as const)
     // As the API names them, or as board shows them: a deployment by its project's name.
     const shown = new Set(goingBy(views, projectNamesOf(views), by.toLowerCase()))
-    const named = listed.filter((actor) => shown.has(actor.id) || (!by.includes(':') && actor.id.endsWith(`+${by.toLowerCase()}`))).map((actor) => actor.id)
+    const named = [...listed.filter((actor) => shown.has(actor.id) || (!by.includes(':') && actor.id.endsWith(`+${by.toLowerCase()}`))).map((actor) => actor.id), ...underBy(listed, by.toLowerCase())]
     if (named.length === 0) throw new HttpError(400, 'bad_watcher', `--by ${by}: nobody here goes by that yet: name them by their actor ID`)
     return named
   }
@@ -3973,7 +4027,9 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     if (isId(value)) return new Set([value])
     const { list } = namesOf(who)
     const read = list && Date.now() - list.at <= NAMES_FRESH_MS ? list : readNames(who)
-    return new Set(goingBy(await read.views, await namesIn(read), value.toLowerCase()))
+    const views = await read.views
+    const handle = value.toLowerCase()
+    return new Set([...goingBy(views, await namesIn(read), handle), ...underBy([...views.values()], handle)])
   }
 
   /**
@@ -4242,9 +4298,9 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     },
     async actors(caller, { id: only, handle: handles, prefix, after, limit = ACTORS_LIMIT_DEFAULT }, signal) {
       const who = whoOf(caller)
-      // The API lists its actors whole, so a page after the first, a list by a prefix, and the ones named by handle
-      // are cut from the list the call just before read, for a few seconds: a write that settles its handles reads
-      // the API's list once.
+      // The API lists whoever has no profile above them whole, so a page after the first, a list by a prefix, and the
+      // ones named by handle are cut from the list the call just before read, for a few seconds: a write that settles
+      // its handles reads the API's list once.
       const whole = async (): Promise<ApiActorView[]> => {
         const key = JSON.stringify(who)
         const fresh = async () => {
@@ -4267,37 +4323,135 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       // whole list, a request a page of it, for them. An API that doesn't answer by ID gives its list, kept to them.
       const wanted = only ? [...new Set(only)] : null
       const named = wanted && !byHandle && namesById ? await Promise.all(wanted.map((id) => byId(who, id, true))) : null
-      const views =
-        named && !named.includes(null)
-          ? named.filter((view) => view !== undefined && view !== null)
-          : (await whole()).filter((view) => byHandle !== null || !wanted || wanted.includes(view.id))
-      const names = projectNamesOf(views.map((view) => [view.id, view] as const))
-      const listed = views.map((actor) => {
-        const { profile } = actorParts(actor.id)
-        const owner = principalFrom(actor.id)
-        const project = owner?.type === 'project' ? names.get(owner.projectId) : undefined
-        const principal = profile === null ? null : owner
-        const user = platformProfile(profile)
-        // A deployment is its project's, by its name where the list says it.
-        const deployment = profile === null && owner?.type === 'project' ? deploymentNamed(owner, project) : null
-        return {
-          id: actor.id,
-          kind: apiKind(actor.kind),
-          handle: deployment?.handle ?? (principal && user ? importedHandleOf(actor.handle, principal, actor, user.user, project) : actor.handle),
-          name: deployment?.name ?? actor.name ?? actor.handle,
-          avatar: actor.avatar ?? null,
-          ...(principal ? { via: viaFor(principal, actor, project) } : {}),
-          ...(actor.platform ? { platform: actor.platform } : {}),
-          ...(actor.kind === 'external' && actor.person ? { person: actor.person } : {}),
-          // The API names everyone itself: its accounts' names, and its projects' for what they sync.
-          verified: true as const,
+      const everyone = named && !named.includes(null) ? null : await whole()
+      const views = everyone
+        ? everyone.filter((view) => byHandle !== null || !wanted || wanted.includes(view.id))
+        : named!.filter((view) => view !== undefined && view !== null)
+      // A profile under another isn't in that list: one a handle names in full is asked for by the ID it has under
+      // whoever's handle leads its own.
+      if (everyone && byHandle && namesById) {
+        const under = new Set([...byHandle].flatMap((handle) => underBy(everyone, handle)))
+        for (const view of await Promise.all([...under].map((id) => byId(who, id, true)))) if (view) views.push(view)
+      }
+      const show = (views: readonly ApiActorView[]) => {
+        const names = projectNamesOf(views.map((view) => [view.id, view] as const))
+        return views.map((actor) => {
+          const { profile } = actorParts(actor.id)
+          const owner = principalFrom(actor.id)
+          const project = owner?.type === 'project' ? names.get(owner.projectId) : undefined
+          const principal = profile === null ? null : owner
+          const user = platformProfile(profile)
+          // A deployment is its project's, by its name where the list says it.
+          const deployment = profile === null && owner?.type === 'project' ? deploymentNamed(owner, project) : null
+          return {
+            id: actor.id,
+            kind: apiKind(actor.kind),
+            handle: deployment?.handle ?? (principal && user ? importedHandleOf(actor.handle, principal, actor, user.user, project) : actor.handle),
+            name: deployment?.name ?? actor.name ?? actor.handle,
+            avatar: actor.avatar ?? null,
+            ...(principal ? { via: viaFor(principal, actor, project) } : {}),
+            ...(actor.platform ? { platform: actor.platform } : {}),
+            ...(actor.kind === 'external' && actor.person ? { person: actor.person } : {}),
+            // The API names everyone itself: its accounts' names, and its projects' for what they sync.
+            verified: true as const,
+          }
+        })
+      }
+      const cursor = cursorOf({ t: Date.now(), feeds: {} })
+      // A prefix that runs past a profile's handle reaches the profiles under it, which the API pages itself.
+      const reached = everyone && prefix !== undefined && !wanted && !byHandle ? beneath(everyone, prefix.toLowerCase()) : []
+      if (reached.length > 0) {
+        const path = await onBoard(who, '/actors')
+        const [one] = reached
+        // A handle is as it shows here, which a project's or a platform user's isn't always as the API has it.
+        const beside = show(views).some((actor) => actor.handle.toLowerCase().startsWith(prefix!.toLowerCase()))
+        const lost = () => new HttpError(400, 'invalid_cursor', `after: ${after} isn't where a page of actors ended: pass a page's next`)
+        if (one && reached.length === 1 && !beside) {
+          // Under one actor, as nearly always: a page is the API's own, and `next` its cursor.
+          const found: ApiActorView[] = []
+          let from = after
+          try {
+            do {
+              const read = await api<{ actors: ApiActorView[]; cursor: string | null }>(who, 'GET', path, {
+                query: { under: one.under, prefix: one.part || undefined, limit: String(Math.min(UNDER_AT_ONCE, limit - found.length)), cursor: from },
+                ...(signal ? { signal } : {}),
+              })
+              found.push(...read.actors)
+              from = read.cursor ?? undefined
+            } while (from !== undefined && found.length < limit)
+          } catch (error) {
+            // A cursor of another list, or one the API no longer keeps, is no page's `next` here.
+            if (after !== undefined && lostCursor(error)) throw lost()
+            throw error
+          }
+          return { actors: show(found), cursor, next: from ?? null }
         }
-      })
+        // Under several who share a handle, or beside someone whose own handle starts as theirs do: one page in
+        // handle order, from one of the API's pages under each, and the next as one runs out. `next` holds the last
+        // actor shown and where each of them is, so a page reads no more for the profiles there are under them.
+        const place = after === undefined ? null : mergedActorsPlace(after)
+        // The last actor of a page of this list has a handle that starts as the prefix does.
+        if (after !== undefined && !place?.last.handle.startsWith(prefix!.toLowerCase())) throw lost()
+        const past = (actor: { id: string; handle: string }) => place === null || inHandleOrder(actor, place.last) > 0
+        type Shown = ReturnType<typeof show>[number]
+        // Each of them: the profiles of the API's page it is on that are yet to show, the cursor that page was read
+        // with, the one for the page after it, null when it has none, and whether a page before showed some of the
+        // page it reads first.
+        const sources = [...new Map(reached.map((source) => [source.under, source])).values()].map(({ under, part }) => {
+          const at = place?.at[under]
+          return { under, part, heads: [] as Shown[], read: undefined as string | undefined, next: at === 0 ? null : (at as string | undefined), shownPart: place !== null }
+        })
+        const fill = async (source: (typeof sources)[number]) => {
+          while (source.heads.length === 0 && source.next !== null) {
+            const from = source.next
+            // Always a whole page of the API's: the page a `next` reads again is then the one it was answered from.
+            const read = await api<{ actors: ApiActorView[]; cursor: string | null }>(who, 'GET', path, {
+              query: { under: source.under, prefix: source.part || undefined, limit: String(UNDER_AT_ONCE), cursor: from },
+              ...(signal ? { signal } : {}),
+            }).catch((error: unknown) => {
+              if (from !== undefined && lostCursor(error)) throw lost()
+              throw error
+            })
+            source.read = from
+            source.next = read.cursor ?? null
+            // Only the page it was on holds actors a page before showed. The ones after it are taken whole, so a
+            // `next` nobody answered, naming a last actor past them all, reads no further than a real one.
+            source.heads = source.shownPart ? show(read.actors).filter(past) : show(read.actors)
+            source.shownPart = false
+          }
+        }
+        // Whoever's own handle starts with the prefix is in the API's list, which is here whole.
+        const tops = actorsPage(show(views), { prefix, limit: Number.MAX_SAFE_INTEGER }).actors.filter(past)
+        await Promise.all(sources.map(fill))
+        const found: Shown[] = []
+        while (found.length < limit) {
+          const heads = [...sources.flatMap((source) => (source.heads[0] ? [{ actor: source.heads[0], source }] : [])), ...(tops[0] ? [{ actor: tops[0], source: null }] : [])]
+          if (heads.length === 0) break
+          const first = heads.reduce((a, b) => (inHandleOrder(b.actor, a.actor) < 0 ? b : a))
+          found.push(first.actor)
+          if (first.source === null) tops.shift()
+          else {
+            first.source.heads.shift()
+            await fill(first.source)
+          }
+        }
+        const last = found.at(-1)
+        const more = tops.length > 0 || sources.some((source) => source.heads.length > 0)
+        if (!last || !more) return { actors: found, cursor, next: null }
+        const next = mergedActorsCursor({
+          last: { handle: last.handle.toLowerCase(), id: last.id },
+          // The page it's on is read again from its cursor, and from its start with none: a 0 is one with no more.
+          at: Object.fromEntries(sources.flatMap((source): [string, string | 0][] => (source.heads.length === 0 ? [[source.under, 0]] : source.read === undefined ? [] : [[source.under, source.read]]))),
+        })
+        if (next.length > ACTORS_AFTER_MAX) throw notSupported(`paging the profiles under ${sources.length} actors a prefix runs past at once`)
+        return { actors: found, cursor, next }
+      }
+      const listed = show(views)
       // A handle is as it shows here, which a project's or a platform user's isn't always as the API has it.
       const asked = byHandle ? listed.filter((actor) => byHandle.has(actor.handle.toLowerCase()) || (wanted?.includes(actor.id) ?? false)) : listed
-      // The API lists its actors whole: a page of them, by handle, is cut from that list here, until it pages by prefix itself.
+      // The API lists them whole: a page of them, by handle, is cut from that list here.
       const page = actorsPage(asked, { prefix, after, limit, named: wanted !== null || byHandle !== null })
-      return { actors: page.actors, cursor: cursorOf({ t: Date.now(), feeds: {} }), next: page.next }
+      return { actors: page.actors, cursor, next: page.next }
     },
     async channelMessages(caller, query, signal) {
       const who = whoOf(caller)
@@ -4758,11 +4912,13 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
       const by = await byOf(who, query.by)
       const owners = query.owner === undefined ? null : await idsNamed(who, query.owner)
       const assignees = query.for === undefined ? null : await idsNamed(who, query.for)
+      // What's for an agent is for the profiles under it too.
+      const under = assignees && underAny(assignees)
       const labels = query.label ?? []
       // What the API doesn't filter by: a root's author, whoever goes by a handle, and a choice of a label's values.
       const matching = (task: ApiTaskOf) => {
         if (owners && !owners.has(task.owner)) return false
-        if (assignees && !(task.for !== null && assignees.has(task.for))) return false
+        if (assignees && !(task.for !== null && (assignees.has(task.for) || under!(task.for)))) return false
         if (by && !by(task.message.createdBy)) return false
         const wears = task.message.labels
         return labels.every(([key, values]) => wears !== undefined && Object.hasOwn(wears, key) && (values === null || values.includes(wears[key]!)))
