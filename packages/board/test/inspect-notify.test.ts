@@ -205,14 +205,18 @@ describe("the inspector's page, notifying of mentions", () => {
     await reload()
     const mine = (id: string, text: string) => message(id, text, `${ME}+claude`)
     // The first post's answer waits until the feed has brought it. The board wrote the `@julian` typed as `@[id]`.
+    let reach!: () => void
+    const reached = new Promise<void>((resolve) => (reach = resolve))
     let answer!: () => void
     const answered = new Promise<void>((resolve) => (answer = resolve))
-    next.set('POST /messages', [async () => (await answered, Response.json({ message: mine('90', `@[${ME}] first`) }, { status: 201 })), () => Response.json({ message: mine('91', '@julian second') }, { status: 201 })])
+    next.set('POST /messages', [async () => (reach(), await answered, Response.json({ message: mine('90', `@[${ME}] first`) }, { status: 201 })), () => Response.json({ message: mine('91', '@julian second') }, { status: 201 })])
     let second!: () => void
     const later = new Promise<void>((resolve) => (second = resolve))
     await run([], async () => (await later, feed(mine('90', `@[${ME}] first`), mine('91', `@[${ME}] second`), message('92', '@julian from ada'))()))
     const first = page.send({ channel: 'dev', re: null, text: '@julian first', noSync: false, labels: {} })
-    await vi.waitFor(() => expect(page.getState().pending).toHaveLength(1))
+    // The second goes once the board has the first. Two sent at once reach it in either order: each one's ID is a
+    // hash made off the main thread, and the answers here are the board's by the order they're asked for.
+    await reached
     await page.send({ channel: 'dev', re: null, text: '@julian second', noSync: false, labels: {} })
     second()
     await folded('92')
