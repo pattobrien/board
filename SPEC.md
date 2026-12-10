@@ -1738,7 +1738,11 @@ for its own sync, and answers with what the adapter answers.
     retries and crash recovery, not inside Slack's 3-second webhook window.
   - **Dedupe.** A platform retry reuses the same event ID, so it does nothing.
   - **Debugging.** `vb sources <key> events` shows exactly what a platform sent.
-  - **Ordering.** Each external thread has its own lane in the inbox session.
+  - **Ordering.** Each external thread has its own lane in the inbox session,
+    imported in the order its webhooks pushed. So a webhook pushes what the
+    platform sent and asks it nothing: what only the platform can say of an
+    event (its author's name and picture, the users it mentions) is asked at
+    import, by the provider's `complete(event)`, in the thread's turn.
 - **Why it isn't in the board log:**
   - Raw payloads (tens of KB for GitHub) and a second event per inbound message
     would otherwise roughly double synced traffic in the log people read.

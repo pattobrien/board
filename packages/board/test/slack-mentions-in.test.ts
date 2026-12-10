@@ -13,7 +13,10 @@ const USERS: Record<string, object> = {
   U_GRACE: { id: 'U_GRACE', name: 'grace', real_name: 'Grace Hopper', profile: { display_name: 'Grace Hopper', real_name: 'Grace Hopper', image_72: 'https://avatars.test/grace.png' } },
 }
 
-/** The real Slack adapter, with Slack's Web API answering from here, and what a signed webhook of `event` brings the board. */
+/**
+ * The real Slack adapter, with Slack's Web API answering from here, and what a signed webhook of
+ * `event` brings the board: what the webhook queued, completed as the board completes it when it imports.
+ */
 async function received(event: Record<string, unknown>): Promise<ReceivedEvent[]> {
   const config = { botToken: 'xoxb-test', botUserId: 'U_BOT', signingSecret: 'test-secret' }
   vi.spyOn(Object.getPrototypeOf(createSlackAdapter(config).webClient), 'apiCall').mockImplementation(async (method: unknown, options: unknown) => {
@@ -36,7 +39,7 @@ async function received(event: Record<string, unknown>): Promise<ReceivedEvent[]
   const events: ReceivedEvent[] = []
   const response = await provider.receive('slack', request, async (event) => void events.push(event))
   expect(response.status).toBe(200)
-  return events
+  return Promise.all(events.map(async (queued) => ({ ...queued, event: await provider.complete(queued.event) })))
 }
 
 const GRACE = { id: 'slack:user:U_GRACE', handle: 'Grace Hopper', name: 'Grace Hopper', avatar: 'https://avatars.test/grace.png', isBot: false }

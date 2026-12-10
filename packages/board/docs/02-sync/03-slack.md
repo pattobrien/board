@@ -87,6 +87,10 @@ most once a minute, while the other channels sync.
 
 - **Messages, replies, edits, deletes, and reactions,** both ways. Slack's mrkdwn
   arrives as markdown, and the board's markdown posts back as Slack formatting.
+- **In Slack's order.** A thread's messages land in the order Slack sent them.
+  The board queues each event as it arrives and asks Slack who is in it
+  afterwards, so a message Slack is slow to describe isn't overtaken by a
+  quick reply.
 - **Who wrote it.** A person's message comes in under their Slack name, handle,
   and picture. An app that posts with no user of its own, as it answers a slash
   command or through an incoming webhook, is named as its message names it, then

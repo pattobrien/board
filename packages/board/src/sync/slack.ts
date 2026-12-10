@@ -6,7 +6,7 @@ import { envelope, eventSchema } from './events.ts'
 import { opensBlock, UnreadableError, type ResolvedTarget, type ProviderPost, type ProviderDelivery, type ProviderFile, type ProviderSender, type SyncContext, type ReceivedEvent, type FetchedLink, type PersonOf } from './provider.ts'
 import type { SourceJoin, SourceMessage, SourceRead } from '../api/routes.ts'
 import { stringifyMarkdown } from 'chat'
-import { LINKS_PER_MESSAGE_MAX, MENTIONED_PER_MESSAGE_MAX, type ExternalLink, type ExternalSnapshot } from '../contract/external.ts'
+import { LINKS_PER_MESSAGE_MAX, MENTIONED_PER_MESSAGE_MAX, type ExternalAuthor, type ExternalLink, type ExternalSnapshot } from '../contract/external.ts'
 import { extractMentions } from '../contract/mentions.ts'
 import { MESSAGE_TEXT_MAX } from '../contract/schemas.ts'
 import { createSlackAdapter } from '@chat-adapter/slack'
@@ -80,8 +80,12 @@ type SlackInternals = Omit<Adapter, 'decodeThreadId'> & {
   resolveMessageMentions?(message: { markdown: string }, threadId: string): Promise<{ markdown: string }>
   /** What the adapter writes in place of each user and channel a message it reads mentions: a user's is their ID here, see `literalMentions`. */
   lookupMentionNames?(users: Set<string>, channels: Set<string>): Promise<{ users: Map<string, string>; channels: Map<string, string> }>
-  /** A Slack user as the adapter knows them, which it asks Slack for once and keeps: how it names a message's author too. */
+  /** A Slack user as the adapter knows them, which it asks Slack for and keeps: how it names a message's author as it reads one. */
   lookupUser?(user: string): Promise<{ displayName?: string; realName?: string; isBot?: boolean } | null>
+  /** A channel's name, which the adapter asks Slack for and keeps: what it writes for one a message mentions by ID alone. */
+  lookupChannel?(channel: string): Promise<string>
+  /** What Slack unfurled of a message's links, which the adapter waits up to two seconds for as it reads one. */
+  enrichLinks?(links: unknown[], channel?: string, message?: string): Promise<unknown[]>
 }
 
 /**
@@ -97,6 +101,8 @@ const SLACK_MENTION = /<@([A-Z0-9_]+)(?:\|[^<>]*)?>/g
  * (`B…`, the author of an app's messages) isn't one, and Slack shows `<@B0456>` as it's written.
  */
 const SLACK_USER_ID = /^[UW][A-Z0-9_]+$/
+/** A Slack app's bot ID (`B…`), which names the author of a message an app posts with no user of its own. */
+const SLACK_BOT_ID = /^B[A-Z0-9_]+$/
 /**
  * A Slack user as Slack mentions them, from their ID alone. Only a user's ID: anything else between
  * `<@` and `>` could close the mention and open Slack's own markup (`<!channel>`), and a bot's ID
@@ -108,6 +114,14 @@ function slackMention(id: string): string | null {
 }
 /** What the adapter read of a Slack message, each user it mentions as board writes a mention: `@[slack:user:U0456]`. */
 const mentionsById = (text: string): string => text.replace(MENTIONED, '@[slack:user:$1]')
+/**
+ * How a channel a Slack message mentions by ID alone (`<#C0123>`) stands in what a webhook made of
+ * it, until the import asks Slack its name: its ID between two more private use characters.
+ */
+const CHANNEL_MENTIONED = /\uF8F2([A-Z0-9_]+)\uF8F3/g
+const channelMentionedAs = (channel: string) => `\uF8F2${channel}\uF8F3`
+/** How long what Slack said of a user is kept, as the adapter keeps its own record of one: 8 days. */
+const USER_FRESH_MS = 8 * 24 * 60 * 60 * 1000
 
 /** Each `@` the adapter reads as a mention: one that opens a word, and isn't Slack's own `<@U0456>` or inside a word, as an email's is. */
 const BARE_MENTION = /(?<![<A-Za-z0-9_])@(?=[A-Za-z0-9_])/g
@@ -132,6 +146,29 @@ function withoutBareMentions<M>(message: M): { given: M; back: (text: string) =>
   if (text === null || stand === null) return asIs
   const hidden = text.replace(BARE_MENTION, stand)
   return { given: (field ? { ...fields, [field]: hidden } : hidden) as M, back: (made) => made.replaceAll(stand, '@') }
+}
+
+const receivers = new WeakMap<object, Set<() => boolean>>()
+/**
+ * Has the adapter ask Slack nothing while it reads a webhook's event, for each provider it serves
+ * (`receiving` says when one of theirs is being handled). A thread's events import in the order
+ * their webhooks queued them, and the adapter reads an event before board sees it: who wrote it
+ * and the name of a channel it mentions are each a call to Slack, and a link Slack hasn't unfurled
+ * is a two-second wait. A message that took any of them would queue behind a quick reply sent
+ * after it. So while a webhook is handled a user is their ID, a channel is a mark `complete`
+ * reads back, and links are as the event has them: board reads a message's links from the event
+ * itself. Anywhere else the adapter asks as it always did.
+ */
+function askNothingWhileReceiving(adapter: SlackInternals, receiving: () => boolean): void {
+  const known = receivers.get(adapter)
+  if (known) return void known.add(receiving)
+  const all = new Set([receiving])
+  receivers.set(adapter, all)
+  const now = () => [...all].some((handling) => handling())
+  const { lookupUser, lookupChannel, enrichLinks } = adapter
+  if (lookupUser) adapter.lookupUser = async (user) => (now() ? null : lookupUser.call(adapter, user))
+  if (lookupChannel) adapter.lookupChannel = async (channel) => (now() ? channelMentionedAs(channel) : lookupChannel.call(adapter, channel))
+  if (enrichLinks) adapter.enrichLinks = async (links, channel, message) => (now() ? links : enrichLinks.call(adapter, links, channel, message))
 }
 
 const literal = new WeakSet<object>()
@@ -609,20 +646,27 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
       return { channel: parsed[1]!, thread: parsed[2] ?? null }
     }
 
-    // Slack's events carry user IDs only; their pictures come from users.info, once each.
-    const avatars = new Map<string, Promise<string | null>>()
-    function avatarOf(user: string): Promise<string | null> {
-      let promise = avatars.get(user)
-      if (!promise) {
-        promise = client()
-          .then(async (web) => {
-            const profile = (await web?.users?.info({ user }))?.user?.profile
-            return profile?.image_72 ?? profile?.image_48 ?? null
-          })
-          .catch(() => null)
-        avatars.set(user, promise)
-      }
-      return promise
+    // Slack's events carry user IDs only: a user's names and picture come from one users.info, kept as the adapter keeps a user.
+    type KnownUser = { handle: string; name: string; avatar: string | null; isBot: boolean }
+    const users = new Map<string, { at: number; known: Promise<KnownUser | null> }>()
+    function userOf(user: string): Promise<KnownUser | null> {
+      const kept = users.get(user)
+      if (kept && Date.now() - kept.at < USER_FRESH_MS) return kept.known
+      const known = client()
+        .then(async (web): Promise<KnownUser | null> => {
+          const found = (await web?.users?.info({ user }))?.user
+          if (!found) return null
+          const handle = found.profile?.display_name || found.profile?.real_name || found.real_name || found.name || user
+          return { handle, name: found.real_name || found.profile?.real_name || handle, avatar: found.profile?.image_72 ?? found.profile?.image_48 ?? null, isBot: found.is_bot === true }
+        })
+        .catch(() => null)
+      const asked = { at: Date.now(), known }
+      users.set(user, asked)
+      // What Slack couldn't say isn't kept: the user's next event asks again.
+      void known.then((said) => {
+        if (!said && users.get(user) === asked) users.delete(user)
+      })
+      return known
     }
 
     // An app that posts with no user of its own, as it answers a slash command or through an incoming webhook, is
@@ -644,6 +688,35 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
       return event && !event.user && event.bot_id ? (event as SlackMessage & { bot_id: string }) : null
     }
     const pictureOf = (icons: SlackBot['icons']) => icons?.image_72 ?? icons?.image_48 ?? null
+    /**
+     * A user as an event names them, with what it left for Slack to say: a name where their ID
+     * stands for one, a picture where they have none. What a message says of whoever wrote it (an
+     * app's username, its icon) stays. A user is described by `users.info`, and an app that
+     * posts with no user, known by its bot ID, by `bots.info`. One Slack won't describe stays as they were.
+     */
+    async function described(user: ExternalAuthor): Promise<ExternalAuthor> {
+      const id = user.id.startsWith('slack:user:') ? user.id.slice('slack:user:'.length) : null
+      if (id === null) return user
+      const unnamed = user.handle === id
+      if (!unnamed && user.avatar !== null) return user
+      if (SLACK_USER_ID.test(id)) {
+        const known = await userOf(id)
+        if (!known) return user
+        return { ...user, ...(unnamed ? { handle: known.handle, name: known.name } : {}), avatar: user.avatar ?? known.avatar, isBot: user.isBot || known.isBot }
+      }
+      if (!SLACK_BOT_ID.test(id)) return user
+      const bot = await botOf(id)
+      if (!bot) return user
+      return { ...user, ...(unnamed && bot.name ? { handle: bot.name, name: bot.name } : {}), avatar: user.avatar ?? pictureOf(bot.icons) }
+    }
+    /** Text with the name of each channel a webhook marked by its ID, as the adapter would have written it. */
+    async function channelsNamed(text: string): Promise<string> {
+      const ids = [...new Set([...text.matchAll(CHANNEL_MENTIONED)].map((found) => found[1]!))]
+      if (ids.length === 0) return text
+      const adapter = options.adapter as SlackInternals
+      const names = new Map(await Promise.all(ids.map(async (id) => [id, adapter.lookupChannel ? await adapter.lookupChannel(id).catch(() => id) : id] as const)))
+      return text.replace(CHANNEL_MENTIONED, (_, id: string) => names.get(id) ?? id)
+    }
 
     // Slack's own mrkdwn → markdown, the way Chat SDK reads every Slack message.
     const converter = (options.adapter as { formatConverter?: { toAst(text: string): Parameters<typeof stringifyMarkdown>[0] } }).formatConverter
@@ -743,17 +816,18 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
         const shared = Array.isArray(raw?.attachments) ? raw.attachments.filter((att) => att.is_share) : []
         return shared.length ? forwardText(slackLinks('', '', shared, mrkdwn)) : text
       },
-      // Who the text mentions, as each would be named had they written: the adapter's own record of them.
+      // Who the text mentions, each by their ID: `complete` says who they are, as it says of who wrote.
       async mentioned(text) {
         const users = [...new Set(extractMentions(text).flatMap((token) => (token.kind === 'actor' && token.actor.startsWith('slack:user:') ? [token.actor.slice('slack:user:'.length)] : [])))]
-        return Promise.all(
-          users.slice(0, MENTIONED_PER_MESSAGE_MAX).map(async (user) => {
-            const adapter = options.adapter as SlackInternals
-            const [known, avatar] = await Promise.all([adapter.lookupUser ? adapter.lookupUser(user).catch(() => null) : null, avatarOf(user)])
-            const handle = known?.displayName || user
-            return { id: `slack:user:${user}`, handle, name: known?.realName || handle, avatar, isBot: known?.isBot === true }
-          }),
-        )
+        return users.slice(0, MENTIONED_PER_MESSAGE_MAX).map((user) => ({ id: `slack:user:${user}`, handle: user, name: user, avatar: null, isBot: false }))
+      },
+      // What a webhook left for the import to ask Slack: who its author and the users it mentions
+      // are, and the name of a channel its text mentions by ID alone.
+      async complete(event) {
+        if (!('author' in event)) return event
+        if (event.kind !== 'message' && event.kind !== 'edited') return { ...event, author: await described(event.author) }
+        const [author, mentioned, text] = await Promise.all([described(event.author), Promise.all((event.mentioned ?? []).map(described)), channelsNamed(event.text)])
+        return { ...event, author, text, ...(mentioned.length ? { mentioned } : {}) }
       },
       links(key, message) {
         const raw = message.raw as { text?: unknown; attachments?: SlackAttachment[]; team?: unknown } | null
@@ -958,17 +1032,17 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
         }]
       },
       // The adapter calls an app that posts with no user "unknown" unless the message sets a username. What the
-      // message says of the app goes first, then Slack's record of the bot, then its ID, as for a user Slack won't describe.
+      // message says of the app goes first, then its ID: `complete` puts Slack's record of the bot where the ID stands.
       async author(author, raw) {
         const event = fromBot(raw)
         if (!event) return null
-        const name = event.username || event.bot_profile?.name || (await botOf(event.bot_id))?.name || event.bot_id
+        const name = event.username || event.bot_profile?.name || event.bot_id
         return { id: `slack:user:${author.userId}`, handle: name, name, avatar: null, isBot: true }
       },
+      // The picture a bot's message gives it. Anyone else's is `complete`'s to ask Slack for.
       async avatar(message: ChatMessage) {
         const event = fromBot(message.raw)
-        if (!event) return message.author.userId ? avatarOf(message.author.userId) : null
-        return pictureOf(event.icons) ?? pictureOf(event.bot_profile?.icons) ?? pictureOf((await botOf(event.bot_id))?.icons)
+        return event ? (pictureOf(event.icons) ?? pictureOf(event.bot_profile?.icons)) : null
       },
       groupThread: (thread) => thread,
       // A Slack thread is named by its root message's ts.
@@ -983,6 +1057,7 @@ export class SlackProvider extends ChatSyncProvider<SlackEvent> {
     this.web = client
     // The adapter leaves a message's mentions to board, going out and coming in: a webhook reaches it without `ready()`.
     literalMentions(options.adapter as SlackInternals)
+    askNothingWhileReceiving(options.adapter as SlackInternals, () => this.receivingWebhook())
   }
 
   /**

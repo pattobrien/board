@@ -141,7 +141,7 @@ describe('the CLI on a board that runs a sync', () => {
     })
     const read = await on(['read', 'https://acme.slack.com/archives/C1/p1727000000123456'])
     expect(read).toMatchObject({ code: 0, stderr: '' })
-    expect(read.stdout).toContain(`#${root}  U_ADA`)
+    expect(read.stdout).toContain(`#${root}  Ada Lovelace`)
     expect(read.stdout).toContain('checkout is down')
     expect(await on(['sync', root])).toEqual({
       code: 0,

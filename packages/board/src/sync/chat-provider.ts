@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 import type { Adapter, Author as ChatAuthor, Chat, FileUpload, Message as ChatMessage, ReactionEvent, StateAdapter } from 'chat'
 import type { Actor } from '../contract/folds.ts'
-import { LINKS_PER_MESSAGE_MAX, type ExternalAuthor, type ExternalFile, type ExternalLink } from '../contract/external.ts'
+import { LINKS_PER_MESSAGE_MAX, type ExternalAuthor, type ExternalEvent, type ExternalFile, type ExternalLink } from '../contract/external.ts'
 import { SyncProvider, ResolvedTarget, type Receive, type ReceivedEvent, type ProviderOptions, type ProviderPost, type ProviderFile, type ProviderDelivery, type FileDelivery, type FetchedLink } from './provider.ts'
 import type { ProviderEvent, SyncRoot } from './events.ts'
 import type { SyncFn } from './fn.ts'
@@ -28,10 +28,16 @@ export type ChatTransport = Omit<ProviderOptions, 'uploadsFiles'> & {
   mention?(actor: Actor): string | null
   /** As `SyncProvider.mentionById`: a user's mention from their ID alone, where the platform takes one. */
   mentionById?(id: string): string | null
-  /** The platform's users a message's text mentions as `@[<their id>]`, which `markdown` wrote there. */
+  /**
+   * The platform's users a message's text mentions as `@[<their id>]`, which `markdown` wrote there.
+   * It runs while the webhook waits, as `author` and `avatar` do: what it would have to ask the
+   * platform is `complete`'s to fill in.
+   */
   mentioned?(text: string): Promise<ExternalAuthor[]>
   /** Who wrote a message or reacted, where the platform knows them better than the adapter's record does. Nothing keeps the adapter's. */
   author?(author: ChatAuthor, raw: unknown): ExternalAuthor | null | Promise<ExternalAuthor | null>
+  /** As `SyncProvider.complete`: an event with what only the platform can say of it, asked when it's imported. */
+  complete?(event: ExternalEvent): Promise<ExternalEvent>
   /** A channel's name as its native ID. Without it, a name is the ID. */
   resolveChannel?(key: string): Promise<string>
   /**
@@ -89,7 +95,8 @@ export abstract class ChatSyncProvider<E extends ProviderEvent = ProviderEvent> 
   protected readonly transport: ChatTransport
   private readonly chat: Chat
   private readonly state: StateAdapter
-  private readonly receiving = new AsyncLocalStorage<Receiving>()
+  /** The webhook being handled, or null from where its event is handed to the board: a board that imports in the same request does so out of it. */
+  private readonly receiving = new AsyncLocalStorage<Receiving | null>()
   private initialized: Promise<void> | undefined
 
   constructor(transport: ChatTransport, sync: SyncFn<E>) {
@@ -201,7 +208,8 @@ export abstract class ChatSyncProvider<E extends ProviderEvent = ProviderEvent> 
     const context = this.receiving.getStore()
     if (!context) throw new Error('Chat SDK emitted an event outside a verified request')
     try {
-      await context.emit(await this.normalize(context.key, input))
+      const received = await this.normalize(context.key, input)
+      await this.receiving.run(null, () => context.emit(received))
     } catch (error) {
       // Kept here too: an adapter may catch what its handlers throw (Telegram's does) and answer 200.
       context.failures.push(error)
@@ -209,9 +217,18 @@ export abstract class ChatSyncProvider<E extends ProviderEvent = ProviderEvent> 
     }
   }
 
+  /** Whether a webhook is being handled now: what runs then may ask the platform nothing, see `SyncProvider.complete`. */
+  protected receivingWebhook(): boolean {
+    return !!this.receiving.getStore()
+  }
+
   /** The body of the webhook being handled, as the platform sent it: the same on a redelivery. */
   protected delivery(): string | null {
     return this.receiving.getStore()?.body ?? null
+  }
+
+  override async complete(event: ExternalEvent): Promise<ExternalEvent> {
+    return (await this.transport.complete?.(event)) ?? event
   }
 
   override async receive(key: string, request: Request, emit: Receive): Promise<Response> {
@@ -255,8 +272,9 @@ export abstract class ChatSyncProvider<E extends ProviderEvent = ProviderEvent> 
     const failed = results.find((result) => result.status === 'rejected')
     if (failed) throw failed.reason
     if (response.ok && (this.transport.intercept || this.transport.missed)) {
-      for (const input of this.transport.missed?.(request.headers, body) ?? []) await emit(await this.normalize(key, input))
-      for (const received of this.transport.intercept?.(key, request.headers, body) ?? []) await emit(received)
+      const handOver = (received: ReceivedEvent) => this.receiving.run(null, () => emit(received))
+      for (const input of this.transport.missed?.(request.headers, body) ?? []) await handOver(await this.normalize(key, input))
+      for (const received of this.transport.intercept?.(key, request.headers, body) ?? []) await handOver(received)
     }
     return response
   }

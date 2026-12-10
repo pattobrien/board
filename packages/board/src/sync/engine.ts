@@ -3,7 +3,7 @@ import type { BoardClient } from '../client/client.ts'
 import { derivedId } from '../client/ids.ts'
 import type { Actor, ExternalCopy } from '../contract/folds.ts'
 import { ExternalAuthor, externalMessageKey, isThreadTarget, PREVIEW_REMOVED } from '../contract/external.ts'
-import type { ExternalEvent, ExternalFile, ExternalLink, ExternalSnapshot, Origin } from '../contract/external.ts'
+import { ExternalEvent, type ExternalFile, type ExternalLink, type ExternalSnapshot, type Origin } from '../contract/external.ts'
 import { fileSize, importedFileName, typeOf } from '../contract/files.ts'
 import { ATTACHMENT_BYTES_MAX, ATTACHMENTS_PER_MESSAGE_MAX, IMPORT_BYTES_MAX, MESSAGE_TEXT_MAX, toStorable, type Attachment } from '../contract/schemas.ts'
 import type { BoardEventView, LeasedSourceEvent, LinkView, MessageView, SyncThreadView } from '../api/routes.ts'
@@ -627,11 +627,17 @@ export function createSyncEngine(entries: Record<string, SyncProvider>) {
   /** One platform event from the inbox, through its entry's sync function. `id` is its ID there, which its writes derive theirs from. */
   async function inbound(key: string, received: InboxDelivery, meta: { id: string; attempt: number }) {
     const platform = platformOf(key)
+    // Who its users are is asked of the platform here, in the thread's turn, not while its webhook
+    // waited: beside the board's own first read, so it costs the import no more time than that.
+    const [completed, found] = await Promise.all([platform.complete(received.event), find({ thread: received.event.thread })])
+    // What a provider completes is the board's to check, as what it received was. It stays in its thread, which is what was read.
+    const said = ExternalEvent.parse(storableJson(completed))
+    if (said.thread !== received.event.thread) throw new Error(`${platform.platform} completed an event into another thread`)
     // Its author is the key's user, whatever the provider named them, events queued before included.
-    const keyed = keyedEvent(key, platform.platform, received.event)
+    const keyed = keyedEvent(key, platform.platform, said)
     const item = { ...received, event: ('author' in keyed ? { ...keyed, author: await withPerson(key, keyed.author) } : keyed) as ExternalEvent }
     const { event, raw } = item
-    const linked = (await find({ thread: event.thread })).thread ?? undefined
+    const linked = found.thread ?? undefined
     if (event.kind === 'message') {
       const copied = (await find({ thread: event.subthread ?? event.thread, message: event.message })).message
       if (copied !== null) {

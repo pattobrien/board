@@ -147,6 +147,14 @@ export abstract class SyncProvider<E extends ProviderEvent = ProviderEvent> {
   mentionById(_id: string): string | null { return null }
   async fetchRoot(_thread: string): Promise<SyncRoot | null> { return null }
   /**
+   * An event with what only the platform can say of it: who its author and the users it mentions
+   * are, by name and picture. The board asks when it imports the event, in its thread's turn, and
+   * never while the webhook that brought it waits. A webhook queues what the platform sent and
+   * asks it nothing, so a thread's events queue in the order they came, however long the platform
+   * takes over one of them. Without it, an event is what its webhook made of it.
+   */
+  async complete(event: ExternalEvent): Promise<ExternalEvent> { return event }
+  /**
    * A file's bytes, for the board to keep: fetched from the platform, or made from `raw`, the
    * event that named the file as the inbox kept it, where the event itself is the file. Null for
    * one the platform can't hand over.
