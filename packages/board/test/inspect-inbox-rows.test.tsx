@@ -62,7 +62,7 @@ describe("a row of the inspector's inbox", () => {
     const state: State = { ...initialState, me, inbox: { ...initialState.inbox, reader: me.actor } }
     /** A row as it reads, a part to a line: who, what was said, why and where, and how many are unread. */
     const row = (of: InboxItemView) => {
-      const html = renderToStaticMarkup(<InboxRow item={of} state={state} names={{}} now={NOW} open={false} />)
+      const html = renderToStaticMarkup(<InboxRow item={of} state={state} names={{}} now={NOW} open={false} unread={() => {}} />)
       const part = (name: string) => (html.match(new RegExp(`<span class="${name}"[^>]*>(.*?)</span>`))?.[1] ?? '').replace(/<svg.*?<\/svg>|<[^>]+>/g, '')
       return { who: part('who'), said: part('inbox-said'), where: part('inbox-where'), unread: html.match(/class="count"[^>]*>([^<]+)/)?.[1] ?? null, lit: html.includes('inbox-item unread') }
     }

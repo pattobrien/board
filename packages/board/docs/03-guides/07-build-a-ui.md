@@ -245,8 +245,8 @@ async function followInbox(after: string, each: (event: InboxEventView) => void,
   for await (const event of team.inbox.events({ after }, { signal })) each(event)
 }
 
-/** Reads an item up to a message, all of it by its thread's root, or with `unread` makes it unread from that message on. */
-const markItem = (id: string, unread: boolean) => team.inbox.mark(id, { unread })
+/** Reads an item up to a message, all of it by its thread's root, or with `unread` makes it unread from that message on. `on` is the handle whose inbox it's in. */
+const markItem = (id: string, unread: boolean, on = team) => on.inbox.mark(id, { unread })
 
 /** Hides an item until a time, or until something arrives in it. `null` ends a snooze. */
 const snoozeItem = (id: string, until: Date | null) => team.inbox.snooze(id, until)
@@ -254,8 +254,8 @@ const snoozeItem = (id: string, until: Date | null) => team.inbox.snooze(id, unt
 /** Puts a thread in your inbox by its root, or a reply by itself. Adding follows nothing. */
 const addItem = (id: string) => team.inbox.add(id)
 
-/** Takes an item out. Its thread stays followed, so what arrives next brings it back. */
-const removeItem = (id: string) => team.inbox.remove(id)
+/** Takes an item out of the inbox of `on`. Its thread stays followed, so what arrives next brings it back. */
+const removeItem = (id: string, on = team) => on.inbox.remove(id)
 
 /** A channel (`dev`, or `www/` for it and every channel under it), or a thread by any message in it. */
 export type Followed = { channel: string } | { thread: string }

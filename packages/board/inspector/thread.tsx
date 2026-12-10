@@ -15,8 +15,8 @@ import { cadence, firstLine, until } from './words.ts'
 
 /**
  * A thread: beside a view, where opening it reads it, or with `one`, the item the inbox is at,
- * which is read when its reader says. `one` is why the item is there and how much is new, and
- * where that starts: the item's `unreadFrom`.
+ * which the inbox reads as it's opened. `one` is why the item is there and how much was new, and
+ * where that starts: the item's `unreadFrom`, as its reader came to it.
  */
 export function ThreadPane(props: { id: string; target: Where['target']; state: State; viewer: Viewer; now: number; known: KnownLabels; one?: { why: string; newFrom: string | null } }) {
   const { id, state, viewer } = props
@@ -53,7 +53,7 @@ export function ThreadPane(props: { id: string; target: Where['target']; state: 
     document.addEventListener('visibilitychange', read)
     return () => document.removeEventListener('visibilitychange', read)
   }, [id, unread, props.one !== undefined])
-  // The inbox's item is unread until its reader says, so its line is where the board says now.
+  // The inbox reads its own item, and says where its line is: where what was new started as its reader came to it.
   const newFrom = props.one ? props.one.newFrom : newFromFor(place, reader)
   // Where the thread's copies are, on the platforms it syncs with.
   const [synced, setSynced] = useState<SyncedView['targets']>([])

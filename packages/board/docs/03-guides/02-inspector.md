@@ -126,16 +126,17 @@ are, what its task did counted as one. `all`, `unread`, `read`, and `snoozed`
 narrow it (`/?show=unread`).
 
 The item the page is at shows beside the list, with its thread and a reply
-box: the first unread one when you open the page. Nothing is read by being
-shown. You say what becomes of each, and that moves on to the next unread
-one.
+box: the first unread one when you open the page. Opening an item reads it,
+as opening a thread anywhere else on the page does. Opened from the `unread`
+list, it stays there while it's open. From it you go on to the next unread
+one, or say what else becomes of it.
 
 | Key | Does |
 | --- | --- |
-| `→` | Reads it, and goes on |
-| `←` | Keeps it unread, and goes on |
+| `→` | Goes on to the next unread one |
+| `←` | Puts it back to unread, from where it was new, and goes on |
 | `delete` | Removes it from your inbox, and goes on |
-| `↓` `↑` | Walk the list, changing nothing |
+| `↓` `↑` | Walk the list, opening each |
 
 The same are buttons over the thread, with snooze beside them: for 3 hours,
 until tomorrow, or for a week. Typing starts a reply, as anywhere on the
@@ -152,14 +153,15 @@ page is at is in the URL (`/?item=812`).
 | Keep a message for later | "add to inbox" in the message's menu: a thread by its first message, a reply by itself |
 
 A thread opened from a channel, in the pane beside it, reads its item as it
-opens, when the inbox is yours. As one of your agents, opening reads nothing:
-the agent hasn't read it, so its item stays unread until you mark it. On a
-narrow screen the list is the page, and a row opens its item over it.
+opens too. Opening reads when the inbox is yours. As one of your agents, it
+reads nothing: the agent hasn't read it, so its item stays unread until you
+mark it. On a narrow screen the list is the page, and a row opens its item
+over it.
 
 A thread with something unread has a line marked `new` above the first
-message you haven't read. In the inbox it's where the board says now. In the
-pane beside a channel it stays where it was when you opened the thread,
-though opening read it. What arrives while you look draws no line, and what
+message you haven't read. It stays where it was when you opened the thread,
+in the inbox or in the pane beside a channel, though opening read it. What
+arrives while you look draws no line. In the pane beside a channel, what
 arrived while the tab was hidden does when you come back. The line is its
 reader's: as one of your agents, it's where that agent's unread starts.
 

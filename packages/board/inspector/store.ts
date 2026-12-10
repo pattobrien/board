@@ -1089,11 +1089,13 @@ export const itemUnread = (item: Pick<InboxItemView, 'unread' | 'unreadTask'>) =
 export const itemNews = (item: Pick<InboxItemView, 'unread' | 'unreadTask'>): string[] => [...(item.unreadTask ? [item.unreadTask] : []), ...(item.unread > 0 ? [`${item.unread} new`] : [])]
 
 /** One of the inbox's lists as the board orders it: the item something last arrived in first. */
-export function inboxRows(state: State, list: InboxList, now: number): InboxItemView[] {
+export function inboxRows(state: State, list: InboxList, now: number, open: Pick<InboxItemView, 'thread' | 'message'> | null = null): InboxItemView[] {
   const { reader, items } = state.inbox
+  // Opening an item reads it. Opened from the unread ones, it stays among them while it's open: `open` is that item.
+  const stays = (item: InboxItemView) => open !== null && list === 'unread' && item.thread === open.thread && item.message === open.message
   return Object.values(items)
     .filter((item) => item.reader === reader && snoozedAt(item, now) === (list === 'snoozed'))
-    .filter((item) => (list === 'unread' ? itemUnread(item) : list === 'read' ? !itemUnread(item) : true))
+    .filter((item) => (list === 'unread' ? itemUnread(item) || stays(item) : list === 'read' ? !itemUnread(item) : true))
     .sort(byArrival)
 }
 
@@ -1106,6 +1108,22 @@ export function itemNamed(state: State, id: string): InboxItemView | undefined {
   if (reader === null) return undefined
   const own = Object.values(items).find((item) => item.reader === reader && item.message === id)
   return own ?? items[itemKey({ reader, thread: state.messages[id]?.re ?? id, message: null })]
+}
+
+/**
+ * The message to mark a thread's item unread from, for it to be unread from `from` on: `from`
+ * itself, unless that reply is in the inbox by itself too. An ID names a reply's own item before
+ * its thread's, so the thread's is then marked from the nearest message before `from` that names
+ * it: one with no item of its own, the root at the furthest. What others wrote between the two is
+ * unread again with it.
+ */
+export function unreadAnchor(state: State, item: Pick<InboxItemView, 'reader' | 'thread' | 'message'>, from: string): string {
+  if (item.message !== null) return from
+  const own = new Set(Object.values(state.inbox.items).flatMap((other) => (other.reader === item.reader && other.thread === item.thread && other.message !== null ? [other.message] : [])))
+  if (!own.has(from)) return from
+  const before = (thread(state, item.thread)?.replies ?? []).map((reply) => reply.id)
+  const earlier = before.slice(0, Math.max(before.indexOf(from), 0)).findLast((id) => !own.has(id))
+  return earlier ?? item.thread
 }
 
 /**
