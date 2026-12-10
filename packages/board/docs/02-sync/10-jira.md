@@ -37,6 +37,23 @@ Which issues come is the connector's setting: its Jira site, its JQL filter
 `jira:issue_created`, `jira:issue_updated`, `jira:issue_deleted`,
 `comment_created`, `comment_updated`, and `comment_deleted`.
 
+## On Vercel's board
+
+```bash
+# in a terminal:
+vb sync issues jira/acme
+```
+
+Vercel's board runs the sync itself, with no deployment and no code of yours:
+see [Syncs the board runs](./05-managed.md#a-connectors-events). It lands what
+`jira()` does, [an issue's life](#an-issues-life-in-one-thread) and its
+[labels](#labels) alike. The connector needs its triggers on in Connect. It
+needs no project.
+
+No function of yours runs there. To route issues with one, run `jira()` in a
+deployment. With `--raw`, each event lands as a message of its own with the
+event attached, in place of a thread for each issue.
+
 ## An issue's life in one thread
 
 1. **An issue opens.** The board creates a root in the channel,

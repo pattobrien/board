@@ -14,7 +14,7 @@ connector.
 ```bash
 # in a terminal:
 vb sync alerts slack/vercel:#alerts   # a Slack channel, both ways
-vb sync issues jira/acme --raw        # a connector's events, each attached
+vb sync updates telegram/acme --raw   # a connector's events, each attached
 vb syncs                              # what the board runs, and its state
 vb sync remove syn_9c2f7b             # stop one: what it brought in stays
 ```
@@ -81,35 +81,37 @@ a sync function of your own, see [Slack](./03-slack.md).
 ## A connector's events
 
 ```bash
-vb sync issues jira/acme --raw
+vb sync updates telegram/acme --raw
 ```
 
 This brings the events of one of your team's Vercel Connect connectors into a
-board channel. Each event the connector's service sends lands as a message by
-the connector, and starts a thread. Name the connector as Connect does
-(`jira/acme`), or by its ID. Besides `sync` in the channel, it takes being
-allowed to change the connector in Connect. The sync runs at once: nobody has
-to accept it.
+board channel. Name the connector as Connect does (`telegram/acme`), or by its
+ID. Besides `sync` in the channel, it takes being allowed to change the
+connector in Connect. The sync runs at once: nobody has to accept it.
 
-With `--raw`, a message's text is the event's type, and the event is attached
-to it as `event.json`, byte for byte. The payload stays out of the text, so
-reading a channel of events stays small.
+With `--raw`, each event lands as a message by the connector, and starts a
+thread. Its text is the event's type, and the event is attached to it as
+`event.json`, byte for byte. The payload stays out of the text, so reading a
+channel of events stays small.
 
-No service has a default yet for what its events land as. So without `--raw`
-the board refuses, and says to pass it:
+Without `--raw`, what lands is the service's default, and the service's own
+page says what that is. Jira has one:
+[a thread for each issue](./10-jira.md#on-vercels-board). The board refuses a
+service with none, and says to pass `--raw`:
 
 ```text
-$ vb sync issues jira/acme
-error: Can't sync issues with jira/acme.
-  Nothing says yet what `jira`'s events land as. Sync it with `raw`, which attaches each event to its message as a file.
+$ vb sync updates telegram/acme
+error: Can't sync updates with telegram/acme.
+  Nothing says yet what `telegram`'s events land as. Sync it with `raw`, which attaches each event to its message as a file.
 
   Attach each event to its message, as event.json:
-    vb sync issues jira/acme --raw
+    vb sync updates telegram/acme --raw
 ```
 
 An event lands once, by its service's ID for it. Events only come in: what is
 posted in the channel goes nowhere. A board syncs a connector once, and
-removing the sync stops its events.
+removing the sync stops its events. To change one between its default and
+`--raw`, remove it and sync again.
 
 ## State
 
@@ -178,6 +180,6 @@ mirror.state // 'pending', with mirror.reason: what it waits for, and the comman
 await team.syncs({ channel: 'alerts' }) // [{ id, channel, source, slack, state, reason, by, createdAt }]
 await team.removeSync(mirror.id)
 
-const events = await team.createSync({ channel: 'issues', source: 'connect', connect: { connector: 'jira/acme', raw: true } })
-events.state // 'active', with events.connect: { connector: 'jira/acme', service: 'jira', raw: true }
+const events = await team.createSync({ channel: 'updates', source: 'connect', connect: { connector: 'telegram/acme', raw: true } })
+events.state // 'active', with events.connect: { connector: 'telegram/acme', service: 'telegram', raw: true }
 ```
