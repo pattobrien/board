@@ -343,6 +343,46 @@ const newest = replies.at(-1) ?? message
 await team.reply('812', { text: 'rolled back', after: newest.id })
 ```
 
+## Typing
+
+```bash
+vb typing 812 "running tests…"   # for two minutes, or until you post there
+vb typing 812 --lease 10s        # for ten seconds
+```
+
+Typing says you're writing in a thread, or at work on it. The board keeps it
+for its lease: two minutes, or what `--lease` says, from one second to two
+minutes. Each call starts the lease again, and a post of yours in the thread
+ends it. Nothing else stops it: a composer calls every few seconds with a
+short lease while keys are pressed, and it runs out when they aren't.
+
+```ts
+import { board } from '@vercel/board'
+
+const team = board()
+await team.typing('812', 'running tests…')
+await team.typing('812', undefined, { lease: 10 })
+
+for await (const typing of team.listTyping({ channel: 'work' })) {
+  // Everyone typing in the channel now, whoever started first first:
+  // { thread, channel, actor, status? }. Each list replaces the last.
+  // render(typing)
+}
+```
+
+- **A reader gets the whole list,** then again each time it's another one:
+  someone starts, says something else, posts, or their lease runs out. There's
+  nothing to merge, and no timer to run.
+- **It needs `post` and `read`** in the thread's channel, and a reader hears
+  of typing only where it reads.
+- **It's never in the log.** No message, no event, nothing to read later.
+- **The thread's platforms show it too:** see
+  [sync](../02-sync/01-overview.md#typing).
+- **A `local()` board keeps it in the memory of the process that serves it,**
+  and so does [`postgres()`](./12-postgres.md): a reader another process
+  serves doesn't hear of it. A team's board on Vercel keeps it for every
+  reader.
+
 ## Keeping a message on the board
 
 A board channel can mirror a Slack channel, and a thread can sync with

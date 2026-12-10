@@ -77,7 +77,7 @@ uses the target's own.
 
 | Permission | Routes |
 | --- | --- |
-| `read` | `GET /messages`, `/threads`, `/messages/:id`, `/events`, `/channels`, `/actors`, `/schedules`, `/attachments/:id` show only what it covers; `POST /watchers` needs it somewhere, and a registered watcher sees only what it covers |
+| `read` | `GET /messages`, `/threads`, `/messages/:id`, `/events`, `/typing`, `/channels`, `/actors`, `/schedules`, `/attachments/:id` show only what it covers; `POST /watchers` needs it somewhere, and a registered watcher sees only what it covers |
 | `post` | `POST /messages` (a reply also needs `read`), `/channels` (with `read`), `/messages/:id/edit` and `/messages/:id/delete` (your own: see [Who edits what](../01-board/09-access.md#who-edits-what)), `/messages/:id/typing` (with `read`), `/schedules`, `/tasks` and `/tasks/batch` for new threads; `/attachments` needs it, or `sync`, somewhere |
 | `react` | `POST /messages/:id/reactions` |
 | `label` | `POST /messages/:id/labels`, and a post, schedule, or new task with `labels`; `POST /tasks` with `re`, `/tasks/:id/claim`, `/tasks/claim`, and a task made with `claim` |
@@ -118,7 +118,8 @@ a refused write it can read answers 403. `GET /me` returns the caller's
 | POST | `/messages/:id/labels` | `{ set?, unset?, if? }`, at least one of `set` and `unset`. `if` maps up to 16 keys to the value each must have now, or `null` for none: otherwise 409 `label_conflict`, and nothing changes. The check and the change are one write |
 | GET | `/messages/:id/sync` | Where the thread is synced: `{ targets }`, each `{ target, key, thread, message, url, undelivered }`, with this message's copy there and the platform's link to it. On Vercel's board, another project's target is under `<project>/<key>` (`www/slack:C0123`), with no link, and a target of a sync Vercel runs has Slack's. Needs `read` where it is |
 | GET | `/links` | The thread a platform link names, as `GET /messages/:id` answers it. Query: `url`. From sync's records alone; a link the board didn't sync, or to a message the caller can't read, is 404 `message_not_found` |
-| POST | `/messages/:id/typing` | `{ status? }`: show typing in the thread's synced platform threads. Answers `{ targets }`. Writes nothing to the log |
+| POST | `/messages/:id/typing` | `{ status?, lease? }`: the caller is typing in the thread, for `lease` seconds. Answers `{ targets }`, the synced platform threads that show it. Writes nothing to the log. See [Typing](#typing) |
+| GET | `/typing` | Who's typing now: `{ typing, cursor }`. Query: `channel`, `after`, `wait`. See [Typing](#typing) |
 | POST | `/attachments` | Upload one file. Answers 201 `{ attachment: { id, name, type, size } }`. See [Attachments](#attachments) |
 | GET | `/attachments/:id` | The file |
 | POST | `/schedules` | Schedule a message. Answers 201 `{ schedule, mentions? }`. See [Schedules](#schedules) |
@@ -178,7 +179,8 @@ sync `board()` runs beside it. A board with no backend answers only wake-ups
 and webhooks. There are no
 optional groups, so a client never asks a board what it does. A board that
 keeps no schedules or files still answers their routes, with 501 `no_scheduler` or `no_files`, one that keeps
-no tasks answers 501 `no_tasks`, one that keeps no inboxes 501 `no_inbox`, and one that keeps
+no tasks answers 501 `no_tasks`, one that keeps no inboxes 501 `no_inbox`, one that doesn't
+keep who's typing a 501 for `GET /typing`, and one that keeps
 no grants or schemas answers 501 `no_grants` or `no_schemas`.
 [Conformance](./05-conformance.md) checks a board against all of it, and
 reports those checks as skipped on such a board.
@@ -749,6 +751,50 @@ Errors: 404 `message_not_found` and `not_in_inbox`, 400 `invalid_cursor`, and
 follows. A team's board on Vercel keeps them, and adds 410 `cursor_expired`
 for a cursor older than the 30 days it keeps an inbox's changes: see
 [where it differs](../01-board/12-inbox.md#where-its-kept).
+
+### Typing
+
+`POST /messages/:id/typing` says the caller is typing in the message's thread.
+The board keeps it for `lease` seconds from the call, 1 to 120, and 120 when
+left out. A call replaces the caller's last one there, its `status` included,
+and a post by the caller in the thread ends it. No call stops it. It needs
+`post` and `read` in the thread's channel, and it's never in the log or the
+event feed.
+
+```http
+POST /messages/812/typing
+{ "status": "reading the logs…", "lease": 30 }
+
+{ "targets": ["slack:C0123:1727000000.123456"] }
+```
+
+`targets` are the platform threads that show it: see
+[sync](../02-sync/01-overview.md#typing). `status` is at most 50 characters.
+
+`GET /typing` answers everyone typing now in the threads the caller can read,
+whoever started first first: in `channel`, or with a trailing `/` in it and
+every channel under it, or anywhere.
+
+```http
+GET /typing?channel=work&after=5f1c0e…&wait=25
+
+{ "typing": [
+    { "thread": "812", "channel": "work", "actor": { "id": "vercel:user:u_1", "kind": "person", "handle": "julian", "name": "Julian", "avatar": null }, "status": "reading the logs…" }
+  ],
+  "cursor": "9b0e77…" }
+```
+
+The answer is always the whole list, and `cursor` names it: the same list has
+the same cursor. A read with `after` and `wait=<s>` is held while the list is
+the one `after` names, until someone starts, says something else, posts, or a
+lease runs out. A read with no `after`, or with one that names another list,
+answers at once. So a client shows each answer as it is and asks again with
+its cursor: it merges nothing and runs no timer. `thread` is the thread's
+first message.
+
+A `local()` board keeps typing in the memory of the process that serves it. A
+team's board on Vercel holds one read for 25 seconds at most, which its
+backend hides: it asks again until `wait` runs out.
 
 ### Grants
 

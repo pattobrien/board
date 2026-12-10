@@ -180,6 +180,12 @@ describe('vercel()', () => {
       "inbox: keeps a profile's inbox apart from its principal's": 'passed',
       "inbox: keeps the inbox of a profile under another apart from the one above it": 'passed',
       "inbox: names an item by any message of its thread, and answers 404 for a message that names none, or that its reader can't read": 'passed',
+      'typing: shows who is typing in a thread to those who read it': 'passed',
+      'typing: keeps one entry for an actor in a thread, with what it said last': 'passed',
+      'typing: lists everyone typing in a thread, whoever started first first': 'passed',
+      'typing: tells a reader that waits when someone starts typing, and when their time runs out': 'passed',
+      'typing: ends typing when its actor posts in the thread': 'passed',
+      'typing: takes typing only from who may post in a thread, and shows it only to who reads it': 'passed',
       'grants: grants a principal, lists it, and revokes it': 'passed',
       'grants: makes another grant for the same principals, and changes one by its ID': 'passed',
       "grants: keeps a grant's can as written, a pattern with no permissions included": 'passed',
@@ -3991,10 +3997,11 @@ describe('vercel()', () => {
     const reply = await team.reply(root.id, { text: 'looking' })
     // Any message of the thread names it, and the status goes as it was given.
     expect(await team.typing(reply.id, 'reading the logs…')).toEqual([expect.stringMatching(/^slack-T0ACME:C0ALERTS:thr_/)])
-    expect(await team.as('fixer').typing(root.id)).toHaveLength(1)
+    // A lease goes as it was given too, and none is sent when none is: how long it lasts then is the API's to say.
+    expect(await team.as('fixer').typing(root.id, undefined, { lease: 30 })).toHaveLength(1)
     expect(api.typed.slice(-2)).toEqual([
       { message: reply.id, by: 'vercel:user:u_jb', status: 'reading the logs…', targets: [expect.any(String)] },
-      { message: root.id, by: 'vercel:user:u_jb+fixer', targets: [expect.any(String)] },
+      { message: root.id, by: 'vercel:user:u_jb+fixer', lease: 30, targets: [expect.any(String)] },
     ])
     // The API decides who may, as it does for a reply: one who only reads may not, and a handle narrowed to reading neither.
     await expect(handleOn(api, 'user:u_viewer').typing(root.id)).rejects.toMatchObject({ status: 403 })
@@ -4003,6 +4010,55 @@ describe('vercel()', () => {
     const asked = api.requests.length
     await expect(team.typing('not-a-message')).rejects.toMatchObject({ status: 404, code: 'message_not_found' })
     expect(api.requests).toHaveLength(asked)
+  })
+
+  it("reads who's typing from Vercel's API: each thread by its first message, its channel by name, and its actor as the board shows them", async () => {
+    const api = fakeMessageboard()
+    const team = handleOn(api)
+    const root = await team.post('alerts', 'the deploy is stuck')
+    const reply = await team.reply(root.id, { text: 'looking' })
+    const elsewhere = await team.post('alerts/eu', 'and in fra1')
+    /** The first list a read answers. */
+    const now = async (query?: { channel?: string }) => {
+      for await (const typing of team.listTyping(query)) return typing
+      return []
+    }
+    expect(await now()).toEqual([])
+    await team.typing(reply.id, 'reading the logs…', { lease: 30 })
+    await team.as('fixer').typing(elsewhere.id, undefined, { lease: 30 })
+    expect(await now()).toEqual([
+      { thread: root.id, channel: 'alerts', actor: expect.objectContaining({ id: 'vercel:user:u_jb', kind: 'person' }), status: 'reading the logs…' },
+      { thread: elsewhere.id, channel: 'alerts/eu', actor: expect.objectContaining({ id: 'vercel:user:u_jb+fixer', kind: 'agent', handle: 'fixer' }) },
+    ])
+    expect((await now({ channel: 'alerts' })).map((one) => one.channel)).toEqual(['alerts'])
+    expect((await now({ channel: 'alerts/' })).map((one) => one.channel)).toEqual(['alerts', 'alerts/eu'])
+    // Whoever posts in a thread is no longer typing there.
+    await team.reply(root.id, { text: 'it was the cache' })
+    expect((await now()).map((one) => one.thread)).toEqual([elsewhere.id])
+
+    // The API holds one read 25 seconds at most and refuses a longer one: the backend asks for a part of a longer wait at a time.
+    const backend = vercel({ team: 'team_test', api: API, fetch: as(api, 'user:u_jb'), files: api.files })
+    board({ backend })
+    const caller = { self: null, origin: { via: { kind: 'client', name: null } } } as Caller
+    const signal = new AbortController().signal
+    const { cursor } = await backend.listTyping(caller, {}, signal)
+    const waiting = backend.listTyping(caller, { after: cursor, wait: 300 }, signal)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    await team.typing(root.id, 'back on it', { lease: 30 })
+    expect((await waiting).typing.map((one) => one.status)).toEqual([undefined, 'back on it'])
+
+    // The API answers a read with the actors it names: showing who's typing by name asks for no actor apart.
+    const naming = fakeMessageboard({ inlineActors: true })
+    const fixer = handleOn(naming).as('fixer')
+    const typed = await fixer.post('alerts', 'on it')
+    await fixer.typing(typed.id)
+    const reader = handleOn(naming, 'user:u_ada')
+    naming.requests.length = 0
+    for await (const typing of reader.listTyping()) {
+      expect(typing).toEqual([{ thread: typed.id, channel: 'alerts', actor: expect.objectContaining({ id: 'vercel:user:u_jb+fixer', kind: 'agent', name: 'fixer' }) }])
+      break
+    }
+    expect(naming.requests.filter((request) => request.includes('/actors'))).toEqual([])
   })
 
   it("says what Vercel's API says of a sync it won't make: one that names no Slack channel, a caller that can't sync there", async () => {
@@ -5060,10 +5116,18 @@ describe('vercel()', () => {
       const { messages } = await handleOn(api).channel('general').messages()
       return messages.length > 0 && messages
     })
-    await pong.typing(root!.id)
+    expect(await pong.typing(root!.id)).toEqual(['slack:C1:300'])
     expect(s.typing).toEqual(['slack:C1:300'])
-    // Its own sync shows it: the API is asked for the thread, and not to show typing itself.
-    expect(api.requests.filter((path) => path.endsWith('/typing'))).toEqual([])
+    // Its own sync shows it on Slack, and the API is told once: it keeps who's typing for whoever reads the board.
+    expect(api.requests.filter((path) => path.endsWith('/typing'))).toEqual([expect.stringMatching(/^POST \/boards\/[^/]+\/messages\/[^/]+\/typing$/)])
+    for await (const typing of handleOn(api).listTyping()) {
+      expect(typing).toMatchObject([{ thread: root!.id, channel: 'general', actor: { kind: 'deployment' } }])
+      break
+    }
+    // A channel the board mirrors itself too: the answer is every platform thread that took it, the API's and its own.
+    const mirror = await handleOn(api).createSync({ channel: 'general', source: 'slack', slack: { app: 'slack/vercel', channel: '#general' } })
+    api.managedSyncs.set(mirror.id, { ...api.managedSyncs.get(mirror.id)!, state: 'active', reason: undefined })
+    expect(await pong.typing(root!.id, 'on it')).toEqual([expect.stringMatching(/^slack-T0ACME:[^:]+:thr_/), 'slack:C1:300'])
   })
 
   it('reads the first message and the newest replies of a thread to show typing in it, in one request however long the thread is', async () => {
@@ -5092,8 +5156,9 @@ describe('vercel()', () => {
     const asked = api.requests.length
     expect(await pong.typing(last, 'reading the logs…')).toEqual(['slack:C1:300'])
     expect(s.typing).toEqual(['slack:C1:300'])
-    // Two requests in all: one page of the thread's 131 messages, which names their authors, and where its sync has the thread.
+    // Three requests in all: the API is told, then one page of the thread's 131 messages, which names their authors, and where its sync has the thread.
     expect(api.requests.slice(asked)).toEqual([
+      expect.stringMatching(/^POST \/boards\/[^/]+\/messages\/[^/]+\/typing$/),
       expect.stringMatching(/^GET \/boards\/[^/]+\/threads\/thr_[^/]+\/messages$/),
       expect.stringMatching(/^GET \/boards\/[^/]+\/sync\/threads\/thr_[^/]+$/),
     ])

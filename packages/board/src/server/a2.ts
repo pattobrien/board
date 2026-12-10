@@ -13,7 +13,7 @@ import { type Actor, type ActorsState, type ExternalCopy, type Message } from '.
 import { actorAbove, importedHandle, isProfileName, shownName, userIdOf } from '../contract/profiles.ts'
 import { extractMentions, isEmail, replaceMentions } from '../contract/mentions.ts'
 import { ATTACHMENT_BYTES_MAX, ATTACHMENTS_PER_MESSAGE_MAX, IMPORT_BYTES_MAX, MESSAGE_TEXT_MAX, platformAvatar, RemoteWatcherId, type Labels } from '../contract/schemas.ts'
-import { ACTORS_LIMIT_DEFAULT, CHANNELS_LIMIT_DEFAULT, INBOX_EVENT_ID_MAX, REGISTERED_WATCHERS_MAX, type Discovery, type SourceEvent, type Me, type ScheduleView } from '../api/routes.ts'
+import { ACTORS_LIMIT_DEFAULT, CHANNELS_LIMIT_DEFAULT, INBOX_EVENT_ID_MAX, REGISTERED_WATCHERS_MAX, TYPING_LEASE_S, type Discovery, type SourceEvent, type Me, type ScheduleView, type TypingView } from '../api/routes.ts'
 import type { Protocol } from '../api/protocol.ts'
 import { FULL_ACCESS, parseCan, type Access, type Permission } from './access.ts'
 import { authenticates, type Granted } from './auth.ts'
@@ -28,6 +28,7 @@ import { createReads, tablesConsumer } from './reads.ts'
 import { createdBy, createSchedules, type Schedule } from './schedules.ts'
 import { createTasks, taskLimits } from './tasks.ts'
 import { createInbox } from './inbox.ts'
+import { typingCursor, typingIn, typingState } from './typing.ts'
 import type { BoardStore, MessageFilter, ThreadPosition } from '../store/types.ts'
 import { compileWatcher, createWatchers, ID, registrantSession } from './watch.ts'
 import { ack, pull, pullInbox, type QueueSession } from './registered.ts'
@@ -250,6 +251,8 @@ function build(options: A2Options, binding: BoardBinding) {
   const identityOf = async (caller: Caller): Promise<Identity> => ('identity' in caller ? caller.identity : selfIdentity(caller))
   /** Its own code's handle, which reaches it in process. */
   let ownHandle: ReturnType<BoardBinding['handle']> | null = null
+  /** Who's typing: this process's to know, and no other's. */
+  const whoTypes = typingState()
   const tails = Object.fromEntries(
     Object.entries(binding.subscriptions).flatMap(([id, subscription]) => (subscription.kind === 'tail' ? [[id, { tail: subscription.tail }]] : [])),
   )
@@ -486,6 +489,7 @@ function build(options: A2Options, binding: BoardBinding) {
       // A schedule's send, which only this board's own schedules make.
       ...(schedule && !fromRequest(caller) ? { schedule } : {}),
     })
+    whoTypes.posted(message.re ?? message.id, identity.actor.id)
     return { message }
   }
 
@@ -894,14 +898,34 @@ function build(options: A2Options, binding: BoardBinding) {
       return { events, cursor: ref(cursor) }
     },
 
-    async typing(caller, { id, status }, signal) {
+    async typing(caller, { id, status, lease }, signal) {
       // Typing is a reply about to come: `post` where the thread is, and the sync that runs here shows it.
-      const { principal } = await identityOf(caller)
+      const { principal, actor } = await identityOf(caller)
       const found = await reads.message(messageAt(id), signal)
       if (!found || found.deleted || !principal.access.readable(found.channel)) throw notFound(`message not found: #${id}`, 'message_not_found')
       if (!principal.access.can('post', found.channel)) throw forbidden(`this token can't post in ${found.channel}`)
+      const typing: TypingView = {
+        thread: ref(found.re ?? found.id),
+        channel: found.channel,
+        actor: { id: actor.id, kind: actor.kind, handle: actor.handle, name: actor.name, avatar: actor.avatar, ...(actor.via ? { via: { ...actor.via } } : {}) },
+        ...(status === undefined ? {} : { status }),
+      }
+      whoTypes.start(typing, lease ?? TYPING_LEASE_S)
       const { message, replies } = await methods.message(caller, { id }, signal)
       return { targets: await binding.typing([message, ...replies], status) }
+    },
+    async listTyping(caller, { channel, after, wait }, signal) {
+      const { principal } = await identityOf(caller)
+      const until = Date.now() + (wait ?? 0) * 1000
+      for (;;) {
+        const now = whoTypes.list()
+        const typing = now.typing.filter((one) => principal.access.readable(one.channel) && typingIn(channel, one.channel))
+        const cursor = await typingCursor(typing)
+        const left = until - Date.now()
+        // Held only while the caller has this very list: one it doesn't have is answered at once.
+        if (cursor !== after || left <= 0 || signal.aborted) return { typing, cursor }
+        await now.changed(left, signal)
+      }
     },
     async readSource(caller, { key, target, limit, after }) {
       // Only the board that runs a sync entry has its platform's app to read with.

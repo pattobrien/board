@@ -73,6 +73,7 @@ const NARROWED = [
   'narrows a caller to what its x-board-can says',
   'takes label in its channel to claim a task: a caller narrowed to reading and posting claims none',
   "takes read in a prerequisite's channel to wait for it: a caller narrowed out of it makes no task that needs it",
+  'takes typing only from who may post in a thread, and shows it only to who reads it',
   'refuses a caller narrowed with x-board-can a schema, and lets it read them',
   "refuses a caller narrowed with x-board-can its principal's watchers: registering, pulling, and acking",
   "refuses a caller narrowed with x-board-can sync's records: imports, receipts, and the inbox",
@@ -199,9 +200,10 @@ describe('the conformance kit', () => {
     expect(report).toMatchObject({ ok: true, url: BOARD_URL })
     // Every grant it made is gone, the ones that closed a pattern to everyone included.
     expect((await client.grants()).map((grant) => grant.id)).toEqual(['g1', 'g2', 'g3'])
-    expect([...new Set(report.checks.map((check) => check.group))]).toEqual(['core', 'paging', 'search', 'schedules', 'tasks', 'inbox', 'grants', 'schemas', 'attachments', 'watchers', 'sync'])
+    expect([...new Set(report.checks.map((check) => check.group))]).toEqual(['core', 'paging', 'search', 'schedules', 'tasks', 'inbox', 'typing', 'grants', 'schemas', 'attachments', 'watchers', 'sync'])
     expect(report.checks.filter((check) => check.group === 'tasks').map((check) => check.status)).toEqual(Array.from({ length: 26 }, () => 'passed'))
     expect(report.checks.filter((check) => check.group === 'inbox').map((check) => check.status)).toEqual(Array.from({ length: 13 }, () => 'passed'))
+    expect(report.checks.filter((check) => check.group === 'typing').map((check) => check.status)).toEqual(Array.from({ length: 6 }, () => 'passed'))
     expect(report.checks.filter((check) => [...PATHS, TASK_UNDER, TASKS_FOR_UNDER, LISTED_UNDER, 'lists actors a page at a time, by handle, and the ones a prefix reaches or a handle names', SEARCH_UNDER].includes(check.name)).map((check) => check.status)).toEqual(Array(8).fill('passed'))
     // Its reader's inbox is as it found it: nothing in it, and nothing followed.
     const reader = client.as('conformance')
@@ -245,15 +247,16 @@ describe('the conformance kit', () => {
       INBOX_APART,
       [INBOX_UNDER, NONE_UNDER],
       [INBOX_NAMED, NO_HEADERS],
+      [NARROWED[3], NO_CAN],
       NO_ROLES,
       NO_APPS,
       ...GRANTS_NARROWED.map((name) => [name, NO_CAN]),
       NEVER_LOCKED_OUT,
       LOCKED_OUT,
       CROSS_TEAM,
-      [NARROWED[3], NO_CAN],
       [NARROWED[4], NO_CAN],
       [NARROWED[5], NO_CAN],
+      [NARROWED[6], NO_CAN],
     ])
     expect((await team.me()).actor).toBe('board:client')
   })
@@ -446,6 +449,7 @@ describe('the conformance kit', () => {
       ['failed', 'what a caller narrowed to read says it may do: expected {"conformance":["read"]}, got {"*":["read","post","react","label","sync","manage"]}'],
       ['failed', 'a claim by a caller without label in its channel: expected 403 forbidden, and it succeeded'],
       ['failed', "a task that needs one its caller can't read: expected 400 invalid_needs, and it succeeded"],
+      ['failed', 'typing by a caller narrowed to read: expected 403, and it succeeded'],
       ['failed', 'registering a schema, by a caller narrowed with x-board-can: expected 403 forbidden, and it succeeded'],
       ['failed', 'registering watchers, by a caller narrowed with x-board-can: expected 403 forbidden, and it succeeded'],
       ['failed', 'an import, by a caller narrowed with x-board-can: expected 403 forbidden, and it succeeded'],

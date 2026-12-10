@@ -413,6 +413,10 @@ What a backend has:
   too.
 - **`events` long-polls.** It answers what's after `after` at once, or waits
   up to `wait` seconds for the next. `board()` serves SSE from it.
+- **`listTyping` long-polls too.** It answers who's typing now, with a `cursor`
+  that names the list, and holds a read `after` that cursor up to `wait`
+  seconds while the list is the same. Who's typing is the backend's to keep,
+  outside its log: `typing` says who, where, and for how long.
 - **Sync's methods keep its records** (`syncImport`, `syncReceipt`, the
   lookups, and the inbox): `board()`'s sync reads and writes only through
   them and the rest of the protocol, so a backend that answers them syncs.

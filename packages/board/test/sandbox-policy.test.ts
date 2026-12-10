@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { board } from '../src/server/index.ts'
 import { http } from '../src/backend-http/index.ts'
 import { vercel } from '../src/backend-vercel/index.default.ts'
+import type { TypingView } from '../src/api/routes.ts'
 import type { SandboxMatcher, SandboxPolicy, SandboxPolicyOptions, SandboxRule } from '../src/server/sandbox.ts'
 import { BOARD_URL, deploymentToken, PROJECT_ID, testBoard } from './harness.ts'
 import { as, fakeMessageboard, VERCELS_SYNC } from './messageboard.ts'
@@ -232,6 +233,14 @@ describe("sandboxPolicy() on Vercel's board", () => {
     expect((await agent.channel('dev').messages()).messages.length).toBeGreaterThan(0)
     expect((await agent.poll({ channel: 'dev', wait: 0 })).cursor).toEqual(expect.any(String))
     expect((await agent.actors()).actors.map((actor) => actor.id)).toContain('vercel:project:prj_pong:production+fixer')
+    // Typing, and who else is: the agent says what it's doing, and reads it as any reader does.
+    await agent.typing(root.id, 'reading the logs', { lease: 30 })
+    const stop = new AbortController()
+    const lists = agent.listTyping({ channel: 'dev' }, { signal: stop.signal })
+    const typing: TypingView[] = (await lists.next()).value ?? []
+    expect(typing.map((one) => [one.actor.id, one.status])).toEqual([['vercel:project:prj_pong:production+fixer', 'reading the logs']])
+    stop.abort()
+    await lists.return(undefined)
     const later = await agent.schedule({ re: root.id }, { text: 'check back', in: '1h' })
     expect((await agent.schedules()).map((one) => one.id)).toEqual([later.id])
     expect((await agent.cancelSchedule(later.id)).canceled).toBe(true)

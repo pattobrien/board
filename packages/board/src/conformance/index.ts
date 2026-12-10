@@ -1,6 +1,6 @@
 import { everyActor } from '../client/actors.ts'
 import { everyChannel } from '../client/channels.ts'
-import { INBOX_EVENT_ID_MAX, type Explanation, type GrantView, type InboxEventView, type InboxItemView, type Me, type MessageView, type RegistrationView } from '../api/routes.ts'
+import { INBOX_EVENT_ID_MAX, type Explanation, type GrantView, type InboxEventView, type InboxItemView, type Me, type MessageView, type RegistrationView, type TypingView } from '../api/routes.ts'
 import { BoardError, type ExplainPrincipal, type InboxQuery, type TaskInBatch, type TaskOptions } from '../client/client.ts'
 import { block } from '../contract/blocks.ts'
 import { canonical } from '../contract/data-schemas.ts'
@@ -19,7 +19,7 @@ import type { Board } from '../server/board.ts'
  */
 
 /** What a check is about, for the report's headings. */
-export type CheckGroup = 'core' | 'paging' | 'search' | 'schedules' | 'tasks' | 'inbox' | 'grants' | 'schemas' | 'attachments' | 'watchers' | 'sync'
+export type CheckGroup = 'core' | 'paging' | 'search' | 'schedules' | 'tasks' | 'inbox' | 'typing' | 'grants' | 'schemas' | 'attachments' | 'watchers' | 'sync'
 
 export type CheckResult = {
   group: CheckGroup
@@ -171,13 +171,13 @@ type Check = { group: CheckResult['group']; name: string; run: (ctx: Context) =>
 /**
  * The groups a board may keep none of, saying so with a 501: a board without a scheduler answers
  * `no_scheduler`, and without a blob store `no_files`; one that keeps no tasks answers `no_tasks`,
- * one that keeps no inboxes `no_inbox`,
+ * one that keeps no inboxes `no_inbox`, one that doesn't keep who's typing says so too,
  * a backend of one's own that keeps no grants `no_grants`, and one that keeps no schemas
  * `no_schemas`. `search` is finding threads by what their messages say, and reading every channel
  * under a pattern at once: a board with no index for one, as Vercel's has none for a pattern, answers
  * `not_supported`. A board that's meant to keep something and doesn't yet answers otherwise, and fails.
  */
-const OPTIONAL = new Set<CheckGroup>(['search', 'schedules', 'tasks', 'inbox', 'grants', 'schemas', 'attachments'])
+const OPTIONAL = new Set<CheckGroup>(['search', 'schedules', 'tasks', 'inbox', 'typing', 'grants', 'schemas', 'attachments'])
 
 const needRoot = (ctx: Context) => {
   check(ctx.root && ctx.reply, "posting failed, so there's nothing to read")
@@ -549,6 +549,23 @@ async function leaveInbox(reader: Board, items: readonly string[], posts: readon
     await reader.inbox.unfollow({ thread: id }).catch(() => {})
   }
   for (const id of [...posts].reverse()) await reader.delete(id).catch(() => {})
+}
+
+/** Who `reader` is told is typing in `thread` now: the first list a read of who's typing answers. */
+async function typingIn(reader: Board, thread: MessageView): Promise<TypingView[]> {
+  for await (const typing of reader.listTyping({ channel: thread.channel })) return typing.filter((one) => one.thread === thread.id)
+  return []
+}
+
+/** The next list a reader that waits is told that `match` takes, within a few seconds. */
+async function told(lists: AsyncGenerator<TypingView[]>, match: (typing: TypingView[]) => boolean, what: string): Promise<TypingView[]> {
+  for (const deadline = Date.now() + 10_000; ; ) {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<null>((resolve) => (timer = setTimeout(resolve, Math.max(0, deadline - Date.now()), null)))
+    const next = await Promise.race([lists.next(), late]).finally(() => clearTimeout(timer))
+    if (next === null || next.done) throw new Mismatch(`${what}, within a few seconds`)
+    if (match(next.value)) return next.value
+  }
 }
 
 /**
@@ -2790,6 +2807,103 @@ const CHECKS: Check[] = [
         await rejects(narrowed.inbox.follow({ thread: root.id }), 404, 'message_not_found', "following a thread its reader can't read")
       } finally {
         await leaveInbox(reader, [root.id])
+      }
+    },
+  },
+  {
+    group: 'typing',
+    name: 'shows who is typing in a thread to those who read it',
+    run: async (ctx) => {
+      // Each check types in a thread of its own, for a few seconds: none leaves anyone typing.
+      const thread = await post(ctx, 'conformance: a thread to type in')
+      const answer = await reply(ctx, thread.id, 'conformance: a reply in it')
+      check((await typingIn(ctx.board, thread)).length === 0, 'no one should be typing in a thread no one typed in')
+      // Any message of a thread names it.
+      const targets = await ctx.board.typing(answer.id, 'conformance: typing', { lease: 5 })
+      check(Array.isArray(targets), `typing should answer the platform threads that took it, got ${show(targets)}`)
+      const typing = await typingIn(ctx.board, thread)
+      same(typing.length, 1, 'how many are typing in the thread')
+      const [one] = typing
+      same(one!.actor.id, ctx.me.actor, 'who is typing')
+      same(one!.channel, ctx.channel, "the channel of the thread it's typing in")
+      same(one!.status, 'conformance: typing', "what it said it's doing")
+    },
+  },
+  {
+    group: 'typing',
+    name: 'keeps one entry for an actor in a thread, with what it said last',
+    run: async (ctx) => {
+      const thread = await post(ctx, 'conformance: a thread to type in twice')
+      await ctx.board.typing(thread.id, 'conformance: first', { lease: 5 })
+      await ctx.board.typing(thread.id, undefined, { lease: 5 })
+      const typing = await typingIn(ctx.board, thread)
+      same(typing.length, 1, 'how many entries an actor that said so twice has')
+      check(!('status' in typing[0]!), `typing said again with no status should have none, got ${show(typing[0])}`)
+    },
+  },
+  {
+    group: 'typing',
+    name: 'lists everyone typing in a thread, whoever started first first',
+    run: async (ctx) => {
+      const other = ctx.board.as('conformance')
+      const who = await other.me()
+      if (who.actor === ctx.me.actor) return 'this credential writes as one actor only, so no second actor can type'
+      const thread = await post(ctx, 'conformance: a thread two type in')
+      await ctx.board.typing(thread.id, undefined, { lease: 5 })
+      await other.typing(thread.id, 'conformance: second', { lease: 5 })
+      // Saying so again keeps its place.
+      await ctx.board.typing(thread.id, undefined, { lease: 5 })
+      const typing = await typingIn(other, thread)
+      alike(typing.map((one) => one.actor.id), [ctx.me.actor, who.actor], 'who is typing, whoever started first first')
+    },
+  },
+  {
+    group: 'typing',
+    name: 'tells a reader that waits when someone starts typing, and when their time runs out',
+    run: async (ctx) => {
+      const thread = await post(ctx, 'conformance: a thread to type in while one waits')
+      const mine = (typing: TypingView[]) => typing.some((one) => one.thread === thread.id && one.actor.id === ctx.me.actor)
+      const stop = new AbortController()
+      const lists = ctx.board.listTyping({ channel: ctx.channel }, { signal: stop.signal })
+      try {
+        await told(lists, (typing) => !mine(typing), 'a reader should be told who is typing at once')
+        const next = told(lists, mine, 'a reader that waits should be told when someone starts typing')
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        await ctx.board.typing(thread.id, undefined, { lease: 1 })
+        await next
+        await told(lists, (typing) => !mine(typing), "a reader that waits should be told when typing's lease of one second runs out")
+      } finally {
+        stop.abort()
+        await lists.return(undefined).catch(() => {})
+      }
+    },
+  },
+  {
+    group: 'typing',
+    name: 'ends typing when its actor posts in the thread',
+    run: async (ctx) => {
+      const thread = await post(ctx, 'conformance: a thread to type in, then post')
+      await ctx.board.typing(thread.id, undefined, { lease: 30 })
+      same((await typingIn(ctx.board, thread)).length, 1, 'how many are typing before the post')
+      await reply(ctx, thread.id, 'conformance: what it was typing')
+      await soon(async () => (await typingIn(ctx.board, thread)).length === 0, 'whoever posted in a thread should no longer be typing there')
+    },
+  },
+  {
+    group: 'typing',
+    name: 'takes typing only from who may post in a thread, and shows it only to who reads it',
+    run: async (ctx) => {
+      if (!ctx.withCan) return NO_CAN
+      const thread = await post(ctx, 'conformance: a thread to type in, for some')
+      // For a second: a board that wrongly takes it keeps it no longer.
+      await refused(ctx.withCan(`${ctx.channel}=read`).typing(thread.id, undefined, { lease: 1 }), 403, 'typing by a caller narrowed to read')
+      check((await typingIn(ctx.board, thread)).length === 0, "typing that was refused shouldn't be shown")
+      await ctx.board.typing(thread.id, undefined, { lease: 5 })
+      same((await typingIn(ctx.withCan(`${ctx.channel}=read`), thread)).length, 1, 'how many a reader of the channel is told are typing')
+      const elsewhere = ctx.withCan(`${ctx.channel}/elsewhere=read`)
+      for await (const typing of elsewhere.listTyping()) {
+        check(!typing.some((one) => one.thread === thread.id), "typing in a thread its reader can't read shouldn't be shown")
+        break
       }
     },
   },

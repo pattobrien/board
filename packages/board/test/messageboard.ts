@@ -447,7 +447,9 @@ function fakeBoard(shared: Shared, boardId: string) {
   /** The syncs the API runs itself, by ID, and each by the operation that made it, which a retry names again. */
   const managedSyncs = new Map<string, ManagedSync>()
   /** Each time the API was asked to show typing, and where it did. */
-  const typed: { message: string; by: string; status?: string; targets: string[] }[] = []
+  const typed: { message: string; by: string; status?: string; lease?: number; targets: string[] }[] = []
+  /** Who's typing, by thread and actor: kept until its time runs out or its actor posts there, and in no feed. */
+  const typing = new Map<string, { threadId: string; channelId: string; actor: Actor; status?: string; since: number; until: number }>()
   const managedSyncOperations = new Map<string, string>()
   /**
    * Sync, as Vercel's API keeps it: each key's owner, platform IDs to the board's, copies, bindings, and inboxes, all
@@ -621,6 +623,8 @@ function fakeBoard(shared: Shared, boardId: string) {
     // reply, a reaction, an edit, and a label on a reply wake nobody.
     const { type, message } = change as { type: string; message?: number }
     if (type.startsWith('task.') || (type === 'message.labeled' && message === 1)) wakes.set(channelId, (wakes.get(channelId) ?? 0) + 1)
+    // Whoever posts in a thread is no longer typing there.
+    if (type === 'message.posted') typing.delete(`${String(change.threadId)} ${actor.id}`)
     seen(actor)
     match(made)
     return feed.length
@@ -2720,15 +2724,16 @@ function fakeBoard(shared: Shared, boardId: string) {
     return undefined
   }
 
-  /** The reads that answer the actors they name with `with=actors`: threads, messages, and a channel's changes. */
-  const NAMING = /^\/(threads|messages|changes|messages\/[^/]+|threads\/[^/]+\/messages)$/
+  /** The reads that answer the actors they name with `with=actors`: threads, messages, a channel's changes, and who's typing. */
+  const NAMING = /^\/(threads|messages|changes|typing|messages\/[^/]+|threads\/[^/]+\/messages)$/
   /** A thread's messages: a post there is a reply. */
   const REPLY = /^\/threads\/[^/]+\/messages$/
   /** Everyone a read's answer names: who started each thread and wrote its messages, and who each change is by. */
-  const namedIn = (read: { threads?: any[]; thread?: any; messages?: any[]; message?: any; events?: any[] }): Actor[] => [
+  const namedIn = (read: { threads?: any[]; thread?: any; messages?: any[]; message?: any; events?: any[]; typing?: any[] }): Actor[] => [
     ...(read.threads ?? (read.thread ? [read.thread] : [])).flatMap((t) => [t.createdBy, ...[t.lastMessage, t.rootMessage, t.latestMessage].flatMap((m) => (m ? [m.createdBy] : []))]),
     ...(read.messages ?? (read.message ? [read.message] : [])).map((m) => m.createdBy),
     ...(read.events ?? []).flatMap((change) => [change.actor, ...(change.currentMessage ? [change.currentMessage.createdBy] : [])]),
+    ...(read.typing ?? []).map((one) => one.actor),
   ]
   /** A thread as a thread list with `include=messages` answers it: with its first message, and its newest when it has replies. */
   const withEnds = (t: Thread) => {
@@ -3019,12 +3024,50 @@ function fakeBoard(shared: Shared, boardId: string) {
       if (!thread || !may(actor, 'read', thread.channelId)) throw new Refused(404, 'message_not_found')
       need(actor, 'post', thread.channelId)
       if (body.status !== undefined && (typeof body.status !== 'string' || body.status.length < 1 || body.status.length > 50)) throw new Refused(400, 'invalid_request')
+      if (body.lease !== undefined && !(Number.isInteger(body.lease) && body.lease >= 1 && body.lease <= 120)) throw new Refused(400, 'invalid_request', 'lease must be 1 to 120')
+      // Kept for the lease, two minutes when none is asked, from this call: one before it by the same actor there is replaced.
+      const key = `${thread.id} ${actor.id}`
+      const since = typing.get(key)
+      typing.set(key, {
+        threadId: thread.id,
+        channelId: thread.channelId,
+        actor,
+        ...(body.status === undefined ? {} : { status: body.status }),
+        since: since && since.until > Date.now() ? since.since : Date.now(),
+        until: Date.now() + (body.lease ?? 120) * 1000,
+      })
       // Each mirror of the thread's channel that runs shows it under its Slack thread, and nothing is written.
       const targets = [...managedSyncs.values()]
         .filter((sync) => sync.state === 'active' && sync.channelId === thread.channelId && sync.slack)
         .map((sync) => `slack-${sync.slack!.workspaceId}:${sync.slack!.channelId}:${thread.id}`)
-      typed.push({ message: message.id, by: actor.id, ...(body.status === undefined ? {} : { status: body.status }), targets })
+      typed.push({ message: message.id, by: actor.id, ...(body.status === undefined ? {} : { status: body.status }), ...(body.lease === undefined ? {} : { lease: body.lease }), targets })
       return { targets }
+    }
+    if (rest === '/typing' && method === 'GET') {
+      const wait = Number(url.searchParams.get('wait') ?? 0)
+      // The API holds one read for 25 seconds at most, and refuses a longer one.
+      if (!(wait >= 0 && wait <= 25)) throw new Refused(400, 'invalid_request', 'wait must be <= 25')
+      const asked = url.searchParams.get('channel')
+      const after = url.searchParams.get('after')
+      const until = Date.now() + wait * 1000
+      const nameOf = (channelId: string) => channels.find((channel) => channel.id === channelId)?.name ?? ''
+      const within = (name: string) => asked === null || (asked.endsWith('/') ? name === asked.slice(0, -1) || name.startsWith(asked) : name === asked)
+      // Everyone typing now where the caller reads, whoever started first first, and a name for that list.
+      const read = () => {
+        for (const [key, one] of typing) if (one.until <= Date.now()) typing.delete(key)
+        const listed = [...typing.values()]
+          .filter((one) => may(actor, 'read', one.channelId) && within(nameOf(one.channelId)))
+          .sort((a, b) => a.since - b.since || (a.actor.id < b.actor.id ? -1 : 1))
+          .map(({ since: _since, until: _until, ...one }) => one)
+        return { typing: listed, cursor: createHash('sha256').update(JSON.stringify(listed)).digest('hex').slice(0, 32) }
+      }
+      let page = read()
+      // Held while the list is the one the caller has: until someone starts, stops, or says something else.
+      while (page.cursor === after && Date.now() < until && !signal?.aborted) {
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        page = read()
+      }
+      return page
     }
     if (method === 'POST' && rest === '/attachments') {
       const attachment: Attachment = { id: `att_${randomUUID()}`, boardId, name: body.name, type: body.type, size: body.size, sha256: body.sha256, state: 'pending', createdAt: now(), createdBy: actor }

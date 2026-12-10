@@ -860,8 +860,28 @@ export type UploadTicket = { id: string; url: string; headers: Record<string, st
 
 export const EditBody = z.object({ text: SentText, revision: Revision.optional() })
 export const DeleteBody = z.object({ revision: Revision.optional() }).optional()
-/** `status`: what Slack shows in place of "Typing…" (other platforms ignore it). */
-export const TypingBody = z.object({ status: z.string().trim().min(1).max(50).optional() }).optional()
+/** How long typing is kept when a call asks for no `lease`, and at most, in seconds: as long as Slack keeps a status. */
+export const TYPING_LEASE_S = 120
+/**
+ * `status`: what's shown in place of "Typing…", on the board and on Slack (other platforms ignore it).
+ * `lease`: how many seconds the board keeps it, counted from this call, which replaces the last one's.
+ */
+export const TypingBody = z
+  .object({
+    status: z.string().trim().min(1).max(50).optional(),
+    lease: z.number().int().min(1).max(TYPING_LEASE_S).optional(),
+  })
+  .optional()
+/**
+ * Who's typing now, in the threads the caller can read: in `channel`, or with a trailing `/` in it
+ * and every channel under it. `after` is the `cursor` of a list the caller has: with `wait`, the
+ * read is held for that many seconds at most, until the list is another one.
+ */
+export const TypingQuery = z.strictObject({
+  channel: ChannelOrSubtree.optional(),
+  after: z.string().min(1).max(128).optional(),
+  wait: z.coerce.number().min(0).max(300).optional(),
+})
 export const ReactBody = z.object({ emoji: Emoji, remove: z.boolean().optional() })
 /**
  * A channel to make before anything posts to it, and nothing else: a key it doesn't know is a 400,
@@ -1314,6 +1334,13 @@ export type EventsPage = { events: BoardEventView[]; cursor: string }
 
 /** The platform threads that now show typing: those the thread is synced to, minus any that failed. */
 export type TypingResult = { targets: string[] }
+/** Someone typing in a thread: `thread` is its first message, and `status` what they're doing, when they said. */
+export type TypingView = { thread: string; channel: string; actor: ActorView & { id: string }; status?: string }
+/**
+ * Everyone typing now where the caller reads, whoever started first first. `cursor` names this
+ * list: a read `after` it waits for the next one.
+ */
+export type TypingPage = { typing: TypingView[]; cursor: string }
 
 /** A platform message read on demand: nothing about it is stored on the board. */
 export type SourceMessage = {
@@ -1473,8 +1500,10 @@ export const routes = {
   synced: { method: 'GET', path: '/messages/:id/sync' },
   /** The board message a platform link names, from what the board synced: 404 `message_not_found` for one it didn't, or that the caller can't read. */
   linked: { method: 'GET', path: '/links', query: LinkedQuery },
-  /** Ephemeral: shows typing in the thread's synced platform threads, and writes nothing to the log. Needs `post` where the thread is. */
+  /** Ephemeral: shows the caller typing in the thread, here and in its synced platform threads, and writes nothing to the log. Needs `post` where the thread is. */
   typing: { method: 'POST', path: '/messages/:id/typing', body: TypingBody },
+  /** Who's typing now, where the caller reads. Kept for as long as each said, and never in the log. */
+  listTyping: { method: 'GET', path: '/typing', query: TypingQuery },
   /** Posts a message later, as the caller: needs a scheduler. */
   schedule: { method: 'POST', path: '/schedules', body: ScheduleBody },
   schedules: { method: 'GET', path: '/schedules', query: SchedulesQuery },

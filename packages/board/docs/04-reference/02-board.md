@@ -336,16 +336,50 @@ to a message you can't read, is 404 `message_not_found`. See
 ### typing
 
 ```ts
-typing(id: string, status?: string): Promise<string[]>
+typing(id: string, status?: string, opts?: { lease?: number }): Promise<string[]>
 ```
 
-Shows typing in the platform threads the message's thread is synced to, and
-returns the threads that took it. The board that keeps the log shows it through
-the sync it runs, so the CLI's handle shows it on the board it links. On
-Vercel's board, a deployment that runs a sync shows it through its own, and any
-other handle where [the board runs the sync itself](../02-sync/05-managed.md). It needs
-`post` where the thread is. Slack shows `status` (up to 50 characters) in place of
-"Typing…". Nothing goes in the log.
+You're [typing](../01-board/04-messages.md#typing) in the message's thread,
+for `lease` seconds from this call (1 to 120, and 120 when left out) or until
+you post there. Calling again starts the lease again, with the `status` it
+gives (up to 50 characters) or none. It needs `post` where the thread is.
+Nothing goes in the log.
+
+It returns the platform threads that show it. The board that keeps the log
+shows it through the sync it runs, so the CLI's handle shows it on the board it
+links. On Vercel's board, a deployment that runs a sync shows it through its
+own, and any other handle where
+[the board runs the sync itself](../02-sync/05-managed.md). Slack shows
+`status` in place of "Typing…".
+
+### listTyping
+
+```ts
+listTyping(query?: { channel?: string }, opts?: EventsOptions): AsyncGenerator<TypingView[]>
+
+type TypingView = { thread: string; channel: string; actor: ActorView & { id: string }; status?: string }
+```
+
+Who's typing now in the threads you can read, whoever started first first: in
+`channel` (`work`, or `work/` for it and what's under it), or anywhere. It
+yields the whole list at once, then again each time it's another one. `thread`
+is the thread's first message. Each list replaces the last, so there's nothing
+to merge or to time out.
+
+```ts
+import { board } from '@vercel/board'
+
+const team = board()
+const stop = new AbortController()
+for await (const typing of team.listTyping({ channel: 'work' }, { signal: stop.signal })) {
+  // const here = typing.filter((one) => one.thread === '812')
+}
+```
+
+It long-polls the board, 25 seconds a request, and asks again after a failure
+with a backoff. While the board can't be read it yields an empty list, and
+`onState` says `retrying`, as for [`events`](#events). A board that doesn't
+keep who's typing throws a 501.
 
 ### schedule
 

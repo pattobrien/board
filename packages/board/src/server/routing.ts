@@ -33,7 +33,7 @@ export const METHODS: readonly Method[] = [
   'tasks', 'createTask', 'createTasks', 'createdTasks', 'claimReadyTask', 'claimTask', 'renewTask', 'releaseTask', 'completeTask', 'failTask', 'blockTask', 'unblockTask', 'reopenTask', 'assignTask', 'setTaskNeeds', 'cancelTask',
   'grants', 'createGrant', 'createGrants', 'updateGrant', 'explain', 'revokeGrant', 'schemas', 'schema', 'createSchema', 'upload', 'attachment', 'uploadStart', 'uploadFinish', 'watchers', 'register', 'matches', 'ack', 'events',
   'syncImport', 'syncReceipt', 'syncThread', 'syncFind', 'syncCopies', 'inboxPush', 'inboxNext', 'inboxAck', 'inbox',
-  'typing', 'readSource', 'joinSource', 'synced', 'linked',
+  'typing', 'listTyping', 'readSource', 'joinSource', 'synced', 'linked',
 ]
 
 /** The task methods: a backend that keeps no tasks answers each with 501 `no_tasks`. */

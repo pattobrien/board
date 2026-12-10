@@ -143,6 +143,19 @@ const WALK: Record<RouteName, Walk> = {
     { method: 'POST', path: `/messages/${secret.reply}/typing`, body: {}, status: 404 },
     { method: 'POST', path: `/messages/${open.root}/typing`, body: {}, status: 403 },
   ],
+  // The keeper is typing in `secret` and the host in `open`: the walker hears of the host alone, however it asks.
+  listTyping: ({ open }) => [
+    {
+      method: 'GET',
+      path: '/typing',
+      status: 200,
+      check: (body) => {
+        expect(body.typing).toMatchObject([{ thread: String(open.root), channel: 'open', status: 'hello, typing' }])
+        expect(JSON.stringify(body)).not.toMatch(/secret|hush|keeper/)
+      },
+    },
+    ...['?channel=secret', '?channel=secret/'].map((query) => ({ method: 'GET' as const, path: `/typing${query}`, status: 200, check: (body: any) => expect(body.typing).toEqual([]) })),
+  ],
   cancelSchedule: ({ secret, open }) => [
     { method: 'POST', path: `/schedules/${secret.schedule}/cancel`, status: 404 },
     { method: 'POST', path: `/schedules/s${open.schedule}/cancel`, status: 403 },
@@ -362,6 +375,10 @@ async function setup() {
   expect((await keeper('GET', '/tasks/batch/secret-plan')).body.tasks).toMatchObject([{ text: 'hush, a plan' }])
   // And more is written where it once read, which it still follows: none of that may reach it now.
   await keeper('POST', '/messages', { re: was, text: `hush, since @[${walker}]` })
+  // Someone is typing in each, for as long as the walk takes.
+  expect((await keeper('POST', `/messages/${reply}/typing`, { status: 'hush, typing' })).status).toBe(200)
+  expect((await host('POST', `/messages/${openRoot}/typing`, { status: 'hello, typing' })).status).toBe(200)
+  expect((await keeper('GET', '/typing')).body.typing).toHaveLength(2)
   const fixture: Fixture = { secret: { root, reply, schedule, file, task }, open: { root: openRoot, schedule: openSchedule, task: openTask }, inbox }
   return { board, fixture, outsider }
 }

@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { parseArgs } from 'node:util'
-import { ACTORS_LIMIT_MAX, CHANNELS_LIMIT_MAX, GRANT_BATCH_MAX, THREADS_LIMIT_DEFAULT, THREADS_LIMIT_MAX, type FollowView, type GrantInput, type InboxEventView, type InboxItemView, type Me, type MessageView } from '../api/routes.ts'
+import { ACTORS_LIMIT_MAX, CHANNELS_LIMIT_MAX, GRANT_BATCH_MAX, THREADS_LIMIT_DEFAULT, THREADS_LIMIT_MAX, TYPING_LEASE_S, type FollowView, type GrantInput, type InboxEventView, type InboxItemView, type Me, type MessageView } from '../api/routes.ts'
 import { everyChannel } from '../client/channels.ts'
 import { mentionValue, withMentions } from '../api/tail.ts'
 import { BoardError, type ClaimedTask, type Filters, type ProfileOption, type TaskInBatch, type Written } from '../client/client.ts'
@@ -2135,7 +2135,10 @@ async function run(command: string | undefined, args: string[]): Promise<number>
     case 'typing': {
       const id = messageId(args[0])
       const status = args.slice(1).join(' ').trim()
-      const targets = await client().typing(id, status || undefined)
+      const lease = seconds('lease', TYPING_LEASE)
+      // The board keeps whole seconds.
+      if (lease !== undefined && !Number.isInteger(lease)) throw usage(`--lease takes whole seconds, and ${flags.lease} isn't.`)
+      const targets = await client().typing(id, status || undefined, lease === undefined ? {} : { lease })
       if (flags.json) result({ targets })
       return 0
     }
@@ -2559,14 +2562,18 @@ const TASK_STATES = ['waiting', 'ready', 'claimed', 'blocked', 'completed', 'fai
 /** A task's ID as you'd write it: `#812` or `812`. */
 const taskId = (value: string | undefined) => messageId(value, 'task ID')
 
-/** `--wait` or `--lease` in seconds: a number and a unit, as `schedule` takes a duration. A lease is 30s to 1h. */
-function seconds(flag: 'wait' | 'lease'): number | undefined {
+/** How long a claim may hold its task, and how long typing may last: what `--lease` takes for each. */
+const TASK_LEASE = { least: 30, most: 3600, said: '30s to 1h' }
+const TYPING_LEASE = { least: 1, most: TYPING_LEASE_S, said: '1s to 2m' }
+
+/** `--wait` or `--lease` in seconds: a number and a unit, as `schedule` takes a duration. A lease is within `lease`, a claim's unless said. */
+function seconds(flag: 'wait' | 'lease', lease = TASK_LEASE): number | undefined {
   const value = flags[flag]
   if (value === undefined) return undefined
   const found = /^(\d+(?:\.\d+)?)(s|m|h|d)$/.exec(value)
   if (!found) throw usage(`--${flag} takes a duration like 30s or 10m, and ${value} isn't one.`)
   const total = Number(found[1]) * { s: 1, m: 60, h: 3600, d: 86_400 }[found[2] as 's' | 'm' | 'h' | 'd']
-  if (flag === 'lease' && (total < 30 || total > 3600)) throw usage(`--lease takes 30s to 1h, and ${value} isn't in it.`)
+  if (flag === 'lease' && (total < lease.least || total > lease.most)) throw usage(`--lease takes ${lease.said}, and ${value} isn't in it.`)
   return total
 }
 

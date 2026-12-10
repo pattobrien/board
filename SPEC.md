@@ -248,8 +248,8 @@ rejects an option on the call it doesn't belong to; nothing checks at runtime.
   and `vercel()` answer through the binding. On `local()` they work from the
   CLI against the board that runs the sync; on Vercel's board, whose API keeps
   no platform's app for a deployment, only from the deployment that runs it:
-  typing from any other handle is the API's to show, where the syncs the board
-  runs itself have the thread (see [Typing](#typing)). A board that runs
+  the API keeps who's typing for every handle, and shows it where the syncs the
+  board runs itself have the thread (see [Typing](#typing)). A board that runs
   no such entry answers 404 `not_synced_here` for a source read.
 - **SSE is built from `events`,** the long-poll: `board()` loops it, sends each
   event with `id: <its cursor>`, and a bare `id:` when a page's cursor moved
@@ -283,9 +283,9 @@ checked with `@vercel/board/conformance`.
   runs in the deployment, as its project (see [Sync](#sync)): the API keeps
   sync's records and says which of the project's deployments holds each key.
   `readSource` and `typing` go to the sync this deployment runs: a source read
-  for an entry it doesn't run answers 404 `not_synced_here`, and typing from a
-  handle with no sync, the CLI's included, is asked of the API, which shows it
-  where the syncs the board runs itself have the thread and reaches no
+  for an entry it doesn't run answers 404 `not_synced_here`, and typing from
+  any handle, the CLI's included, is told to the API, which keeps it, shows it
+  where the syncs the board runs itself have the thread, and reaches no
   deployment's targets. Only a deployment's
   own credentials register watchers there: its OIDC token. Its watchers run as
   [watchers woken by their board](#watchers-woken-by-their-board) says: it registers their tails with the API, which wakes
@@ -2059,7 +2059,8 @@ status.
 | POST | `/messages/:id/delete` | `{}` |
 | POST | `/messages/:id/reactions` | `{ emoji, remove?: true }` |
 | POST | `/messages/:id/labels` | `{ set?, unset? }` |
-| POST | `/messages/:id/typing` | `{ status? }`: show typing in the platform threads the message's thread is synced to. Answers `{ targets }`, the external threads that took it. Writes nothing to the log |
+| POST | `/messages/:id/typing` | `{ status?, lease? }`: the caller is typing in the message's thread, for `lease` seconds. Answers `{ targets }`, the external threads that show it. Writes nothing to the log |
+| GET | `/typing` | `{ typing, cursor }`: who's typing now where the caller reads. Query: `channel`, `after`, `wait`. See [Typing](#typing) |
 | GET | `/events` | The event feed: SSE when `Accept: text/event-stream`, otherwise a JSON long-poll with `wait=<s>`. Takes the same filters as `/messages`, plus `after` and `all` |
 | GET | `/inbox/:key` | Raw platform events for a sync entry, newest first. Filters: `channel`, `limit`. Needs `sync` in every channel for the board's own inbox |
 | GET | `/sources/:key/read` | `?target&limit`: a platform channel, thread, or permalink read on demand through sync entry `key`, on the board that runs it (404 `not_synced_here` elsewhere). Needs `manage` in every channel |
@@ -2135,7 +2136,7 @@ const msg = await team.post('errors-www', 'deploy failed')   // or { text, label
 await team.reply(msg.id, 'rolled back to d4e5f6')
 await team.react(msg.id, 'eyes')
 await team.label(msg.id, { set: { status: 'investigating' } })
-await team.typing(msg.id, 'running tests…')                 // "typing…" where it's synced (Slack shows the status); nothing in the log
+await team.typing(msg.id, 'running tests…')                 // you're typing there, on the board and where it's synced (Slack shows the status); nothing in the log
 
 const shot = await team.upload({ data: await readFile('after.png'), name: 'after.png' })   // a Blob or bytes; type from the Blob or the name; { signal, onProgress } stops it and hears how far it is
 await team.reply(msg.id, { text: 'fixed, see after', attachments: [shot] })
@@ -2390,8 +2391,8 @@ board sync <channel> slack/vercel:<#channel> [--workspace <domain|id>]   on Verc
 board sync <channel> <connector> [--raw]       on Vercel's board: bring a Vercel Connect connector's events in (jira/acme); --raw attaches each as event.json
 board sync remove <sync>                       stop one, by its ID
 board syncs [channel]                          the syncs the board runs itself, each with its state and why it isn't running
-board typing <id> [status]                     show typing in the thread's synced platform threads;
-                                                Slack shows the status, if given, instead of "Typing…"
+board typing <id> [status] [--lease <duration>]   show that you're typing in a thread, on the board and where it's synced, for two minutes
+                                                or the lease (1s to 2m); the status, if given, shows instead of "Typing…"
 
 board sources                                 the board's sources (sync entries) and their platforms
 board sources <key> events [channel] [--limit N]  a sync entry's raw platform events, for debugging sync ("did Slack send it?")
@@ -3082,28 +3083,51 @@ dead-letters and holds up its thread's lane.
 
 ### Typing
 
-`POST /messages/:id/typing`, `board.typing(id)`, or `vb typing <id>` shows
-typing in the platform threads the answering board's sync delivers the
-message's thread to, through the adapter's `startTyping`: on `local()`, the
-sync that runs beside it, and on Vercel's board, the sync of the deployment
-that calls it. It's ephemeral: nothing is written to the log, and it
-isn't synced or replayed.
+`POST /messages/:id/typing`, `board.typing(id, status?, { lease })`, or
+`vb typing <id> [status] [--lease <duration>]` says the caller is typing in the
+message's thread. The board keeps one entry for an actor in a thread: the
+thread, its channel, the actor, and the status, until its lease runs out
+(`lease` seconds from the call, 1 to 120, and 120 when left out) or the actor
+posts in the thread. A call replaces the actor's last one there. Nothing stops
+it: a composer calls every few seconds with a short lease, as Slack's and
+Discord's clients do, and what isn't said again runs out. It's never in the
+log: no event, nothing synced in, nothing replayed.
 
-On Vercel's board, a handle that runs no sync, the CLI's included, asks the
-API (`POST /boards/:board/messages/:id/typing`), which shows typing where the
-syncs the board runs itself (`/syncs`) deliver the thread: under its thread in
-a mirrored Slack channel. It answers the same `{ targets }`. A deployment's sync is shown only from its
-own deployment, and a deployment that runs one asks only its own.
+`GET /typing?channel=&after=&wait=`, or `board.listTyping({ channel })`, answers
+everyone typing now in the threads the caller reads, whoever started first
+first, with a `cursor` that names the list: the same list has the same cursor.
+A read `after` a cursor is held, `wait` seconds at most, while the list is
+still that one, and answers when someone starts, says something else, posts,
+or a lease runs out. Every answer is the whole list, so a reader merges
+nothing and runs no timer. The handle's `listTyping` loops that read, yields each
+new list, and yields an empty one while the board can't be read.
 
+- **Where it's kept.** `local()` and `postgres()` keep it in the memory of the
+  process that serves the board, so a reader another process serves doesn't
+  hear of it. Vercel's API keeps it for every reader of a team's board
+  (`POST /boards/:board/messages/:id/typing`, `GET /boards/:board/typing`),
+  and holds one read 25 seconds at most, which `vercel()` loops.
+- **Platforms show it too,** through the adapter's `startTyping`: on
+  `local()`, the sync that runs beside it. On Vercel's board, the API shows it
+  where the syncs the board runs itself (`/syncs`) deliver the thread, under
+  its thread in a mirrored Slack channel, and a deployment that runs a sync
+  shows it through its own as well. The answer's `targets` lists the external
+  threads that took it, and an unsynced thread answers `{ targets: [] }`.
+- **At each call.** `local()` and a deployment's sync on Vercel's board show a
+  platform typing every time it's said, since how long a platform shows it is
+  the platform's: two minutes on Slack, seconds elsewhere. Vercel's API, which
+  shows it only on Slack, tells Slack when it starts and when its status
+  changes, again after a post in the thread (Slack takes a status down when
+  the app posts), and once a minute while it goes on.
 - **Best-effort,** like edits and reactions: a platform that fails is skipped
-  and logged, and the response's `targets` lists the external threads that took
-  it. An unsynced thread answers `{ targets: [] }`.
+  and logged.
 - **Slack** sets the thread's assistant status, which shows under the thread,
   in channel threads too, until the app posts or about two minutes pass. An
   optional `status` (up to 50 characters: `vb typing <id> "running tests…"`)
   replaces the default "Typing…". **GitHub** has no
   typing, so it's a no-op.
-- It needs `post` and `read` in the thread's channel.
+- It needs `post` and `read` in the thread's channel, and a reader hears of
+  typing only where it reads.
 - On Vercel's board, a deployment's sync reads the thread's first message and
   its 20 newest replies, in one request, and where its sync has the thread:
   never the thread whole. The `latest` a provider's `startTyping` is given is

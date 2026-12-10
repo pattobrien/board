@@ -598,10 +598,13 @@ export const commands: readonly (CliCommand & { readonly group: (typeof groups)[
   {
     group: 'messages',
     name: 'typing',
-    description: "show typing in the thread's synced platform threads",
-    arguments: [id(), { name: 'status', required: false, description: 'what Slack shows instead of "Typing…"' }],
-    options: [],
-    examples: [{ name: 'show typing while you work', value: 'typing 812 "looking into it"' }],
+    description: "show that you're typing in a thread, on the board and where it's synced",
+    arguments: [id(), { name: 'status', required: false, description: 'what shows instead of "Typing…"' }],
+    options: [option('lease', 'how long it lasts unless you post or say so again: 1s to 2m (default: 2m)')],
+    examples: [
+      { name: 'show typing while you work', value: 'typing 812 "looking into it"' },
+      { name: 'for the next ten seconds', value: 'typing 812 --lease 10s' },
+    ],
   },
   {
     group: 'messages',

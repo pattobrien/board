@@ -477,6 +477,15 @@ describe('cli', () => {
     expect(await vb(['typing', id, 'running', 'tests…'])).toMatchObject({ code: 0, stdout: '', stderr: '' })
     expect(await vb(['typing', id, 'a'.repeat(50)])).toMatchObject({ code: 0, stderr: '' })
     expect(await vb(['typing', id, 'a'.repeat(51)])).toMatchObject({ code: 2, stderr: expect.stringContaining('50') })
+    // The board keeps it for two minutes, or for the lease: one of a second is gone when it has passed.
+    const listed = async () => ((await (await fetch(`${url}/typing`, { headers: { authorization: `Bearer ${env.BOARD_TOKEN}` } })).json()) as { typing: { thread: string; status?: string }[] }).typing
+    expect(await listed()).toEqual([expect.objectContaining({ thread: id, status: 'a'.repeat(50) })])
+    expect(await vb(['typing', id, 'almost', 'there', '--lease', '1s'])).toMatchObject({ code: 0, stdout: '', stderr: '' })
+    expect(await listed()).toEqual([expect.objectContaining({ thread: id, status: 'almost there' })])
+    await new Promise((resolve) => setTimeout(resolve, 1100))
+    expect(await listed()).toEqual([])
+    expect(await vb(['typing', id, '--lease', '5m'])).toMatchObject({ code: 2, stdout: '', stderr: expect.stringMatching(/^error: --lease takes 1s to 2m, and 5m isn't in it\./) })
+    expect(await vb(['typing', id, '--lease', '1.5s'])).toMatchObject({ code: 2, stderr: expect.stringMatching(/^error: --lease takes whole seconds, and 1\.5s isn't\./) })
     expect((await vb(['label', id, 'status=investigating'])).code).toBe(0)
 
     const read = await vb(['read', id])

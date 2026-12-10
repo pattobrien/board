@@ -1379,15 +1379,18 @@ error: Can't create tasks in migration. A task's needs are tasks you can read, o
 ### typing
 
 ```text
-vb typing <id> [status]
+vb typing <id> [status] [--lease <duration>]
 ```
 
-Shows typing in every platform thread the message's thread is synced to,
-through the sync the board runs: on Vercel's board, the
+Says you're [typing](../01-board/04-messages.md#typing) in the message's
+thread, with the status (up to 50 characters) in place of "Typing…". It lasts
+two minutes, or `--lease` (`1s` to `2m`), from this call, and ends when you
+post in the thread. Nothing is written to the log.
+
+Every platform thread the thread is synced to shows it too, through the sync
+the board runs: on Vercel's board, the
 [syncs the board runs itself](../02-sync/05-managed.md), a mirrored Slack
-channel's. Slack shows the status (up to 50 characters)
-in place of "Typing…". Nothing is written to the log.
-`--json` prints the threads that took it.
+channel's. `--json` prints the threads that took it.
 
 ## Sync and debugging
 
