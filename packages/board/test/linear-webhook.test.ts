@@ -2,8 +2,10 @@ import { createHmac } from 'node:crypto'
 import { createLinearAdapter } from '@chat-adapter/linear'
 import type { Adapter } from 'chat'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { linear, teams } from '../src/sync/linear.ts'
+import { linear, teams, type LinearAttachmentEvent, type LinearDocumentEvent, type LinearEvent, type LinearPullRequest } from '../src/sync/linear.ts'
+import { mirror, render, type SyncFn } from '../src/sync/fn.ts'
 import type { ReceivedEvent } from '../src/sync/provider.ts'
+import type { SyncResult } from '../src/sync/events.ts'
 import { BOARD_URL, caller, personToken, testBoard } from './harness.ts'
 import { NewLabels } from '../src/contract/schemas.ts'
 
@@ -15,6 +17,18 @@ const ada = { id: 'user-ada', name: 'Ada Lovelace', url: 'https://linear.app/acm
 const board = { id: BOT, name: 'board', url: 'https://linear.app/acme/profiles/board', type: 'OauthClient' }
 const issue = { id: ISSUE, identifier: 'ENG-12', title: 'Sync Linear to the board', url: 'https://linear.app/acme/issue/ENG-12/sync-linear-to-the-board' }
 const thread = `linear:ENG:${ISSUE}`
+const ATTACHMENT = '9c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f'
+const PULL = '5d6e7f8a-9b0c-4d1e-8f2a-3b4c5d6e7f8a'
+const DOCUMENT = '8b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e'
+const attachment = { id: ATTACHMENT, issueId: ISSUE, title: 'Sync runbook', subtitle: 'How to replay a delivery', url: 'https://example.com/runbooks/sync', metadata: {}, sourceType: 'unknown', groupBySource: false }
+const pull = {
+  id: PULL, issueId: ISSUE, title: 'feat(sync): mirror Linear', subtitle: 'acme/web#93', url: 'https://github.com/acme/web/pull/93', sourceType: 'github', groupBySource: true,
+  source: { type: 'github', pullRequestId: 'pull-93' },
+  metadata: { number: 93, repoLogin: 'acme', repoName: 'web', status: 'open', draft: true, title: 'feat(sync): mirror Linear', branch: 'ada/eng-12-mirror-linear', url: 'https://github.com/acme/web/pull/93', linkKind: 'closes', mergedAt: null },
+}
+const integration = { id: 'integration-github', service: 'github', type: 'integration' }
+const document = { id: DOCUMENT, issueId: ISSUE, title: 'Sync design', content: 'How the mirror works.', slugId: '0a1b2c3d4e5f' }
+const documentUrl = 'https://linear.app/acme/document/sync-design-0a1b2c3d4e5f'
 
 const readIssue = {
   ...issue, description: 'Line numbers are not read out.', createdAt: '2026-10-29T10:00:00Z', priority: 2, priorityLabel: 'High',
@@ -35,7 +49,7 @@ beforeEach(() => {
     calls.push({ query, variables })
     const answer = (data: unknown) => new Response(JSON.stringify({ data }), { headers: { 'content-type': 'application/json' } })
     if (query.includes('LinearAdapterViewerOrganization')) return answer({ viewer: { id: BOT, displayName: 'board', organization: { id: 'org-1' } } })
-    if (/query teams/i.test(query)) return answer({ teams: { nodes: [{ id: 'team-eng', key: 'ENG', name: 'Engineering' }], pageInfo: { hasNextPage: false } } })
+    if (/query teams/i.test(query)) return answer({ teams: { nodes: [{ id: 'team-eng', key: 'ENG', name: 'Engineering' }, { id: 'team-ops', key: 'OPS', name: 'Operations' }], pageInfo: { hasNextPage: false } } })
     if (/^\s*query issue\(/i.test(query)) {
       return answer({ issue: { ...issue, description: 'Comments and states, both ways.', priority: 2, priorityLabel: 'High', team: { id: 'team-eng' }, state: { id: 'state-todo' }, reactions: [], sharedAccess: { isShared: false, sharedWithCount: 0, viewerHasOnlySharedAccess: false, sharedWithUsers: [], disallowedIssueFields: [] } } })
     }
@@ -60,8 +74,8 @@ afterEach(() => vi.unstubAllGlobals())
 
 const apiCalls = () => calls.filter((call) => !call.query.includes('LinearAdapterViewerOrganization'))
 
-function setup(adapter: Adapter = createLinearAdapter({ apiKey: 'lin_api_test', webhookSecret: secret, userName: 'board' }) as unknown as Adapter) {
-  const provider = linear({ adapter }, teams({ ENG: 'dev' }))
+function setup(adapter: Adapter = createLinearAdapter({ apiKey: 'lin_api_test', webhookSecret: secret, userName: 'board' }) as unknown as Adapter, sync: SyncFn<LinearEvent> = teams({ ENG: 'dev' })) {
+  const provider = linear({ adapter }, sync)
   const send = async (payload: Record<string, unknown>) => {
     const body = JSON.stringify({ organizationId: 'org-1', webhookId: 'hook-1', webhookTimestamp: Date.now(), ...payload })
     const request = new Request('https://board.test/webhooks/linear', {
@@ -209,6 +223,94 @@ it('marks a description change as a redraw of the root', async () => {
   expect(received.map((r) => r.event)).toMatchObject([{ retitled: true, body: 'New steps' }])
 })
 
+it("sends an attachment or a document on an issue as an event of its own type, to every mapped team's thread for it, asking Linear nothing", async () => {
+  const { send } = setup(undefined, teams({ ENG: 'dev', ops: 'ops' }))
+  const sent = async (payload: Record<string, unknown>, said: { type: string; title: string; url: string }) => {
+    const { received } = await send({ actor: ada, ...payload })
+    expect(received.map((r) => r.event)).toEqual(['ENG', 'OPS'].map((team) => ({
+      kind: 'lifecycle', channel: `linear:${team}`, thread: `linear:${team}:${ISSUE}`, ...said,
+      labels: {}, unset: [], reply: null, createRoot: false,
+      author: { id: 'linear:user:user-ada', handle: 'ada', name: 'Ada Lovelace', avatar: 'https://avatars.test/ada.png', isBot: false },
+    })))
+    expect(new Set(received.map((r) => r.dedupe)).size).toBe(2)
+    expect(received.map((r) => r.raw)).toMatchObject([{ type: payload.type, data: { issueId: ISSUE } }, { type: payload.type, data: { issueId: ISSUE } }])
+  }
+  await sent({ type: 'Attachment', action: 'create', data: attachment }, { type: 'attachment.added', title: attachment.title, url: attachment.url })
+  await sent({ type: 'Attachment', action: 'update', data: { ...attachment, title: 'Sync runbook, v2' }, updatedFrom: { title: attachment.title } }, { type: 'attachment.updated', title: 'Sync runbook, v2', url: attachment.url })
+  await sent({ type: 'Attachment', action: 'remove', data: attachment }, { type: 'attachment.removed', title: attachment.title, url: attachment.url })
+  await sent({ type: 'Document', action: 'create', url: documentUrl, data: document }, { type: 'document.added', title: document.title, url: documentUrl })
+  await sent({ type: 'Document', action: 'update', url: documentUrl, data: { ...document, title: 'Sync design, v2' }, updatedFrom: { title: document.title } }, { type: 'document.updated', title: 'Sync design, v2', url: documentUrl })
+  await sent({ type: 'Document', action: 'remove', url: documentUrl, data: document }, { type: 'document.removed', title: document.title, url: documentUrl })
+  expect(apiCalls()).toEqual([])
+})
+
+it("types an attachment's event with its ID, and the pull request Linear's GitHub integration says it links to", async () => {
+  const { provider, send } = setup()
+  const typed = async (payload: Record<string, unknown>) => {
+    const { received } = await send({ type: 'Attachment', actor: ada, ...payload })
+    expect(received).toHaveLength(1)
+    return provider.event({ id: '812', key: 'linear', event: received[0]!.event, raw: received[0]!.raw })
+  }
+  const open = { repo: 'acme/web', number: 93, status: 'open', draft: true }
+  expect(await typed({ action: 'create', data: pull, actor: integration })).toMatchObject({
+    type: 'attachment.added', platform: 'linear', channel: 'linear:ENG', thread,
+    attachmentId: PULL, title: pull.title, url: pull.url, pullRequest: open, author: { id: 'linear:user:integration-github', handle: 'github', name: 'github', isBot: true },
+  })
+  const updated = await typed({ action: 'update', data: { ...pull, metadata: { ...pull.metadata, status: 'merged', draft: false, mergedAt: '2026-11-02T09:00:00Z' } }, updatedFrom: { metadata: pull.metadata, updatedAt: '2026-11-01T09:00:00Z' } })
+  expect(updated).toMatchObject({ type: 'attachment.updated', attachmentId: PULL, pullRequest: { ...open, status: 'merged', draft: false } })
+  expect(updated).toHaveProperty('previous', { pullRequest: open })
+  expect(await typed({ action: 'update', data: { ...attachment, title: 'Sync runbook, v2', url: 'https://docs.test/runbook-v2' }, updatedFrom: { title: attachment.title, url: attachment.url } })).toHaveProperty('previous', { title: attachment.title, url: attachment.url })
+  expect(await typed({ action: 'update', data: pull })).toHaveProperty('previous', {})
+  expect(await typed({ action: 'create', data: pull, updatedFrom: { title: 'Earlier' } })).not.toHaveProperty('previous')
+  expect(await typed({ action: 'remove', data: pull })).toMatchObject({ type: 'attachment.removed', attachmentId: PULL, title: pull.title, url: pull.url, pullRequest: open })
+
+  expect(await typed({ action: 'create', data: attachment })).toMatchObject({ type: 'attachment.added', attachmentId: ATTACHMENT, title: attachment.title, url: attachment.url, pullRequest: null })
+  expect(await typed({ action: 'remove', data: attachment })).toMatchObject({ type: 'attachment.removed', attachmentId: ATTACHMENT, pullRequest: null })
+  expect(await typed({ action: 'create', data: { ...attachment, url: pull.url, metadata: pull.metadata } })).toMatchObject({ url: pull.url, pullRequest: null })
+  expect(await typed({ action: 'create', data: { ...pull, metadata: { number: 93, status: 'open' } } })).toMatchObject({ attachmentId: PULL, pullRequest: null })
+  const { metadata: _metadata, sourceType: _sourceType, ...bare } = attachment
+  expect(await typed({ action: 'create', data: bare })).toMatchObject({ attachmentId: ATTACHMENT, pullRequest: null })
+})
+
+it("types a document's event with its ID, and the URL its webhook says", async () => {
+  const { provider, send } = setup()
+  const typed = async (payload: Record<string, unknown>) => {
+    const { received } = await send({ type: 'Document', actor: ada, data: document, ...payload })
+    expect(received).toHaveLength(1)
+    return provider.event({ id: '813', key: 'linear', event: received[0]!.event, raw: received[0]!.raw })
+  }
+  const added = await typed({ action: 'create', url: documentUrl })
+  expect(added).toMatchObject({ type: 'document.added', platform: 'linear', channel: 'linear:ENG', thread, documentId: DOCUMENT, title: document.title, url: documentUrl })
+  expect(added).not.toHaveProperty('attachmentId')
+  expect(added).not.toHaveProperty('pullRequest')
+  expect(added).not.toHaveProperty('previous')
+  const updated = await typed({ action: 'update', url: documentUrl, data: { ...document, title: 'Sync design, v2' }, updatedFrom: { title: document.title } })
+  expect(updated).toMatchObject({ type: 'document.updated', documentId: DOCUMENT, title: 'Sync design, v2', url: documentUrl })
+  expect(updated).toHaveProperty('previous', { title: document.title })
+  expect(await typed({ action: 'update', url: documentUrl })).toHaveProperty('previous', {})
+  expect(await typed({ action: 'remove', url: documentUrl })).toMatchObject({ type: 'document.removed', documentId: DOCUMENT, title: document.title, url: documentUrl })
+  expect(await typed({ action: 'create' })).toMatchObject({ type: 'document.added', documentId: DOCUMENT, url: null })
+})
+
+it('sends nothing for an attachment or a document on no issue, or to a sync function that maps no teams', async () => {
+  const { send } = setup()
+  const { issueId: _attachmentIssue, ...looseAttachment } = attachment
+  const { issueId: _documentIssue, ...looseDocument } = document
+  expect(await send({ type: 'Attachment', action: 'create', data: looseAttachment, actor: ada })).toEqual({ status: 200, received: [] })
+  expect(await send({ type: 'Document', action: 'create', url: documentUrl, data: looseDocument, actor: ada })).toEqual({ status: 200, received: [] })
+  expect(await send({ type: 'Document', action: 'create', url: documentUrl, data: { id: DOCUMENT, projectId: 'project-1', title: 'Roadmap' }, actor: ada })).toEqual({ status: 200, received: [] })
+  const own = setup(undefined, async (sync) => void (sync.direction === 'in' && (await sync.import('dev'))))
+  expect(await own.send({ type: 'Attachment', action: 'create', data: attachment, actor: ada })).toEqual({ status: 200, received: [] })
+  expect(await own.send({ type: 'Document', action: 'create', url: documentUrl, data: document, actor: ada })).toEqual({ status: 200, received: [] })
+  expect(apiCalls()).toEqual([])
+})
+
+it('knows the mapped teams through a renderer around the map', async () => {
+  const { send } = setup(undefined, render(({ message }) => message.text, teams({ ENG: 'dev' })))
+  const { received } = await send({ type: 'Attachment', action: 'create', data: attachment, actor: ada })
+  expect(received.map((r) => r.event.thread)).toEqual([thread])
+})
+
 it('never opens a second root for an issue the board opened', async () => {
   const { send } = setup()
   const data = { ...issue, id: OPENED, team: { key: 'ENG' }, state: { name: 'Todo', type: 'unstarted' }, creatorId: BOT }
@@ -345,6 +447,248 @@ it("drops a root's assignee and project labels once they're removed, which Linea
 
   await send({ type: 'Issue', action: 'update', url: issue.url, data: unassigned, updatedFrom: { projectId: 'project-1' }, actor: ada })
   await vi.waitFor(async () => expect((await root())?.labels).toEqual({ issue: 'ENG-12', state: 'backlog' }))
+})
+
+async function mirrored(sync: SyncFn<LinearEvent>) {
+  const adapter = createLinearAdapter({ apiKey: 'lin_api_test', webhookSecret: secret, userName: 'board' }) as unknown as Adapter
+  const board = testBoard({ sync: { linear: linear({ adapter }, sync) } })
+  const julian = caller(board.fetch, await personToken())
+  const send = (payload: Record<string, unknown>, delivery = `delivery-${Math.random()}`) => {
+    const body = JSON.stringify({ organizationId: 'org-1', webhookId: 'hook-1', webhookTimestamp: Date.now(), ...payload })
+    return board.fetch(new Request(`${BOARD_URL}/webhooks/linear`, {
+      method: 'POST', body,
+      headers: { 'content-type': 'application/json', 'linear-delivery': delivery, 'linear-signature': createHmac('sha256', secret).update(body).digest('hex') },
+    }))
+  }
+  const messages = async (channel: string) => (await julian('GET', `/messages?channel=${channel}`)).body.messages as { id: string; re: string | null; text: string; labels: Record<string, string> }[]
+  return { julian, send, messages }
+}
+
+const opened = { ...issue, team: { key: 'ENG' }, state: { name: 'Todo', type: 'unstarted' }, description: 'Comments and states, both ways.' }
+const drawn = `ENG-12: Sync Linear to the board\n${issue.url}\n\nComments and states, both ways.`
+
+it("changes nothing on an issue's root for an attachment or a document a sync function imports as it comes", async () => {
+  const imports: { type: string; attempt: SyncResult }[] = []
+  const { send, messages } = await mirrored(teams({
+    ENG: async (sync) => {
+      if (sync.direction === 'in') imports.push({ type: sync.event.type, attempt: await sync.import('dev') })
+    },
+    OPS: 'ops',
+  }))
+  await send({ type: 'Issue', action: 'create', url: issue.url, data: opened, actor: ada })
+  await vi.waitFor(async () => expect(await messages('dev')).toHaveLength(1))
+  const [root] = await messages('dev')
+  expect(root).toMatchObject({ re: null, text: drawn, labels: { issue: 'ENG-12', state: 'unstarted' } })
+
+  await send({ type: 'Attachment', action: 'create', data: attachment, actor: ada })
+  await send({ type: 'Attachment', action: 'create', data: pull, actor: integration })
+  await send({ type: 'Document', action: 'create', url: documentUrl, data: document, actor: ada })
+  await send({ type: 'Document', action: 'update', url: documentUrl, data: { ...document, title: 'Sync design, v2' }, updatedFrom: { title: document.title }, actor: ada })
+  await send({ type: 'Attachment', action: 'remove', data: attachment, actor: ada })
+  await send({ type: 'Document', action: 'remove', url: documentUrl, data: document, actor: ada })
+  await vi.waitFor(() => expect(imports).toHaveLength(7))
+
+  const unchanged = { root: root!.id, message: null }
+  expect(imports.slice(1)).toEqual([
+    { type: 'attachment.added', attempt: unchanged },
+    { type: 'attachment.added', attempt: unchanged },
+    { type: 'document.added', attempt: unchanged },
+    { type: 'document.updated', attempt: unchanged },
+    { type: 'attachment.removed', attempt: unchanged },
+    { type: 'document.removed', attempt: unchanged },
+  ])
+  expect(await messages('dev')).toEqual([root])
+  expect(await messages('ops')).toEqual([])
+  expect(apiCalls().filter((call) => !/query teams/i.test(call.query))).toEqual([])
+})
+
+it("changes nothing on the board for an attachment or a document when the map names only board channels", async () => {
+  const { send, messages } = await mirrored(teams({ ENG: 'dev', OPS: 'ops' }))
+  const root = async () => (await messages('dev'))[0]
+  await send({ type: 'Issue', action: 'create', url: issue.url, data: opened, actor: ada })
+  await vi.waitFor(async () => expect((await root())?.labels).toEqual({ issue: 'ENG-12', state: 'unstarted' }))
+
+  await send({ type: 'Attachment', action: 'create', data: pull, actor: integration })
+  await send({ type: 'Document', action: 'create', url: documentUrl, data: document, actor: ada })
+  await send({ type: 'Attachment', action: 'remove', data: pull, actor: integration })
+  await send({ type: 'Issue', action: 'update', url: issue.url, data: { ...opened, state: { name: 'In Progress', type: 'started' }, labels: [] }, updatedFrom: { stateId: 'state-todo' }, actor: ada })
+  await vi.waitFor(async () => expect((await root())?.labels).toEqual({ issue: 'ENG-12', state: 'started' }))
+
+  expect(await messages('dev')).toMatchObject([{ re: null, text: drawn }])
+  expect(await messages('ops')).toEqual([])
+  expect(apiCalls().filter((call) => !/query teams/i.test(call.query))).toEqual([])
+})
+
+it('hands a sync function each attachment and each document by its own type, to show on the root as it likes', async () => {
+  const dev = mirror('dev')
+  const attachments: { type: LinearAttachmentEvent['type']; attachmentId: string; title: string; url: string; pullRequest: LinearPullRequest | null }[] = []
+  const documents: { type: LinearDocumentEvent['type']; documentId: string; title: string; url: string | null }[] = []
+  const before: unknown[] = []
+  const { send, messages } = await mirrored(teams({
+    ENG: async (sync) => {
+      if (sync.direction !== 'in') return dev(sync)
+      const { event } = sync
+      switch (event.type) {
+        case 'attachment.added':
+        case 'attachment.updated': {
+          const { type, attachmentId, title, url, pullRequest } = event
+          attachments.push({ type, attachmentId, title, url, pullRequest })
+          if (event.type === 'attachment.updated') before.push(event.previous)
+          const labels: Record<string, string> = pullRequest ? { pr: `${pullRequest.repo}#${pullRequest.number}`, 'pr.state': pullRequest.draft ? 'draft' : pullRequest.status } : { link: url }
+          return void (await sync.import('dev', { labels }))
+        }
+        case 'attachment.removed': {
+          const { type, attachmentId, title, url, pullRequest } = event
+          attachments.push({ type, attachmentId, title, url, pullRequest })
+          // @ts-expect-error only an updated attachment says what it was before
+          void event.previous
+          return void (await sync.import('dev', { unset: pullRequest ? ['pr', 'pr.state'] : ['link'] }))
+        }
+        case 'document.added':
+        case 'document.updated': {
+          const { type, documentId, title, url } = event
+          documents.push({ type, documentId, title, url })
+          if (event.type === 'document.updated') before.push(event.previous)
+          return void (await sync.import('dev', { labels: { doc: title } }))
+        }
+        case 'document.removed': {
+          const { type, documentId, title, url } = event
+          documents.push({ type, documentId, title, url })
+          // @ts-expect-error only an updated document says what it was before
+          void event.previous
+          return void (await sync.import('dev', { unset: ['doc'] }))
+        }
+        default:
+          return void (await sync.import('dev'))
+      }
+    },
+  }))
+  const labels = async () => (await messages('dev'))[0]?.labels
+  const state = { issue: 'ENG-12', state: 'unstarted' }
+  await send({ type: 'Issue', action: 'create', url: issue.url, data: opened, actor: ada })
+  await vi.waitFor(async () => expect(await labels()).toEqual(state))
+
+  await send({ type: 'Attachment', action: 'create', data: pull, actor: integration })
+  await vi.waitFor(async () => expect(await labels()).toEqual({ ...state, pr: 'acme/web#93', 'pr.state': 'draft' }))
+  await send({ type: 'Attachment', action: 'update', data: { ...pull, metadata: { ...pull.metadata, status: 'merged', draft: false } }, updatedFrom: { metadata: pull.metadata }, actor: integration })
+  await vi.waitFor(async () => expect(await labels()).toEqual({ ...state, pr: 'acme/web#93', 'pr.state': 'merged' }))
+  await send({ type: 'Attachment', action: 'create', data: attachment, actor: ada })
+  await vi.waitFor(async () => expect(await labels()).toEqual({ ...state, pr: 'acme/web#93', 'pr.state': 'merged', link: attachment.url }))
+  await send({ type: 'Document', action: 'create', url: documentUrl, data: document, actor: ada })
+  await vi.waitFor(async () => expect(await labels()).toEqual({ ...state, pr: 'acme/web#93', 'pr.state': 'merged', link: attachment.url, doc: 'Sync design' }))
+  await send({ type: 'Document', action: 'update', url: documentUrl, data: { ...document, title: 'Sync design, v2' }, updatedFrom: { title: document.title }, actor: ada })
+  await vi.waitFor(async () => expect(await labels()).toEqual({ ...state, pr: 'acme/web#93', 'pr.state': 'merged', link: attachment.url, doc: 'Sync design, v2' }))
+  // An issue's own event after it keeps them: it owns none of these keys.
+  await send({ type: 'Issue', action: 'update', url: issue.url, data: { ...opened, state: { name: 'In Progress', type: 'started' }, labels: [] }, updatedFrom: { stateId: 'state-todo' }, actor: ada })
+  await vi.waitFor(async () => expect(await labels()).toEqual({ issue: 'ENG-12', state: 'started', pr: 'acme/web#93', 'pr.state': 'merged', link: attachment.url, doc: 'Sync design, v2' }))
+
+  await send({ type: 'Attachment', action: 'remove', data: { ...pull, metadata: { ...pull.metadata, status: 'merged', draft: false } }, actor: integration })
+  await vi.waitFor(async () => expect(await labels()).toEqual({ issue: 'ENG-12', state: 'started', link: attachment.url, doc: 'Sync design, v2' }))
+  await send({ type: 'Attachment', action: 'remove', data: attachment, actor: ada })
+  await send({ type: 'Document', action: 'remove', url: documentUrl, data: { ...document, title: 'Sync design, v2' }, actor: ada })
+  await vi.waitFor(async () => expect(await labels()).toEqual({ issue: 'ENG-12', state: 'started' }))
+
+  const merged = { repo: 'acme/web', number: 93, status: 'merged', draft: false }
+  expect(attachments).toEqual([
+    { type: 'attachment.added', attachmentId: PULL, title: pull.title, url: pull.url, pullRequest: { ...merged, status: 'open', draft: true } },
+    { type: 'attachment.updated', attachmentId: PULL, title: pull.title, url: pull.url, pullRequest: merged },
+    { type: 'attachment.added', attachmentId: ATTACHMENT, title: attachment.title, url: attachment.url, pullRequest: null },
+    { type: 'attachment.removed', attachmentId: PULL, title: pull.title, url: pull.url, pullRequest: merged },
+    { type: 'attachment.removed', attachmentId: ATTACHMENT, title: attachment.title, url: attachment.url, pullRequest: null },
+  ])
+  expect(documents).toEqual([
+    { type: 'document.added', documentId: DOCUMENT, title: 'Sync design', url: documentUrl },
+    { type: 'document.updated', documentId: DOCUMENT, title: 'Sync design, v2', url: documentUrl },
+    { type: 'document.removed', documentId: DOCUMENT, title: 'Sync design, v2', url: documentUrl },
+  ])
+  expect(before).toEqual([{ pullRequest: { ...merged, status: 'open', draft: true } }, { title: 'Sync design' }])
+  expect(await messages('dev')).toMatchObject([{ re: null, text: drawn }])
+  expect(apiCalls().filter((call) => !/query teams/i.test(call.query))).toEqual([])
+})
+
+it("leaves nothing on the board for the teams an attachment's issue isn't in: no root, no label, no error, and no second try", async () => {
+  const errors = vi.spyOn(console, 'error')
+  const warnings = vi.spyOn(console, 'warn')
+  const ran: { thread: string; type: string; attempt: SyncResult }[] = []
+  const linked = (channel: string): SyncFn<LinearEvent> => async (sync) => {
+    if (sync.direction !== 'in') return
+    const { event } = sync
+    const attempt = event.type === 'attachment.added'
+      ? await sync.import(channel, { labels: { link: event.url } })
+      : event.type === 'attachment.removed' ? await sync.import(channel, { unset: ['link'] }) : await sync.import(channel)
+    if (event.type !== 'issue.created') ran.push({ thread: event.thread, type: event.type, attempt })
+  }
+  const { julian, send, messages } = await mirrored(teams({ OPS: linked('ops'), ENG: linked('dev') }))
+  await send({ type: 'Issue', action: 'create', url: issue.url, data: opened, actor: ada })
+  await vi.waitFor(async () => expect(await messages('dev')).toHaveLength(1))
+  const root = (await messages('dev'))[0]!.id
+
+  expect((await send({ type: 'Attachment', action: 'create', data: attachment, actor: ada }, 'delivery-attached')).status).toBe(200)
+  await vi.waitFor(async () => expect((await messages('dev'))[0]?.labels).toEqual({ issue: 'ENG-12', state: 'unstarted', link: attachment.url }))
+  await vi.waitFor(() => expect(ran).toHaveLength(2))
+  // Linear sends it again: each team's event is the one the inbox already has.
+  expect((await send({ type: 'Attachment', action: 'create', data: attachment, actor: ada }, 'delivery-attached')).status).toBe(200)
+  await send({ type: 'Attachment', action: 'remove', data: attachment, actor: ada }, 'delivery-detached')
+  await vi.waitFor(async () => expect((await messages('dev'))[0]?.labels).toEqual({ issue: 'ENG-12', state: 'unstarted' }))
+  await vi.waitFor(() => expect(ran).toHaveLength(4))
+
+  const by = (a: { thread: string; type: string }, b: { thread: string; type: string }) => `${a.type}${a.thread}`.localeCompare(`${b.type}${b.thread}`)
+  expect([...ran].sort(by)).toEqual([
+    { thread, type: 'attachment.added', attempt: { root, message: null } },
+    { thread: `linear:OPS:${ISSUE}`, type: 'attachment.added', attempt: { root: null, message: null } },
+    { thread, type: 'attachment.removed', attempt: { root, message: null } },
+    { thread: `linear:OPS:${ISSUE}`, type: 'attachment.removed', attempt: { root: null, message: null } },
+  ])
+  expect(await messages('ops')).toEqual([])
+  expect(await messages('dev')).toMatchObject([{ re: null, text: drawn }])
+  expect((await julian('GET', `/sync/find?thread=${encodeURIComponent(`linear:OPS:${ISSUE}`)}`)).body).toEqual({ thread: null, message: null })
+  // What stays is the inbox's own record of what it was sent, one per team and delivery.
+  const inbox = ((await julian('GET', '/inbox/linear')).body.events as { channel: string; event: { thread: string; type?: string } }[]).filter((record) => record.event.type?.startsWith('attachment.'))
+  expect(inbox.map((record) => `${record.event.type} ${record.event.thread}`).sort()).toEqual([
+    `attachment.added ${thread}`, `attachment.added linear:OPS:${ISSUE}`, `attachment.removed ${thread}`, `attachment.removed linear:OPS:${ISSUE}`,
+  ])
+  expect(errors).not.toHaveBeenCalled()
+  expect(warnings).not.toHaveBeenCalled()
+  // The map's two teams, checked once each for the first webhook, as for any event: nothing is asked about the attachment.
+  expect(apiCalls().map((call) => call.variables)).toEqual([{ filter: { key: { eq: 'OPS' } } }, { filter: { key: { eq: 'ENG' } } }])
+})
+
+it("keeps no event for a mapped team Linear doesn't have", async () => {
+  const { julian, send, messages } = await mirrored(teams({ ENG: 'dev', GONE: 'gone' }))
+  await send({ type: 'Issue', action: 'create', url: issue.url, data: opened, actor: ada })
+  await send({ type: 'Attachment', action: 'create', data: attachment, actor: ada })
+  await vi.waitFor(async () => expect(await messages('dev')).toHaveLength(1))
+  const inbox = (await julian('GET', '/inbox/linear')).body.events as { event: { thread: string; type?: string } }[]
+  expect(inbox.map((record) => `${record.event.type} ${record.event.thread}`).sort()).toEqual([`attachment.added ${thread}`, `issue.created ${thread}`])
+  expect(await messages('gone')).toEqual([])
+})
+
+it('opens no root for an attachment or a document on an issue the board has not seen, in any team', async () => {
+  const { send, messages } = await mirrored(teams({ ENG: 'dev', OPS: 'ops' }))
+  await send({ type: 'Attachment', action: 'create', data: attachment, actor: ada })
+  await send({ type: 'Document', action: 'create', url: documentUrl, data: document, actor: ada })
+  // The comment after them opens the root, as Linear's API has the issue: one either had opened would be a second.
+  await send({ type: 'Comment', action: 'create', url: `${issue.url}#comment-1`, data: comment('comment-1', 'linked the pull') })
+  await vi.waitFor(async () => expect((await messages('dev')).filter((message) => message.re === null).map((root) => root.labels)).toEqual([{ issue: 'ENG-12', state: 'unstarted', priority: 'high', 'tag.bug': 'Bug' }]))
+  expect((await messages('dev')).map((message) => message.text)).toEqual([drawn, 'linked the pull'])
+  expect(await messages('ops')).toEqual([])
+})
+
+it("shows an attachment on a root the board opened, when a sync function labels it, and leaves the issue's description alone", async () => {
+  const dev = mirror('dev')
+  const { julian, send } = await mirrored(teams({
+    ENG: async (sync) => {
+      if (sync.direction === 'in' && sync.event.type === 'attachment.added') return void (await sync.import('dev', { labels: { link: sync.event.url } }))
+      await dev(sync)
+    },
+  }))
+  const posted = await julian('POST', '/messages', { channel: 'dev', text: 'Mirror attachments too\n\nAnd documents.' })
+  await vi.waitFor(async () => expect(((await julian('GET', `/messages/${posted.body.message.id}/sync`)).body.targets as { thread: string | null }[])[0]?.thread).toBe(`linear:ENG:${OPENED}`))
+  await send({ type: 'Attachment', action: 'create', data: { ...attachment, issueId: OPENED }, actor: ada })
+  const shown = async () => (await julian('GET', `/messages/${posted.body.message.id}`)).body.message as { text: string; labels: Record<string, string> }
+  await vi.waitFor(async () => expect((await shown()).labels).toMatchObject({ link: attachment.url }))
+  expect((await shown()).text).toBe('Mirror attachments too\n\nAnd documents.')
+  expect(calls.some((call) => /issueUpdate\(/.test(call.query))).toBe(false)
 })
 
 it("reads a project's issues on demand, with their properties and descriptions, a page at a time", async () => {
