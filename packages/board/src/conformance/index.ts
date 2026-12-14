@@ -3562,7 +3562,7 @@ const CHECKS: Check[] = [
         const external = { thread: `${key}:${ctx.labels.conformance}:2`, message: '2' }
         await ctx.board.syncReceipt({ kind: 'thread', message: id!, target: external.thread, targetKind: 'thread', cause: 'request' })
         await ctx.board.syncReceipt({ kind: 'message', message: id!, target: external.thread, external })
-        same(JSON.stringify((await ctx.board.syncCopies([id!]))[id!]?.[external.thread]), JSON.stringify(external), 'the copy its receipt recorded')
+        same(canonical((await ctx.board.syncCopies([id!]))[id!]?.[external.thread]), canonical(external), 'the copy its receipt recorded')
         // Readers see where it's synced from the same records, and a link no sync here knows names nothing.
         const { targets } = await ctx.board.sync(id!)
         check(targets.some((row) => row.target === external.thread && row.message === external.message), `where the thread is synced should show the copy its receipt recorded, got ${show(targets)}`)
@@ -3618,7 +3618,7 @@ const CHECKS: Check[] = [
         const file = async () => (await ctx.board.thread(id!)).message.links[0]?.snapshot?.files[0]
         const stored = await file()
         // Provenance is the board's: what it stored, not what the import said of it.
-        same(JSON.stringify(stored?.attachment), JSON.stringify({ id: attachment.id, name: attachment.name, type: attachment.type, size: attachment.size }), "the link's file, as the board stored it")
+        same(canonical(stored?.attachment), canonical({ id: attachment.id, name: attachment.name, type: attachment.type, size: attachment.size }), "the link's file, as the board stored it")
         check((await ctx.board.thread(id!)).message.attachments.length === 0, "a link's file isn't one of the message's own")
         const response = await ctx.board.download(attachment.id)
         same(new TextDecoder().decode(await response.arrayBuffer()), new TextDecoder().decode(bytes), "the link's file's bytes")
