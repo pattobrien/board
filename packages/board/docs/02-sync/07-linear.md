@@ -91,6 +91,8 @@ the board follows the team it's in now. The old thread stays as it was.
 | `issue.created` | A root with the description, labeled `issue=ENG-123`, `state=<type>`, and the issue's properties |
 | `issue.updated` | A new state sets `state`, and properties update their labels; a new title or description edits a root Linear opened. A person's edit to an issue the board hasn't seen opens its root, so older issues come in when they're next touched (a bulk edit brings in a whole view). Automations and archiving don't |
 | `comment` | A reply. Edits and deletes sync too |
+| `attachment.added`, `attachment.updated`, `attachment.removed` | Nothing. A [function](./02-functions.md) reads the link's `title` and `url`, and for a GitHub pull request, `pullRequest`: its `repo`, `number`, `status`, and `draft` |
+| `document.added`, `document.updated`, `document.removed` | Nothing. A function reads the document's `title` and `url` |
 
 `state` is the workflow state's type: `triage`, `backlog`, `unstarted`,
 `started`, `completed`, or `canceled`, the same whatever a team names its states.
@@ -100,6 +102,30 @@ the board follows the team it's in now. The old thread stays as it was.
 vb read dev --label state=started           # what's in progress
 vb wait dev --label state=completed --timeout 1h
 ```
+
+An attachment or a document comes from its own webhook, and nothing is asked of
+Linear for it. An update says what it was before in `previous`: the `title`,
+`url`, or `pullRequest` that changed.
+
+```ts
+linear('linear/acme', teams({
+  ENG: async (sync) => {
+    if (sync.direction !== 'in') return
+    const { event } = sync
+    if (event.type === 'attachment.added' && event.pullRequest) {
+      await sync.import('dev', { labels: { pr: String(event.pullRequest.number) } })
+    }
+  },
+}))
+```
+
+- **The webhook names the issue and not its team,** so the event goes to every
+  team in the map, and `import` answers a `root` only in the team the issue's
+  thread is in. A function acts on that `root`.
+- **It doesn't open a thread.** One on an issue the board hasn't seen is
+  dropped.
+- **It needs `teams()`.** A function you write in its place gets none, and
+  neither does [`linearEvents`](#events-only).
 
 A comment on an issue that opened before you mapped its team still lands: the
 board fetches the issue through Linear's API, creates its root, then posts the

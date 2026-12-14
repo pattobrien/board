@@ -6,11 +6,42 @@ import { envelope, eventSchema } from './events.ts'
 import { UnreadableError, type ProviderDelivery, type ProviderPost, type PersonOf, type ReceivedEvent, type ResolvedTarget, type SyncContext } from './provider.ts'
 import { createLinearAdapter } from '@chat-adapter/linear'
 import { connectLinearAdapter } from '@vercel/connect/chat'
-import { channels, type SyncFn, type SyncUnit } from './fn.ts'
-import { author, bodyOf, handleOf, issueLifecycle, propertiesOf, stateOf, teamOf, type IssuePayload, type User } from './linear-events.ts'
+import { channels, routesOf, type SyncFn, type SyncUnit } from './fn.ts'
+import { AttachmentAdded, AttachmentRemoved, AttachmentUpdated, author, bodyOf, changeLifecycle, changeOf, DocumentAdded, DocumentRemoved, DocumentUpdated, handleOf, issueLifecycle, LinearPullRequest, propertiesOf, stateOf, teamOf, type IssuePayload, type User } from './linear-events.ts'
 import type { SourceMessage, SourceRead } from '../api/routes.ts'
 
-export const LinearEvent = eventSchema('linear', 'comment')
+const [messageEvent, editedEvent, deletedEvent, reactionEvent, lifecycleEvent] = eventSchema('linear', 'comment').options
+
+export { LinearPullRequest }
+
+export const LinearIssueEvent = lifecycleEvent.extend({
+  type: z.enum(['issue.created', 'issue.updated']),
+})
+export type LinearIssueEvent = z.infer<typeof LinearIssueEvent>
+
+export const LinearAttachmentEvent = z.discriminatedUnion('type', [
+  lifecycleEvent.extend(AttachmentAdded.shape),
+  lifecycleEvent.extend(AttachmentUpdated.shape),
+  lifecycleEvent.extend(AttachmentRemoved.shape),
+])
+export type LinearAttachmentEvent = z.infer<typeof LinearAttachmentEvent>
+
+export const LinearDocumentEvent = z.discriminatedUnion('type', [
+  lifecycleEvent.extend(DocumentAdded.shape),
+  lifecycleEvent.extend(DocumentUpdated.shape),
+  lifecycleEvent.extend(DocumentRemoved.shape),
+])
+export type LinearDocumentEvent = z.infer<typeof LinearDocumentEvent>
+
+export const LinearEvent = z.discriminatedUnion('type', [
+  messageEvent,
+  editedEvent,
+  deletedEvent,
+  reactionEvent,
+  LinearIssueEvent,
+  LinearAttachmentEvent,
+  LinearDocumentEvent,
+])
 export type LinearEvent = z.infer<typeof LinearEvent>
 
 export type LinearOptions = {
@@ -153,6 +184,7 @@ export class LinearProvider extends ChatSyncProvider<LinearEvent> {
     const adapter = (typeof given.adapter === 'string'
       ? createLinearAdapter({ ...connectLinearAdapter(given.adapter), mode: 'comments' })
       : given.adapter) as unknown as LinearAdapter
+    const mapped = [...new Set((routesOf(sync)?.keys ?? []).map((team) => team.toUpperCase()))]
     super({
       platform: 'linear',
       person: given.person,
@@ -209,13 +241,24 @@ export class LinearProvider extends ChatSyncProvider<LinearEvent> {
         } catch {
           return []
         }
+        const delivery = headers.get('linear-delivery') ?? `${payload.webhookId}:${payload.webhookTimestamp}`
+        const onIssue = changeLifecycle(payload, adapter.defaultBotUserId)
+        if (onIssue) {
+          // An attachment's or a document's webhook doesn't say its issue's team, and Linear isn't
+          // asked: every mapped team's thread for the issue gets the event, and only the one the
+          // board has takes it.
+          return mapped.map((team) => ({
+            event: { kind: 'lifecycle', channel: `${key}:${team}`, thread: `${key}:${team}:${onIssue.issue}`, ...onIssue.lifecycle, author: onIssue.author },
+            raw: payload,
+            dedupe: `lifecycle:${delivery}:${team}`,
+          }))
+        }
         // An issue the board opened: its root is the board's, recorded when the post returns,
         // so this event only labels it, and never opens a second root for the same issue.
         const found = issueLifecycle(payload, adapter.defaultBotUserId)
         if (!found) return []
         const { data } = payload
         const team = data.team?.key ?? teamOf(data.identifier)!
-        const delivery = headers.get('linear-delivery') ?? `${payload.webhookId}:${payload.webhookTimestamp}`
         return [{
           event: { kind: 'lifecycle', channel: `${key}:${team}`, thread: `${key}:${team}:${data.id}`, ...found.lifecycle, author: found.author },
           raw: payload,
@@ -430,6 +473,6 @@ export class LinearProvider extends ChatSyncProvider<LinearEvent> {
 
   override event(context: SyncContext): LinearEvent {
     const base = envelope(this.platform, context.key, context.event, context.raw ?? {}, context.id)
-    return LinearEvent.parse({ ...base, type: context.event.kind === 'message' ? 'comment' : base.type })
+    return LinearEvent.parse({ ...base, type: context.event.kind === 'message' ? 'comment' : base.type, ...changeOf(context.raw) })
   }
 }
