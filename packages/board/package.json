@@ -74,6 +74,10 @@
       "types": "./dist/backend-postgres/blob-vercel.d.mts",
       "default": "./dist/backend-postgres/blob-vercel.mjs"
     },
+    "./backend-postgres/scheduler-qstash": {
+      "types": "./dist/backend-postgres/scheduler-qstash.d.mts",
+      "default": "./dist/backend-postgres/scheduler-qstash.mjs"
+    },
     "./backend-postgres/scheduler-vercel": {
       "types": "./dist/backend-postgres/scheduler-vercel.d.mts",
       "default": "./dist/backend-postgres/scheduler-vercel.mjs"
@@ -128,6 +132,7 @@
     "@chat-adapter/github": "^4.41.1",
     "@chat-adapter/linear": "^4.41.1",
     "@chat-adapter/slack": "^4.41.1",
+    "@upstash/qstash": "^2.11.0",
     "@vercel/blob": "^2.8.0",
     "@vercel/connect": "^2.3.4",
     "@vercel/queue": "*",
@@ -178,6 +183,9 @@
       "optional": true
     },
     "@chat-adapter/slack": {
+      "optional": true
+    },
+    "@upstash/qstash": {
       "optional": true
     },
     "@vercel/blob": {
