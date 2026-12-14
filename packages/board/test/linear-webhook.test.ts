@@ -292,6 +292,51 @@ it("types a document's event with its ID, and the URL its webhook says", async (
   expect(await typed({ action: 'create' })).toMatchObject({ type: 'document.added', documentId: DOCUMENT, url: null })
 })
 
+it("reads a null actor, updatedFrom, or document URL as one the webhook left out, as Linear sends for its own changes", async () => {
+  const { provider, send } = setup()
+  const typed = async (payload: Record<string, unknown>) => {
+    const { received } = await send(payload)
+    expect(received).toHaveLength(1)
+    const { event, raw } = received[0]!
+    const { raw: _raw, ...typed } = provider.event({ id: '814', key: 'linear', event, raw })
+    return { event, typed }
+  }
+  const same = async (payload: Record<string, unknown>, nulls: Record<string, null>) => {
+    const left = await typed(payload)
+    const sent = await typed({ ...payload, ...nulls })
+    expect(sent).toEqual(left)
+    return sent.typed
+  }
+  const merged = { ...pull, metadata: { ...pull.metadata, status: 'merged', draft: false } }
+  expect(await same({ type: 'Attachment', action: 'update', data: merged, updatedFrom: { metadata: pull.metadata } }, { actor: null })).toMatchObject({
+    type: 'attachment.updated', attachmentId: PULL, pullRequest: { repo: 'acme/web', number: 93, status: 'merged', draft: false },
+    previous: { pullRequest: { repo: 'acme/web', number: 93, status: 'open', draft: true } },
+  })
+  const retitled = await same({ type: 'Document', action: 'update', url: documentUrl, data: { ...document, title: 'Sync design, v2' }, updatedFrom: { title: document.title, updatedAt: '2026-11-03T09:00:00Z' } }, { actor: null })
+  expect(retitled).toMatchObject({ type: 'document.updated', documentId: DOCUMENT, title: 'Sync design, v2', url: documentUrl })
+  expect(retitled).toHaveProperty('previous', { title: document.title })
+  expect(await same({ type: 'Attachment', action: 'update', actor: ada, data: attachment }, { updatedFrom: null })).toHaveProperty('previous', {})
+  expect(await same({ type: 'Document', action: 'update', actor: ada, url: documentUrl, data: document }, { updatedFrom: null })).toHaveProperty('previous', {})
+  expect(await same({ type: 'Document', action: 'create', actor: ada, data: document }, { url: null })).toMatchObject({ type: 'document.added', documentId: DOCUMENT, url: null })
+})
+
+it("sends nothing for the summary Linear writes of a document, and still sends a person's edit to it", async () => {
+  const { provider, send } = setup()
+  const update = { type: 'Document', action: 'update', url: documentUrl, data: document }
+  expect(await send({ ...update, actor: null, updatedFrom: { summary: null } })).toEqual({ status: 200, received: [] })
+  expect(await send({ ...update, actor: null, updatedFrom: { summary: 'How the mirror works, in short.', updatedAt: '2026-11-03T09:00:00Z' } })).toEqual({ status: 200, received: [] })
+  const edited = async (updatedFrom: Record<string, unknown>) => {
+    const { received } = await send({ ...update, actor: ada, updatedFrom })
+    expect(received).toHaveLength(1)
+    return provider.event({ id: '815', key: 'linear', event: received[0]!.event, raw: received[0]!.raw })
+  }
+  const content = await edited({ content: 'How the mirror used to work.', updatedAt: '2026-11-03T09:00:00Z' })
+  expect(content).toMatchObject({ type: 'document.updated', documentId: DOCUMENT, title: document.title, url: documentUrl })
+  expect(content).toHaveProperty('previous', {})
+  expect(await edited({ content: null, updatedAt: '2026-11-03T09:00:00Z' })).toHaveProperty('previous', {})
+  expect(await edited({ title: 'Sync notes', summary: null })).toHaveProperty('previous', { title: 'Sync notes' })
+})
+
 it('sends nothing for an attachment or a document on no issue, or to a sync function that maps no teams', async () => {
   const { send } = setup()
   const { issueId: _attachmentIssue, ...looseAttachment } = attachment
