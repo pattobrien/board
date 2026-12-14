@@ -128,7 +128,7 @@ const Actor = z.object({
 
 const Webhook = z.object({
   action: z.enum(['create', 'update', 'remove']),
-  actor: Actor.optional(),
+  actor: Actor.nullish().transform((actor) => actor ?? undefined),
 })
 
 const AttachmentData = z.object({
@@ -143,7 +143,7 @@ const AttachmentData = z.object({
 const AttachmentPayload = Webhook.extend({
   type: z.literal('Attachment'),
   data: AttachmentData,
-  updatedFrom: AttachmentData.pick({ title: true, url: true, metadata: true }).partial().optional(),
+  updatedFrom: AttachmentData.pick({ title: true, url: true, metadata: true }).partial().nullish().transform((from) => from ?? undefined),
 })
 type AttachmentPayload = z.infer<typeof AttachmentPayload>
 
@@ -155,9 +155,9 @@ const DocumentData = z.object({
 
 const DocumentPayload = Webhook.extend({
   type: z.literal('Document'),
-  url: z.string().optional(),
+  url: z.string().nullish(),
   data: DocumentData,
-  updatedFrom: DocumentData.pick({ title: true }).partial().optional(),
+  updatedFrom: DocumentData.pick({ title: true }).partial().loose().nullish().transform((from) => from ?? undefined),
 })
 type DocumentPayload = z.infer<typeof DocumentPayload>
 
@@ -272,9 +272,18 @@ function documentOf(payload: DocumentPayload): DocumentChange {
   }
 }
 
+const summarized = ({ updatedFrom }: DocumentPayload) =>
+  updatedFrom !== undefined && 'summary' in updatedFrom && Object.keys(updatedFrom).every((key) => key === 'summary' || key === 'updatedAt')
+
+function onIssue(raw: unknown) {
+  const { data: payload } = OnIssuePayload.safeParse(raw)
+  if (!payload || (payload.type === 'Document' && summarized(payload))) return null
+  return payload
+}
+
 /** An attachment or a document on an issue, as its webhook says it. Null for any other webhook. */
 export function changeOf(raw: unknown): AttachmentChange | DocumentChange | null {
-  const { data: payload } = OnIssuePayload.safeParse(raw)
+  const payload = onIssue(raw)
   if (!payload) return null
   return payload.type === 'Attachment' ? attachmentOf(payload) : documentOf(payload)
 }
@@ -286,7 +295,7 @@ type OnIssue = { lifecycle: Lifecycle; author: ExternalAuthor; issue: string }
  * root, and it labels nothing: what one shows is its sync function's to say.
  */
 export function changeLifecycle(raw: unknown, bot: string | null): OnIssue | null {
-  const { data: payload } = OnIssuePayload.safeParse(raw)
+  const payload = onIssue(raw)
   if (!payload) return null
   const { type, title, url } = payload.type === 'Attachment' ? attachmentOf(payload) : documentOf(payload)
   return {
