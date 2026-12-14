@@ -57,6 +57,11 @@
       "types": "./dist/inspect.d.mts",
       "default": "./dist/inspect.mjs"
     },
+    "./backend-http": {
+      "types": "./dist/backend-http.d.mts",
+      "node": "./dist/backend-http.node.mjs",
+      "default": "./dist/backend-http.mjs"
+    },
     "./backend-local": {
       "types": "./dist/backend-local.d.mts",
       "default": "./dist/backend-local.mjs"

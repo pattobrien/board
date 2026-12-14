@@ -82,6 +82,24 @@ describe('board() in a browser', () => {
     )
   }, 60_000)
 
+  it('bundles board({ backend: http(url, { fetch }) }) and nothing from Node, as a browser resolves the package', async () => {
+    await bundle(
+      [
+        "import { board } from '@vercel/board'",
+        "import { http } from '@vercel/board/backend-http'",
+        "export const team = board({ backend: http('https://board.example.com/api/board', { fetch: (input, init) => fetch(input, { ...init, credentials: 'include' }) }) })",
+        "export const posted = (text: string) => team.as('page').post('dev', text)",
+      ],
+      async (dir, files) => {
+        expect(await nodeImports(dir)).toEqual([])
+        const all = Object.values(files).join('\n')
+        // http()'s own default build: it finds no board or credentials in the environment.
+        expect(all).not.toMatch(/env\s*(?:\.\s*BOARD_TOKEN|\[\s*["'`]BOARD_TOKEN)/)
+        expect(all).not.toContain('jwtVerify')
+      },
+    )
+  }, 60_000)
+
   it("bundles Vercel's board by its name, through a fetch of the page's own, with nothing from Node", async () => {
     await bundle(
       [
@@ -180,7 +198,7 @@ class Push extends SyncProvider<z.infer<typeof Schema>> {
   }
 }
 
-describe('a board on another one, on the internal http() of the default build', () => {
+describe('a board on another one, on http() of the default build', () => {
   it('runs its watchers here, following the board it uses', async () => {
     const team = testBoard()
     await team.createGrant({ principals: [{ kind: 'project', project: 'prj_page', environments: ['production'] }], can: { '*': 'all' } })
