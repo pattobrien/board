@@ -171,6 +171,12 @@ export type BoardBinding = {
  */
 export type Trust = {
   grants(): Promise<readonly StoredGrant[]>
+  /**
+   * The access board() hands on for one it decided from `grants`, an array `grants()` answered:
+   * a backend whose grants move with what they name (a local board's, at a channel's rename)
+   * answers one that knows which grants it had. Left out, board() hands on its own.
+   */
+  decided?(access: Access, grants: readonly StoredGrant[]): Access
 }
 
 /**

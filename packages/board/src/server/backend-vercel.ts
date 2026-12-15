@@ -1248,8 +1248,23 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
    * already read answers first, and one the API won't show by ID is looked for in the list, as before.
    */
   const byChannelId = new Map<string, Promise<ApiChannel | null>>()
-  /** A channel an answer to `who` named by both its ID and its name: no caller narrowed as it is asks for it again, by name, and none by ID. */
+  /** The name each channel was last answered with, by its ID: a rename shows as another one. */
+  const lastNamed = new Map<string, string>()
+  /** Drops what's kept of the channel `id` under `name`, for every caller: it was renamed, and that name is free, or another channel's. */
+  const forget = (id: string, name: string) => {
+    channels = null
+    for (const named of namedBy.values()) if (named.get(name)?.id === id) named.delete(name)
+    byChannelId.delete(id)
+    posted.delete(id)
+  }
+  /**
+   * A channel an answer to `who` named by both its ID and its name: no caller narrowed as it is asks for it again, by name, and none by ID.
+   * One answered with another name than before was renamed, by this handle or by anyone: what was kept under its old name goes.
+   */
   const learn = (who: Who, { id, name }: ApiChannel) => {
+    const was = lastNamed.get(id)
+    if (was !== undefined && was !== name) forget(id, was)
+    lastNamed.set(id, name)
     namedTo(who).set(name, { id, name })
     byChannelId.set(id, Promise.resolve({ id, name }))
   }
@@ -4374,6 +4389,23 @@ export function createVercel(options: VercelOptions, environment: VercelEnvironm
     async createChannel(caller, { path }) {
       const { created } = await ensureChannel(whoOf(caller), path)
       return { channel: { path }, created }
+    },
+    async renameChannel(caller, { from, to }) {
+      const who = whoOf(caller)
+      if (from === to) throw badRequest(`${from} is already its path`)
+      // Asked for, not remembered: a channel this handle knew by `from` may have been renamed since.
+      const { channels: [found] } = await api<{ channels: ApiChannel[] }>(who, 'GET', await onBoard(who, '/channels'), { query: { name: from } })
+      if (!found) throw new HttpError(404, 'channel_not_found', `no channel ${from}`)
+      try {
+        // The API moves the name, and with it the grants' lines that decided the channel: what's in a channel is kept by its ID.
+        await api(who, 'PATCH', await onBoard(who, `/channels/${encodeURIComponent(found.id)}`), { body: { operationId: operationId(), name: to } })
+      } catch (error) {
+        if (error instanceof HttpError && error.code === 'channel_name_taken') throw new HttpError(409, 'channel_exists', `${to} is a channel already`)
+        throw error
+      }
+      lastNamed.set(found.id, from)
+      learn(who, { id: found.id, name: to })
+      return { channel: { path: to } }
     },
     async actors(caller, { id: only, handle: handles, prefix, after, limit = ACTORS_LIMIT_DEFAULT }, signal) {
       const who = whoOf(caller)

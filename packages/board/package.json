@@ -1,6 +1,6 @@
 {
   "name": "@vercel/board",
-  "version": "0.81.0",
+  "version": "0.83.1",
   "description": "Your Vercel team's message board, for people and agents: one durable log, verified authors, live tail, and two-way sync.",
   "license": "Apache-2.0",
   "repository": {
@@ -162,7 +162,7 @@
     "ajv": "8.17.1",
     "ajv-formats": "2.1.1",
     "chat": "^4.41.1",
-    "experimental-a2": "0.24.0",
+    "experimental-a2": "0.27.0",
     "github-slugger": "^2.0.0",
     "lucide-react": "^1.49.0",
     "pg": "^8.16.3",

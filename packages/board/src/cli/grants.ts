@@ -1,6 +1,6 @@
 // How `grants create`, `update`, and `explain` read their flags, and how explain says its answer.
 // A principal flag starts a principal, and the modifiers after it (`--environment`, `--workflow`,
-// `--claim`, …) belong to it, so the flags are read in the order they were typed: a parser that
+// `--claim`, `--audience`, …) belong to it, so the flags are read in the order they were typed: a parser that
 // groups values by name would lose which principal each modifier is for.
 import type { Protocol } from '../api/protocol.ts'
 import type { Explanation } from '../api/routes.ts'
@@ -35,6 +35,7 @@ const MODIFIERS: Record<string, readonly Kind[]> = {
   'git-branch': ['github'],
   event: ['github'],
   claim: ['oidc'],
+  audience: ['oidc'],
 }
 const fits = (modifier: string) => MODIFIERS[modifier]!.map((kind) => `--${kind}`).join(' or ')
 
@@ -47,6 +48,7 @@ type Started = {
   branch?: string
   event?: string
   claims?: Record<string, string | string[]>
+  audience?: string
 }
 
 const flagOf = (started: Started) => `--${started.prefix}${started.kind}${started.value !== undefined ? ` ${started.value}` : ''}`
@@ -96,6 +98,12 @@ export function principalsIn(tokens: readonly OptionToken[], prefixes: readonly 
         claims[claim] = had === undefined ? one : [...[had].flat(), one]
         break
       }
+      case 'audience': {
+        if (given === '') throw new GrantMisuse(`--audience takes what the issuer's tokens are made out to, like api://board: got ${JSON.stringify(given)}.`)
+        if (last.audience !== undefined) throw new GrantMisuse(`${flagOf(last)} takes one --audience: name the issuer again for another.`)
+        last.audience = given
+        break
+      }
     }
   }
   return started.map((one) => ({ prefix: one.prefix, principal: inputOf(one) }))
@@ -119,7 +127,7 @@ function inputOf(started: Started): PrincipalInput {
         ...(started.event !== undefined ? { event: started.event } : {}),
       }
     case 'oidc':
-      return { kind: 'oidc', issuer: value, claims: started.claims ?? {} }
+      return { kind: 'oidc', issuer: value, claims: started.claims ?? {}, ...(started.audience !== undefined ? { audience: started.audience } : {}) }
     case 'app':
       return { kind: 'app', app: value }
     case 'all-projects':
@@ -188,7 +196,7 @@ export function explainPrincipalOf(tokens: readonly OptionToken[]): { principal:
         if (Array.isArray(value)) throw new GrantMisuse(`explain asks about one token: give --claim ${name} once.`)
         claims[name] = value as string
       }
-      return { principal: { oidc: principal.issuer, claims }, subject: principal.issuer, kind: 'oidc' }
+      return { principal: { oidc: principal.issuer, claims, ...(principal.audience !== undefined ? { audience: principal.audience } : {}) }, subject: principal.issuer, kind: 'oidc' }
     }
     case 'app':
       return { principal: { app: principal.app }, subject: principal.app, kind: 'app' }

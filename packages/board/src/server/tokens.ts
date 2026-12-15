@@ -22,15 +22,27 @@ type Claims = JWTPayload & Record<string, unknown>
 
 const REGISTERED = new Set(['aud', 'exp', 'iat', 'nbf', 'jti'])
 
-/** The claims rules can match on: plain values, bounded, as a schedule stores them. */
-function factsOf(issuer: TokenFacts['issuer'], iss: string, claims: Claims): TokenFacts {
+/**
+ * The claims rules can match on: plain values, bounded, as a schedule stores them. And for a token
+ * made out to something other than `audience`, the board's URL, every audience it was made out to,
+ * once, whether a grant names it yet or not: the grants match it as they are at each request. One
+ * can take a channel from an audience's tokens, so none is left out: a token made out to more of
+ * them than a caller holds is refused.
+ */
+function factsOf(issuer: TokenFacts['issuer'], iss: string, claims: Claims, audience: string): TokenFacts {
   const kept: Record<string, string | number | boolean> = {}
   for (const [name, value] of Object.entries(claims)) {
     if (REGISTERED.has(name) || Object.keys(kept).length >= 64) continue
     if (typeof value === 'number' || typeof value === 'boolean' || (typeof value === 'string' && value.length <= 1000)) kept[name] = value
   }
-  return { issuer, iss, claims: kept }
+  const made = [claims.aud].flat().filter((one): one is string => typeof one === 'string')
+  if (made.includes(audience)) return { issuer, iss, claims: kept }
+  const audiences = [...new Set(made.filter((one) => one.length <= 1000))]
+  if (audiences.length > AUDIENCES_MAX) throw unauthorized(`token from ${iss} is made out to more than ${AUDIENCES_MAX} audiences`)
+  return { issuer, iss, claims: kept, audiences }
 }
+
+const AUDIENCES_MAX = 16
 
 const issuerMatches = (iss: string, accepted: string | RegExp) =>
   typeof accepted === 'string' ? iss === accepted : accepted.test(iss)
@@ -93,7 +105,8 @@ function createVerifier(options: {
   // The only issuers past Vercel's and GitHub's whose tokens are verified, or whose keys are fetched.
   const oidcIssuers = trustedIssuers(options.issuers)
 
-  async function verify(token: string, audience: string): Promise<Principal> {
+  /** `named`: the audiences grants name for each issuer, which its tokens may be made out to instead of `audience`, the board's URL. */
+  async function verify(token: string, audience: string, named?: ReadonlyMap<string, readonly string[]>): Promise<Principal> {
     let iss: string
     try {
       iss = String(decodeJwt(token).iss ?? '')
@@ -114,14 +127,16 @@ function createVerifier(options: {
       const keys = isOidc
         ? (options.auth?.oidc?.[iss] ?? (await keysFor(iss)))
         : ((isVercel ? vercelIssuer : githubIssuer).jwks ?? (await keysFor(iss)))
-      ;({ payload: claims } = (await jwtVerify(token, keys, { issuer: iss, audience })) as {
+      // Only an issuer a grant names has audiences of its own, and only the ones its own grants name.
+      const audiences = isOidc ? [audience, ...(named?.get(iss) ?? [])] : audience
+      ;({ payload: claims } = (await jwtVerify(token, keys, { issuer: iss, audience: audiences })) as {
         payload: Claims
       })
     } catch (error) {
       if ((error as { status?: number }).status === 401) throw error
       throw unauthorized(`invalid token: ${(error as Error).message}`)
     }
-    const facts = factsOf(isOidc ? 'oidc' : isGitHub ? 'github' : 'vercel', iss, claims)
+    const facts = factsOf(isOidc ? 'oidc' : isGitHub ? 'github' : 'vercel', iss, claims, audience)
     const expiresAt = claims.exp ? new Date(claims.exp * 1000) : null
 
     if (isOidc) {
@@ -199,7 +214,8 @@ const environmentBoard: AuthenticateContext = {
 /**
  * The OIDC tokens made out to this board: a request's bearer token, from Vercel (people and
  * deployments), GitHub Actions, an issuer a grant names, or `local`'s (`vb serve`'s), verified
- * for the board's URL. Null for a request with no token, and a 401 for one whose token fails.
+ * for the board's URL, or, from an issuer a grant names, for an audience its grants name. Null for
+ * a request with no token, and a 401 for one whose token fails.
  * Without `request.board`, the board's project is the environment's, and it trusts no issuer past
  * Vercel's and GitHub's.
  */
@@ -219,7 +235,7 @@ export function oidcTokens(options: OidcTokensOptions = {}): (request: CallerReq
           auth: options,
         }).verify,
       }
-    return markVerified(await made.verify(request.credential, request.audience))
+    return markVerified(await made.verify(request.credential, request.audience, board.audiences))
   }
   return Object.assign(authenticate, { [TOKENS]: true })
 }

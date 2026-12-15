@@ -2,7 +2,7 @@
 // Only the local board's engine loads this module; anything else folds with `folds.ts` directly.
 import { reducer } from 'experimental-a2'
 import { boardContract } from './contract.ts'
-import { foldActors, foldMessages, type ActorsState, type ChannelsState, type MessagesState } from './folds.ts'
+import { channelOfPost, foldActors, foldMessages, type ActorsState, type ChannelsState, type MessagesState } from './folds.ts'
 import { own, setOwn } from './own.ts'
 
 export const messagesReducer = reducer({
@@ -28,17 +28,31 @@ const emptyChannel = (path: string) => ({ path, lastIndex: 0, messages: 0, threa
 
 export const channelsReducer = reducer({
   contract: boardContract,
-  // v2 folds `channel.created`: a v1 snapshot an older deployment made may have passed one by.
-  name: 'board.channels.v2',
-  initialState: {} as ChannelsState,
+  // v3 folds `channel.renamed`, as v2 did `channel.created`: a snapshot an older deployment made may have passed one by.
+  name: 'board.channels.v3',
+  initialState: { byPath: {}, moved: {}, renamed: 0 } as ChannelsState,
 }).fold((state, event) => {
+  const { byPath } = state
   if (event.type === 'channel.created') {
-    if (!own(state, event.payload.channel)) setOwn(state, event.payload.channel, emptyChannel(event.payload.channel))
+    if (!own(byPath, event.payload.channel)) setOwn(byPath, event.payload.channel, emptyChannel(event.payload.channel))
+    return state
+  }
+  if (event.type === 'channel.renamed') {
+    // The channel as it was, under its new path. A write renames only one that's there, to a path that's free.
+    const { from, to } = event.payload
+    const entry = own(byPath, from)
+    if (!entry || own(byPath, to)) return state
+    delete byPath[from]
+    entry.path = to
+    setOwn(byPath, to, entry)
+    ;(own(state.moved, from) ?? setOwn(state.moved, from, [])).push({ to, index: event.index })
+    state.renamed = event.index
     return state
   }
   if (event.type !== 'message.posted') return state
-  const { channel, re } = event.payload
-  const entry = own(state, channel) ?? setOwn(state, channel, emptyChannel(channel))
+  const { re } = event.payload
+  const channel = channelOfPost(state, event.payload.channel, re)
+  const entry = own(byPath, channel) ?? setOwn(byPath, channel, emptyChannel(channel))
   entry.lastIndex = event.index
   entry.messages += 1
   if (re === null) entry.threads += 1

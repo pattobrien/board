@@ -8,9 +8,7 @@ const secret = 'test-secret'
 const repository = { id: 1, name: 'board', full_name: 'vercel/board', owner: { id: 2, login: 'vercel' } }
 const vercel = { id: 35613825, login: 'vercel[bot]', type: 'Bot' }
 
-function setup() {
-  const adapter = createGitHubAdapter({ token: 'ghp_test', webhookSecret: secret, userName: 'acme-agents[bot]', botUserId: 1 })
-  const provider = github({ adapter }, repos({ 'vercel/board': 'dev' }))
+function setup(provider = github({ adapter: createGitHubAdapter({ token: 'ghp_test', webhookSecret: secret, userName: 'acme-agents[bot]', botUserId: 1 }) }, repos({ 'vercel/board': 'dev' }))) {
   return async (event: string, payload: unknown) => {
     const body = JSON.stringify(payload)
     const signature = `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`
@@ -66,4 +64,20 @@ it("ignores edits to the board's own comments, which it already has", async () =
   const theirs = { ...own, user: vercel }
   const [edited] = await send('issue_comment', { action: 'edited', comment: theirs, issue, repository, sender: vercel })
   expect(edited?.event).toMatchObject({ kind: 'edited', message: '77', text: 'from the board' })
+})
+
+it("types a comment's raw as the adapter's message, which is what a sync function gets, not GitHub's webhook payload", async () => {
+  const provider = github({ adapter: createGitHubAdapter({ token: 'ghp_test', webhookSecret: secret, userName: 'acme-agents[bot]', botUserId: 1 }) }, repos({ 'vercel/board': 'dev' }))
+  const [created] = await setup(provider)('issue_comment', { action: 'created', comment: comment('Building'), issue, repository, sender: vercel })
+  const event = provider.event({ id: 'e1', key: 'github', event: created!.event, raw: created!.raw })
+  if (event.type !== 'comment') throw new Error(`expected a comment, got ${event.type}`)
+  const { raw } = event
+  // Typed as it comes: these read without a cast.
+  expect([raw.type, raw.prNumber, raw.threadType, raw.comment?.id]).toEqual(['issue_comment', 100, 'pr', 77])
+  expect(raw).toMatchObject({ type: 'issue_comment', prNumber: 100, threadType: 'pr', comment: { id: 77 }, repository: { name: 'board' } })
+  expect(raw).not.toHaveProperty('issue')
+  expect(raw).not.toHaveProperty('pull_request')
+  // A delete is GitHub's payload as it came.
+  const [deleted] = await setup(provider)('issue_comment', { action: 'deleted', comment: comment('Ready'), issue: { ...issue, html_url: 'https://github.com/vercel/board/pull/100' }, repository, sender: vercel })
+  expect(provider.event({ id: 'e2', key: 'github', event: deleted!.event, raw: deleted!.raw }).raw).toMatchObject({ action: 'deleted', issue: { number: 100 } })
 })

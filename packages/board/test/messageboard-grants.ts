@@ -21,7 +21,7 @@ type Stored =
   | { kind: 'user'; userId: string }
   | { kind: 'project'; projectId: string; environments: string[] }
   | { kind: 'github'; repositoryId: string; repository: string; workflow?: string; branch?: string; event?: string }
-  | { kind: 'oidc'; issuer: string; claims: Record<string, string | string[]> }
+  | { kind: 'oidc'; issuer: string; claims: Record<string, string | string[]>; audience?: string }
   | { kind: 'all-users' }
   | { kind: 'all-projects'; environments: string[] }
   | { kind: 'app'; clientId: string }
@@ -38,7 +38,7 @@ export type Who = (
   | { kind: 'user'; userId: string }
   | { kind: 'project'; projectId: string; environment: string }
   | { kind: 'github'; repositoryId: string; repository: string; workflowRef?: string; ref?: string; event?: string }
-  | { kind: 'oidc'; issuer: string; claims: Record<string, string> }
+  | { kind: 'oidc'; issuer: string; claims: Record<string, string>; audiences?: string[] }
   | { kind: 'app'; clientId: string }
 ) & { limit?: Can }
 
@@ -135,7 +135,7 @@ export function fakeGrants(options: {
           const wild = [claims.sub].flat().find((one) => one.includes('*') && subPrefix(one) === null)
           if (wild !== undefined) throw invalid(`a sub's * goes last, after a : or a /: got ${wild}`)
         }
-        return { kind: 'oidc', issuer: input.issuer, claims }
+        return { kind: 'oidc', issuer: input.issuer, claims, ...(input.audience !== undefined ? { audience: input.audience } : {}) }
       }
       case 'app': {
         // A slug or a client ID, kept by client ID.
@@ -210,6 +210,8 @@ export function fakeGrants(options: {
         return (
           who.kind === 'oidc' &&
           who.issuer === principal.issuer &&
+          // A token made out to something other than the API fits only a grant that names it.
+          (who.audiences === undefined || (principal.audience !== undefined && who.audiences.includes(principal.audience))) &&
           Object.entries(principal.claims).every(([name, value]) => {
             const given = who.claims[name]
             if (given === undefined) return false
@@ -376,7 +378,14 @@ export function fakeGrants(options: {
       }
     }
     const issuer = query('oidc')
-    if (issuer !== undefined) return { kind: 'oidc', issuer, claims: Object.fromEntries(url.searchParams.getAll('claim').map((pair) => [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)])) }
+    const audience = query('audience')
+    if (issuer !== undefined)
+      return {
+        kind: 'oidc',
+        issuer,
+        claims: Object.fromEntries(url.searchParams.getAll('claim').map((pair) => [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)])),
+        ...(audience !== undefined ? { audiences: [audience] } : {}),
+      }
     return null
   }
 
@@ -398,6 +407,44 @@ export function fakeGrants(options: {
           return [pattern, said === undefined ? [] : can[said]!.filter((permission) => given.includes(permission))]
         }),
       )
+    },
+    /**
+     * A channel's new name, as the API keeps its access through it, in the rename's own write: the
+     * lines that name the channel go to its new name, and the lines of the nearest pattern that
+     * covers it only under the old one go to `<to>/`, unless what already decides the new name's
+     * subtree gives the same. A 409 `channel_granted` where the channel couldn't keep what it had.
+     * `under` says whether another channel is under `<from>/` and under `<to>/`. Written from
+     * what a board promises, apart from board's own rule, like the rest here.
+     */
+    renamed(from: string, to: string, under: { from: boolean; to: boolean }): void {
+      const naming = (pattern: string) => [...grants.values()].filter((grant) => pattern in grant.can)
+      const gives = (grant: Grant, pattern: string) => [...expand(grant.can[pattern]!)].sort().join(',')
+      /** The same grants at both, each giving the same. */
+      const alike = (one: string, other: string) => naming(one).length === naming(other).length && naming(one).every((grant) => other in grant.can && gives(grant, one) === gives(grant, other))
+      const subtrees = (name: string) => name.split('/').map((_, index, parts) => `${parts.slice(0, parts.length - index).join('/')}/`)
+      const refuse = (why: string) => new GrantRefused(409, 'channel_granted', why)
+      const left = subtrees(from).filter((pattern) => !covers(pattern, to) && naming(pattern).length > 0)
+      const [nearest, farther] = left
+      if (nearest !== undefined && farther !== undefined && !naming(nearest).some((grant) => grant.principals.some((principal) => principal.kind === 'everyone')))
+        throw refuse(`Grants at ${nearest} and ${farther} both decide ${from}.`)
+      const own = naming(from)
+      if (own.length === 0 && nearest === undefined) return
+      const taken = naming(to).length > 0
+      if (taken && !(own.length > 0 && alike(from, to))) throw refuse(`A grant names ${to} already.`)
+      const decides = subtrees(to).find((pattern) => naming(pattern).length > 0)
+      const copied = nearest !== undefined && !(decides !== undefined && alike(nearest, decides))
+      if (copied && naming(`${to}/`).length > 0) throw refuse(`A grant names ${to}/ already.`)
+      if (copied && under.to) throw refuse(`A channel is under ${to}/ already.`)
+      // One write: the new name's lines in, the old one's out.
+      const moved = nearest !== undefined ? naming(nearest) : []
+      for (const grant of own) {
+        if (!taken) grant.can[to] = grant.can[from]!
+        delete grant.can[from]
+      }
+      for (const grant of moved) {
+        if (copied) grant.can[`${to}/`] = grant.can[nearest!]!
+        if (nearest === `${from}/` && !under.from) delete grant.can[nearest]
+      }
     },
     /** The grants routes, under `/boards/:id`: undefined for any other. */
     route(method: string, rest: string, who: Who, by: string, body: Record<string, any>, url: URL): unknown {

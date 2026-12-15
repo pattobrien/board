@@ -63,7 +63,18 @@ const prTypes = ['pr.opened', 'pr.edited', 'pr.ready', 'pr.draft', 'pr.reopened'
 const ciTypes = ['ci.failed', 'ci.passed'] as const
 const issueTypes = ['issue.opened', 'issue.edited', 'issue.closed', 'issue.reopened', 'issue.labeled', 'issue.unlabeled', 'issue.assigned', 'issue.unassigned'] as const
 const [messageEvent, editedEvent, deletedEvent, reactionEvent, lifecycleEvent] = eventSchema('github', 'comment').options
-const githubFields = { subject: GitHubSubject, raw: GitHubPayload }
+/**
+ * A new or edited comment's `raw`: the Chat SDK adapter's message, not GitHub's webhook payload.
+ * Loose and optional, so a field the adapter drops leaves the event in.
+ */
+export const GitHubCommentRaw = z.looseObject({
+  type: z.enum(['issue_comment', 'review_comment']).optional(),
+  comment: z.looseObject({ id: z.number(), body: z.string().optional(), user: z.looseObject({ login: z.string() }).nullable().optional() }).optional(),
+  repository: z.looseObject({ name: z.string(), full_name: z.string().optional(), owner: z.looseObject({ login: z.string() }) }).optional(),
+  prNumber: z.number().optional(),
+  threadType: z.enum(['pr', 'issue']).optional(),
+})
+const githubFields = { subject: GitHubSubject, raw: GitHubCommentRaw }
 const prLifecycle = <T extends string>(type: T) => lifecycleEvent.extend({
   type: z.literal(type), subject: GitHubSubject.extend({ type: z.literal('pull_request') }), raw: GitHubPayload.extend({ pull_request: NativeItem }),
 })
@@ -75,7 +86,8 @@ const ciLifecycle = <T extends string>(type: T) => lifecycleEvent.extend({
   raw: z.looseObject({ action: z.string().optional(), workflow_run: z.looseObject({ name: z.string(), path: z.string(), conclusion: z.string(), head_sha: z.string(), html_url: z.string().optional() }) }),
 })
 export const GitHubEvent = z.discriminatedUnion('type', [
-  messageEvent.extend(githubFields), editedEvent.extend(githubFields), deletedEvent.extend(githubFields), reactionEvent.extend(githubFields),
+  // A delete comes from GitHub's webhook as is (`missed()`), so its `raw` is the payload.
+  messageEvent.extend(githubFields), editedEvent.extend(githubFields), deletedEvent.extend({ subject: GitHubSubject, raw: GitHubPayload }), reactionEvent.extend(githubFields),
   ...prTypes.map(prLifecycle), ...issueTypes.map(issueLifecycle), ...ciTypes.map(ciLifecycle),
 ])
 export type GitHubEvent = z.infer<typeof GitHubEvent>

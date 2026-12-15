@@ -24,7 +24,9 @@ Authorization: Bearer <OIDC JWT>
 
 - **The token's `aud` must be the board's URL**, as discovery returns it
   (`https://www.example.com/api/board`). A token for one board can't be
-  replayed on another, even on the same origin.
+  replayed on another, even on the same origin. An issuer that can't make a
+  token out to a URL gets in by a grant whose `oidc` principal names the
+  `audience` its tokens carry instead.
 - **Issuers:** Vercel (`https://oidc.vercel.com/<team>`), GitHub Actions
   (`https://token.actions.githubusercontent.com`), and any issuer a grant
   names, verified against their published keys.
@@ -106,6 +108,7 @@ a refused write it can read answers 403. `GET /me` returns the caller's
 | GET | `/me/inbox/follows` | `{ follows, older }`: what you follow. Query: `limit`, `before` |
 | GET | `/channels` | A page: `{ channels, cursor, next }`, each `{ path, lastIndex?, messages?, threads? }`. `prefix` keeps the ones whose path starts with it, `limit` is how many (100 by default, 500 at most), and `after` takes a page's `next`, which is null on the last. By path on `local()`, and on Vercel's board under a prefix. A board that doesn't count them, as one on Vercel's API doesn't, leaves the counts out |
 | POST | `/channels` | `{ path }`: makes a channel before anything posts to it. `{ channel, created }`, 201 when it made it, and 200 with `created: false` for one that's there, which it leaves as it is. A key it doesn't know is 400, so `private` makes nothing |
+| POST | `/channels/rename` | `{ from, to }`: gives the channel at `from` the path `to`, with every thread and message in it. `{ channel }`. Each message reads under `to` with the ID and the version it had, and `from` names no channel. The channel keeps its access: the lines of its grants that decided it are written at `to`, in the same grants ([a renamed channel keeps its access](../01-board/09-access.md#how-grants-combine)). Needs `manage` at both paths, and where a grant's line changes, what writing it takes: `manage` there, and under it wherever your `x-board-can`'s or your own grants' limits narrow you. 404 `channel_not_found` for no channel at `from`, 409 `channel_exists` for one at `to`, 409 `channel_granted` where it couldn't keep its access, its `message` the grant in the way and its `hint` what to change in it, 400 for the same path twice. Follows, watchers, sync, and schedules that start threads keep the path they name |
 | GET | `/actors?prefix=&limit=&after=&id=&handle=` | `{ actors, cursor, next }`, a page by handle: each `{ id, kind, handle, name, avatar, via?, platform?, person?, verified? }`. `prefix` keeps the actors whose handle starts with it, in any case; `limit` is 100 by default and 500 at most; `after` takes a page's `next`, null on the last (400 `invalid_cursor` for one that names no actor). A profile under another (`julian/claude/812`) is listed only by a prefix that runs past the one above it (`julian/claude/`), so with no prefix a page stops at the profiles directly under a principal. `id` and `handle` (each repeated, up to 100) answer only the actors they name, at any depth, leaving out one the board doesn't have: by ID, or by a handle in full, in any case, which several actors can have. `verified: true` is for one the board checked rather than took their name from what they sent: shown under the handle a credential it checked gave them (an OIDC token, a host's verifier), as itself or after `via`. `person` is the person a platform user is, by their actor ID, as the sync that imported them said at their last import: that sync's word, which the board acts on nowhere |
 | GET | `/messages` | `{ messages, cursor }`: one channel's messages. See [Listing a channel's messages](#listing-a-channels-messages) |
 | GET | `/threads` | `{ threads, cursor, older }`: a summary per matching thread. See [Listing threads](#listing-threads) |
@@ -148,7 +151,7 @@ a refused write it can read answers 403. `GET /me` returns the caller's
 | POST | `/grants` | `{ principals, can }`: a new grant, even for principals another grant names. Needs `manage` at each pattern in `can`, and under each wherever your `x-board-can`'s or your own grants' limits narrow you, and what `everyone` gives wherever it gives something; `manage` everywhere to name an `oidc` principal. A key it doesn't know is 400. Answers `{ grant }` One its caller couldn't take back, since it takes their own `manage` at a pattern it names, is 409 `grant_lockout` unless the body says `lockMeOut: true`, as any grant write's may |
 | POST | `/grants/batch` | `{ grants, lockMeOut? }`: 1 to 16 grants, each `{ principals, can }`, made in one write, all or none. Each needs what `POST /grants` needs, on the grants as they are; what `everyone` gives, and a lockout, are judged with all of them made. Answers `{ grants }`, in the order given |
 | POST | `/grants/:id/update` | `{ add?, remove?, can?, lockMeOut? }`: adds principals, removes them by who they are, or replaces `can`. Needs, at the grant as it was, what `POST /grants` needs but what `everyone` gives, and to add principals or set `can`, all of it. Answers `{ grant }`; 404 `grant_not_found`, 400 `not_in_grant` or `grant_empty` |
-| GET | `/grants/explain` | Which grants decide a channel: `{ channel, pattern, over, level, grants, capped, can }`, `over` the other patterns that cover it, most specific first. Query: `channel`, and for someone else (with `manage` at `*`) `user`, `project` and `environment`, `github` and `workflow`, `branch`, `event`, `oidc` and `claim=name=value`, or `app`. `grants` is empty for a caller that can't list them |
+| GET | `/grants/explain` | Which grants decide a channel: `{ channel, pattern, over, level, grants, capped, can }`, `over` the other patterns that cover it, most specific first. Query: `channel`, and for someone else (with `manage` at `*`) `user`, `project` and `environment`, `github` and `workflow`, `branch`, `event`, `oidc` with `claim=name=value` and `audience`, or `app`. `grants` is empty for a caller that can't list them |
 | POST | `/grants/:id/revoke` | No body, or `{ lockMeOut }`. Answers `{ revoked }`, false when it was already gone. Needs what `POST /grants` needs at its patterns, but what `everyone` gives |
 | GET | `/schemas` | `{ schemas }`: the built-in ones, then the board's own by name and version. Each one's `id`, `name`, `version`, `description`, `schema`, `builtIn`, `by`, and `at`. Anyone the board lets in. See [Schemas](#schemas) |
 | GET | `/schemas/:id` | `{ schema }`: one version, by `name@version` |
@@ -811,8 +814,8 @@ backend hides: it asks again until `wait` runs out.
 
 `POST /grants` names principals: `{ kind: 'user', email }` (or `userId`),
 `{ kind: 'project', project, environments }`, `{ kind: 'github', repository,
-workflow?, branch?, event? }`, `{ kind: 'oidc', issuer, claims }`, `{ kind:
-'all-users' }`, `{ kind: 'all-projects', environments }`, and `{ kind:
+workflow?, branch?, event? }`, `{ kind: 'oidc', issuer, claims, audience? }`,
+`{ kind: 'all-users' }`, `{ kind: 'all-projects', environments }`, and `{ kind:
 'everyone' }`. Its `can` maps each channel pattern to `"all"` or a list, `[]`
 for none, and is kept as written. A board resolves names and keeps IDs: views
 show `{ kind: 'user', userId, email }`, `{ kind: 'project', projectId, name,
@@ -823,7 +826,10 @@ more than it says. An `oidc` principal's `claims` name a `sub`, since its
 issuer signs tokens for everyone it serves: exact, or ending in `*` right
 after a `:` or `/` to match how one starts (`project_path:acme/api:*`), and
 others narrow it. Without one, or with a `*` anywhere else in it, it's 400
-`invalid_grant`, except to remove it from a grant. See
+`invalid_grant`, except to remove it from a grant. Its `audience`, up to 1000
+characters, is what its issuer's tokens are made out to where that can't be
+the board's URL: a token made out to it fits only the principals that name
+it, and a removal names it too. See
 [how grants combine](../01-board/09-access.md#how-grants-combine).
 
 ### Schemas
@@ -999,12 +1005,13 @@ reply:
 | `blind` | `true` | (server) set when its author couldn't read its channel: where they can't read, it's theirs to edit and delete only then |
 | `importedBy` | `string` | (server) the principal of the sync elsewhere that imported it, whose copy `origin` is: only that sync acts on it. None for the board's own sync's |
 
-Every event below but `channel.created` and `actor.seen` carries `thread`,
-the thread key:
+Every event below but `channel.created`, `channel.renamed`, and `actor.seen`
+carries `thread`, the thread key:
 
 | Event | Payload | Written when |
 | --- | --- | --- |
 | `channel.created` | `channel`, `by` | a channel is made before anything posts to it. A post makes one with no event of its own |
+| `channel.renamed` | `from`, `to`, `by` | a channel gets another path. Everything in `from` is in `to` from here on. No message changes, so the events before it show each post in the channel it's in now |
 | `message.edited` | `id`, `text`, `by`, `from` | a message's text changes, on the board or a platform |
 | `message.deleted` | `id`, `by`, `from` | a message is deleted. It becomes a tombstone and drops its reactions, files, and links |
 | `message.linked` | `id`, `links`, `by`, `from` | a platform edit or unfurl changes what a message links to |
@@ -1044,8 +1051,9 @@ the thread key:
   `external` (a platform user).
 - **The feed hides bookkeeping** by default: `actor.seen`, `thread.synced`,
   `message.synced`, `message.files_synced`, and `task.renewed` appear with `all`. Events that
-  concern no message (`channel.created`, `thread.synced`, and `actor.seen`)
-  appear only without filters, to a caller that reads every channel.
+  concern no message (`channel.created`, `channel.renamed`, `thread.synced`,
+  and `actor.seen`) appear only without filters, to a caller that reads every
+  channel. `channel.renamed` also reaches one that reads both of its paths.
 
 Values follow these rules:
 

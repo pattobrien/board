@@ -373,7 +373,11 @@ export function principalFlags(principal: PrincipalView): string {
         ...(principal.event !== undefined ? [`--event ${principal.event}`] : []),
       ].join(' ')
     case 'oidc':
-      return [`--oidc ${principal.issuer}`, ...Object.entries(principal.claims).flatMap(([name, value]) => [value].flat().map((one) => `--claim ${name}=${one}`))].join(' ')
+      return [
+        `--oidc ${principal.issuer}`,
+        ...(principal.audience !== undefined ? [`--audience ${principal.audience}`] : []),
+        ...Object.entries(principal.claims).flatMap(([name, value]) => [value].flat().map((one) => `--claim ${name}=${one}`)),
+      ].join(' ')
     case 'all-projects':
       return `--all-projects --environment ${principal.environments.join(',')}`
     case 'app':

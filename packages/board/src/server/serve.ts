@@ -39,6 +39,7 @@ import {
   ChannelsQuery,
   ActorsQuery,
   CreateChannelBody,
+  RenameChannelBody,
   Ref,
   RegisterBody,
   ManagedSyncBody,
@@ -177,6 +178,8 @@ async function inputOf(name: Method, request: Request, url: URL, params: Record<
       return PostBody.parse(await body())
     case 'createChannel':
       return CreateChannelBody.parse(await body())
+    case 'renameChannel':
+      return RenameChannelBody.parse(await body())
     case 'schedule':
       return ScheduleBody.parse(await body())
     case 'createSync':

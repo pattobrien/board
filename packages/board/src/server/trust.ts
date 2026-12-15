@@ -3,7 +3,7 @@ import { createServer } from 'experimental-a2/server'
 import type { Protocol } from '../api/protocol.ts'
 import type { GrantView, PrincipalView } from '../api/routes.ts'
 import { ACCESS_SESSION, accessContract, type AccessEvent } from '../contract/contract.ts'
-import { checkGrantChange, compileAccess, parseCan, type Access, type GrantShape, type WrittenCan } from './access.ts'
+import { authorize, checkGrantChange, compileAccess, parseCan, renamedGrants, type Access, type GrantShape, type GrantsRenameRefusal, type WrittenCan } from './access.ts'
 import {
   checkCan,
   checkGrant,
@@ -21,15 +21,17 @@ import {
 } from './auth.ts'
 import type { Identity, Trust } from './backend.ts'
 import type { Decided } from './policy.ts'
+import type { Renames } from './renames.ts'
 import { whileHeadMoves } from './writes.ts'
 import { badRequest, forbidden, HttpError, notFound } from './errors.ts'
 
 /** A grant as the fold keeps it: `event` is the index of the event that made it, null for the one the board starts with. */
 type GrantRow = { id: number; event: number | null; principals: GrantPrincipal[]; can: WrittenCan; by: string | null; at: number | null }
-/** Grants by ID, and the next ID. The log keeps every event. */
+/** Grants by ID, the next ID, and the board's newest rename these grants have: its index in the board's log, 0 before any. The log keeps every event. */
 export type AccessState = {
   grants: Record<string, GrantRow>
   nextGrant: number
+  renamed: number
 }
 
 /**
@@ -53,7 +55,7 @@ const STARTING_GRANTS: Record<string, GrantRow> = {
 }
 
 /** The access session before its first event: the grants every board starts with. */
-export const startingAccess = (): AccessState => ({ grants: structuredClone(STARTING_GRANTS), nextGrant: 4 })
+export const startingAccess = (): AccessState => ({ grants: structuredClone(STARTING_GRANTS), nextGrant: 4, renamed: 0 })
 
 /** The access session's fold. */
 export function foldAccess(state: AccessState, event: AccessEvent): AccessState {
@@ -80,14 +82,17 @@ export function foldAccess(state: AccessState, event: AccessEvent): AccessState 
     case 'grant.deleted':
       delete state.grants[event.payload.id]
       break
+    case 'channel.renamed':
+      state.renamed = Math.max(state.renamed, event.payload.index)
+      break
   }
   return state
 }
 
 export const accessReducer = reducer({
   contract: accessContract,
-  // v4 since it keeps no tokens: the grants are folded again from the log, without them.
-  name: 'board.access.v4',
+  // v5 folds `channel.renamed`: a snapshot an older deployment made may have passed one by.
+  name: 'board.access.v5',
   initialState: startingAccess(),
 }).fold(foldAccess)
 
@@ -108,7 +113,12 @@ function principalView(principal: GrantPrincipal): PrincipalView {
     case 'github':
       return { ...principal, repositoryId: principal.repositoryId ?? null }
     case 'oidc':
-      return { kind: 'oidc', issuer: principal.issuer, claims: Object.fromEntries(Object.entries(principal.claims).map(([name, value]) => [name, typeof value === 'string' ? value : [...value]])) }
+      return {
+        kind: 'oidc',
+        issuer: principal.issuer,
+        claims: Object.fromEntries(Object.entries(principal.claims).map(([name, value]) => [name, typeof value === 'string' ? value : [...value]])),
+        ...(principal.audience !== undefined ? { audience: principal.audience } : {}),
+      }
     case 'all-projects':
       return { kind: 'all-projects', environments: [...principal.environments] }
     case 'app':
@@ -134,7 +144,7 @@ const storedGrant = (row: GrantRow): StoredGrant => ({ id: grantId(row.id), prin
  * The principal an explain query names, as a token of its would make it: a person by user ID, a
  * project's deployment in one environment (production unless it says) on the board's team, a
  * repository's run with what it says of its workflow, branch (main unless it says), and event, or an issuer's token with
- * its claims. A board that verifies tokens itself looks no names up, so a name is a 400.
+ * its claims, made out to the board unless it names an audience. A board that verifies tokens itself looks no names up, so a name is a 400.
  */
 function principalNamed(query: Protocol['explain']['input'], team: string | null, logins: boolean): Known {
   if (query.user !== undefined) {
@@ -175,7 +185,7 @@ function principalNamed(query: Protocol['explain']['input'], team: string | null
   } catch {
     throw badRequest(`an oidc issuer is an https URL, got ${iss}`)
   }
-  return { id: `oidc:${name}:${claims.sub ?? 'explain'}`, kind: 'workflow', handle: claims.sub ?? 'oidc', facts: { issuer: 'oidc', iss, claims } }
+  return { id: `oidc:${name}:${claims.sub ?? 'explain'}`, kind: 'workflow', handle: claims.sub ?? 'oidc', facts: { issuer: 'oidc', iss, claims, ...(query.audience !== undefined ? { audiences: [query.audience] } : {}) } }
 }
 
 /**
@@ -294,6 +304,12 @@ async function mayGrant(
   judge(identity, await standingOf(identity, before, accessIn, left), change, after, named)
 }
 
+/** The event that sets a grant's `can`, whom it names left as it is: a rename's, written as whoever renames. */
+const canSet = (state: AccessState, { id, can }: { id: string; can: WrittenCan }, identity: Identity) => ({
+  type: 'grant.updated' as const,
+  payload: { id: indexOf(id)!, principals: state.grants[indexOf(id)!]!.principals as never, can: can as never, by: identity.actor.id },
+})
+
 /** An oidc principal: naming one makes the board fetch its issuer's keys, so it takes manage everywhere. */
 const namesIssuer = (principals: readonly GrantPrincipal[]) => principals.some((principal) => principal.kind === 'oidc')
 const ISSUER: Named = { what: 'naming an oidc issuer', doing: 'naming an oidc issuer' }
@@ -343,6 +359,74 @@ async function updated(identity: Identity, state: AccessState, { id, add, remove
 }
 
 /**
+ * A 403 unless `identity` may rename the channel and change the grants as its rename would, on
+ * `before`, the grants it appends to: `manage` where the channel is and where it goes, whatever
+ * the request was let in by. A rename writes lines in grants, so whoever renames is judged as for
+ * a grant write of their own too, by `checkGrantChange`'s reach: `manage` at each pattern a line
+ * is written or taken out at, and at every more specific spot under it by their own limits, so no
+ * line reaches where they couldn't put one. It names no one new, so like a removal it's judged by
+ * reach alone. Where it failed is only news to whoever may list the grants.
+ */
+async function mayRename(identity: Identity, { from, to }: Renaming, patterns: readonly string[], before: readonly StoredGrant[], after: readonly GrantShape[], accessIn: AccessIn) {
+  const standing = await changerAccess(identity, before, accessIn)
+  if (standing === null) return
+  // Also when no line changes: a grant, or a rename that put another channel at `from`, may have
+  // landed since the request's own grants were read.
+  authorize(standing.caller, 'manage', from)
+  authorize(standing.caller, 'manage', to)
+  if (patterns.length === 0) return
+  const refused = checkGrantChange({ ...standing, after, revoked: { can: Object.fromEntries(patterns.map((pattern) => [pattern, []])) } })
+  if (!refused) return
+  throw forbidden(
+    lists(identity)
+      ? `this token can't rename ${from}: its grants would change at ${refused.pattern}, where you can't manage grants`
+      : `this token can't rename ${from}: it needs manage wherever the channel's grants would change`,
+  )
+}
+
+/** `grants` with each of `changes` in place of the grant it changes. */
+const withCans = (grants: readonly StoredGrant[], changes: readonly { id: string; can: WrittenCan }[]): StoredGrant[] =>
+  grants.map((grant) => {
+    const change = changes.find((one) => one.id === grant.id)
+    return change ? { ...grant, can: change.can } : grant
+  })
+
+/** A channel's rename, as the grants see it: its paths, and whether another channel is under each. */
+export type Renaming = { from: string; to: string; under: { from: boolean; to: boolean } }
+
+/**
+ * Why a channel can't keep its access through a rename, as a board answers it: 409
+ * `channel_granted`, its message what stands in the way and its hint what to change. Each grant
+ * is named by its ID to whoever may list the grants (`listed`), and as `a grant` to anyone else.
+ */
+function renameRefused(refused: GrantsRenameRefusal, { from }: Renaming, listed: boolean): HttpError {
+  const refusal = (message: string, hint: string) => new HttpError(409, 'channel_granted', message, { hint })
+  const and = (ids: readonly string[]) => (ids.length > 1 ? `${ids.slice(0, -1).join(', ')} and ${ids.at(-1)}` : ids[0]!)
+  /** The grants as a sentence starts with them, and as it names them again. */
+  const these = (ids: readonly string[]) => (listed ? and(ids) : ids.length > 1 ? 'grants' : 'a grant')
+  const those = (ids: readonly string[]) => (listed ? and(ids) : ids.length > 1 ? 'those grants' : 'that grant')
+  switch (refused.reason) {
+    case 'nested': {
+      const [near, far] = refused.patterns
+      const [nearer, farther] = refused.grants
+      return refusal(
+        `${these(nearer)} at ${near} and ${these(farther)} at ${far} both decide ${from}: only one can go with it`,
+        `Take ${near} out of ${those(nearer)} or ${far} out of ${those(farther)}, or close ${near} to everyone.`,
+      )
+    }
+    case 'granted':
+      return refusal(
+        `${these(refused.grants)} ${refused.grants.length > 1 ? 'name' : 'names'} ${refused.pattern} already, and would decide ${from} there`,
+        `Take ${refused.pattern} out of ${those(refused.grants)}, or rename ${from} to another path.`,
+      )
+    case 'channel':
+      return refusal(`a channel is under ${refused.pattern} already, which the grants of ${from} would reach`, `Rename ${from} to a path with no channel under it.`)
+    case 'full':
+      return refusal(`${these([refused.grant])} reaches ${from} and has no room for another pattern`, `Take a pattern out of ${those([refused.grant])} first.`)
+  }
+}
+
+/**
  * The board's grants, in session `access` of its log: what a local board answers for them, and
  * what board() checks requests against. `accessNow`: what a principal may do now, under board()'s
  * defaults and the grants.
@@ -357,17 +441,31 @@ export function createTrust(options: {
   team: () => Promise<string | null>
   /** Whether board()'s verifier names people by their logins: a grant then names a user by one. */
   logins?: () => boolean
+  /** What the instance knows of the board's renames: each read of the grants tells it the newest they have. */
+  renames: Renames
 }) {
   const logins = () => options.logins?.() ?? false
   const accessIn: AccessIn = (principal, grants) => options.accessNow(principal, grants)
-  const session = createServer({ contract: accessContract, store: options.store }).session(ACCESS_SESSION)
+  const server = createServer({ contract: accessContract, store: options.store })
+  const session = server.session(ACCESS_SESSION)
   const read = async () => (await session.state(accessReducer)).state
   /** The grants as they are now, and the index a conditional write holds them at. */
   const latest = () => session.state(accessReducer, { through: 'latest' })
 
+  /** The board's newest rename the grants in each array `grants()` answered had. */
+  const renamedIn = new WeakMap<readonly StoredGrant[], number>()
   const trust: Trust = {
     async grants(): Promise<StoredGrant[]> {
-      return Object.values((await read()).grants).map(storedGrant)
+      const state = await read()
+      const grants = Object.values(state.grants).map(storedGrant)
+      renamedIn.set(grants, state.renamed)
+      options.renames.saw(state.renamed)
+      return grants
+    },
+    // An access decided from these grants answers by a channel's path only until a newer rename is seen.
+    decided(access, grants) {
+      const at = renamedIn.get(grants)
+      return at === undefined ? access : options.renames.guarded(access, at)
     },
   }
 
@@ -451,6 +549,30 @@ export function createTrust(options: {
         // A board on `a2()` has no team roles.
         capped: null,
         can: decided.permissions,
+      }
+    },
+    /**
+     * The grants' half of a channel's rename: the write that puts the lines that decided the
+     * channel at its new path and takes them out at its old one, for `appendTogether` to make
+     * with the write that moves the channel, both or neither. It ends with `channel.renamed`,
+     * which says where in the board's log the rename is (`at`), also when no line changes: every
+     * read of the grants then says which renames they have. It holds the grants at the index it
+     * read them, so a grant written since refuses both writes and whoever renames looks again.
+     * A 409 `channel_granted` when the channel couldn't keep its access, and a 403 for a caller
+     * that couldn't change grants so itself (`mayRename`). `renamedGrants`' rule, which Vercel's
+     * API runs in the rename itself.
+     */
+    async renameLines(identity: Identity, rename: Renaming, at: number) {
+      const { state, index } = await latest()
+      const before = Object.values(state.grants).map(storedGrant)
+      const result = renamedGrants({ grants: before, ...rename })
+      if ('refused' in result) throw renameRefused(result.refused, rename, lists(identity))
+      await mayRename(identity, rename, result.patterns, before, withCans(before, result.then), accessIn)
+      return {
+        server,
+        sessionId: ACCESS_SESSION,
+        ifLastIndex: index,
+        events: [...result.then.map((change) => canSet(state, change, identity)), { type: 'channel.renamed' as const, payload: { index: at, by: identity.actor.id } }],
       }
     },
     async revokeGrant(identity: Identity, { id, lockMeOut }: Protocol['revokeGrant']['input']): Promise<Protocol['revokeGrant']['output']> {

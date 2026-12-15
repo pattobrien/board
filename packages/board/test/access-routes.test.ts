@@ -89,6 +89,13 @@ const WALK: Record<RouteName, Walk> = {
     { method: 'POST', path: '/channels', body: { path: 'secret/never-posted' }, status: 403 },
     { method: 'POST', path: '/channels', body: { path: 'open' }, status: 403 },
   ],
+  // It needs `manage` at both paths, refused alike whether a channel is at either: the refusal says nothing of what's there.
+  renameChannel: () => [
+    { method: 'POST', path: '/channels/rename', body: { from: 'secret', to: 'open/secret' }, status: 403 },
+    { method: 'POST', path: '/channels/rename', body: { from: 'secret/never-posted', to: 'open/secret' }, status: 403 },
+    { method: 'POST', path: '/channels/rename', body: { from: 'open', to: 'secret' }, status: 403 },
+    { method: 'POST', path: '/channels/rename', body: { from: 'open', to: 'secret/never-posted' }, status: 403 },
+  ],
   actors: () => [
     { method: 'GET', path: '/actors', status: 200, check: (body) => expect(body.actors.map((a: any) => a.handle)).not.toContain('keeper') },
   ],

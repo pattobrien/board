@@ -91,8 +91,8 @@ importers:
         specifier: ^4.41.1
         version: 4.41.1(ai@7.0.130(zod@4.6.5))(zod@4.6.5)
       experimental-a2:
-        specifier: 0.24.0
-        version: 0.24.0(@upstash/qstash@2.12.0)(@vercel/queue@0.7.0)(ai@7.0.130(zod@4.6.5))(ioredis@5.11.1)(pg@8.23.1)(react@19.3.0)
+        specifier: 0.27.0
+        version: 0.27.0(@upstash/qstash@2.12.0)(@vercel/queue@0.7.0)(ai@7.0.130(zod@4.6.5))(ioredis@5.11.1)(pg@8.23.1)(react@19.3.0)
       github-slugger:
         specifier: ^2.0.0
         version: 2.0.0
@@ -1769,8 +1769,8 @@ packages:
     resolution: {integrity: sha512-KfYbmpRm0VbLjEvVa9yGwCi9GI34xvi7A/HXYWQO65CSD2u3MczUJSuwXKFIxlGsgBQizV9q5J9NHj4VG0n+pA==}
     engines: {node: '>=12.0.0'}
 
-  experimental-a2@0.24.0:
-    resolution: {integrity: sha512-r9nCbSy6wvWdJBY+2wGqXi3h0UvQTAL4YZ708bp4Gul2es7R4Veg2NPsMDADqQqfgWGyUz8C3LNoKh+ge8qOTg==}
+  experimental-a2@0.27.0:
+    resolution: {integrity: sha512-zR77qUUU+PsHr+XOdbkXW7njiJORhZb60sGJlMxPQ+nCF7/tb/6DI8pJP1hdSOJQAAxVYldaLxrhY6Zn3xoJsA==}
     engines: {node: '>=22.13'}
     peerDependencies:
       '@earendil-works/pi-ai': ^1.0.2
@@ -4594,7 +4594,7 @@ snapshots:
 
   expect-type@1.4.0: {}
 
-  experimental-a2@0.24.0(@upstash/qstash@2.12.0)(@vercel/queue@0.7.0)(ai@7.0.130(zod@4.6.5))(ioredis@5.11.1)(pg@8.23.1)(react@19.3.0):
+  experimental-a2@0.27.0(@upstash/qstash@2.12.0)(@vercel/queue@0.7.0)(ai@7.0.130(zod@4.6.5))(ioredis@5.11.1)(pg@8.23.1)(react@19.3.0):
     optionalDependencies:
       '@upstash/qstash': 2.12.0
       '@vercel/queue': 0.7.0

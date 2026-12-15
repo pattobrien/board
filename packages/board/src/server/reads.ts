@@ -1,12 +1,15 @@
 import { consumer } from 'experimental-a2/server'
 import { boardContract } from '../contract/contract.ts'
 import { BOARD_SESSION, type BoardEvent } from '../contract/events.ts'
+import { channelsReducer } from '../contract/reducers.ts'
 import type { Message } from '../contract/folds.ts'
 import { TABLES_CONSUMER } from '../store/sql.ts'
 import type { MessageFilter, MessageTables, Page, ThreadsPage } from '../store/types.ts'
+import type { StateOptions } from 'experimental-a2/server'
 import type { Access } from './access.ts'
 import type { BoardSession } from './a2.ts'
-import { linkedIds, type Reader } from './feed.ts'
+import { linkedIds, wasRenamed, type Reader } from './feed.ts'
+import type { Renames } from './renames.ts'
 import { waitUntil } from './wait-until.ts'
 
 /** Keeps the tables from the board's log, one event at a time, from the first. */
@@ -24,8 +27,60 @@ export type TablesConsumer = ReturnType<typeof tablesConsumer>
  * The board's reads from its tables. A read that names a log index (a message
  * ID is one) waits until the tables have applied it; list reads don't wait, and
  * say which index they reflect.
+ *
+ * Every read is held to the renames this instance has seen (`renames`): the tables answer none
+ * before they've applied the newest, so a message is never read at a path its channel had before
+ * a rename the caller's grants already have. And each read tells of the newest rename it finds
+ * applied, so an access decided before it stops answering.
  */
-export function createReads(tables: MessageTables, session: BoardSession, projection: TablesConsumer) {
+export function createReads(raw: MessageTables, session: BoardSession, projection: TablesConsumer, renames: Renames) {
+  /** How far the tables are known to have followed the log. They never go back, so it only spares asking them. */
+  let applied = 0
+  /** Resolves once the tables have applied the newest rename seen here: at once, but right after one. */
+  async function settled(): Promise<void> {
+    const through = renames.seen()
+    if (applied >= through) return
+    applied = Math.max(applied, await raw.position())
+    if (applied >= through) return
+    await session.consume(projection, { through })
+    applied = Math.max(applied, through)
+  }
+  /** A read of the tables, held to the renames seen here, that tells of the newest it found applied. */
+  const held =
+    <A extends unknown[], T>(read: (...args: A) => Promise<T>) =>
+    async (...args: A): Promise<T> => {
+      await settled()
+      const found = await read(...args)
+      renames.saw(raw.renamed())
+      return found
+    }
+  const tables: MessageTables = {
+    position: () => raw.position(),
+    renamed: () => raw.renamed(),
+    apply: (event) => raw.apply(event),
+    applyNext: (event) => raw.applyNext(event),
+    close: () => raw.close(),
+    message: held((id) => raw.message(id)),
+    byEventId: held((eventId) => raw.byEventId(eventId)),
+    messagesAt: held((ids, index) => raw.messagesAt(ids, index)),
+    channelsOf: held((ids) => raw.channelsOf(ids)),
+    thread: held((root) => raw.thread(root)),
+    messages: held((filter, page) => raw.messages(filter, page)),
+    threads: held((filter, page) => raw.threads(filter, page)),
+    roots: held((filter, page) => raw.roots(filter, page)),
+    syncOf: held((thread) => raw.syncOf(thread)),
+    threadOf: held((external) => raw.threadOf(external)),
+    copiesOf: held((ids) => raw.copiesOf(ids)),
+    messageOf: held((thread, message) => raw.messageOf(thread, message)),
+    externalThreads: held(() => raw.externalThreads()),
+    withAttachment: held((attachment) => raw.withAttachment(attachment)),
+  }
+  /** The board's channels as its log has them: each read tells of the newest rename. */
+  async function channels(options?: StateOptions) {
+    const read = await session.state(channelsReducer, options)
+    renames.saw(read.state.renamed)
+    return read
+  }
   /**
    * The first list read on an instance starts the tables catching up, and doesn't wait: after a deploy
    * that adds them, or on a quiet board, nothing else may have yet.
@@ -86,7 +141,10 @@ export function createReads(tables: MessageTables, session: BoardSession, projec
   }
 
   return {
+    /** The tables, each read held to the renames seen here. */
     tables,
+    renames,
+    channels,
     ensure,
     position: () => tables.position(),
     async message(id: number, signal?: AbortSignal): Promise<Message | null> {
@@ -102,6 +160,23 @@ export function createReads(tables: MessageTables, session: BoardSession, projec
     async messagesAt(ids: readonly number[], index: number, signal?: AbortSignal): Promise<Map<number, Message>> {
       await ensure(index, signal)
       return tables.messagesAt(ids, index)
+    },
+    /** The channel each of `ids` is in once the tables have applied `index`: a rename moves a message without changing it. */
+    async channelsOf(ids: readonly number[], index: number, signal?: AbortSignal): Promise<Map<number, string>> {
+      await ensure(index, signal)
+      return tables.channelsOf(ids)
+    },
+    /**
+     * The channel each of `ids` is in now, for what kept a message's channel from an earlier time (a
+     * schedule, a queued match) and answers for it later. Empty on a board that never renamed a
+     * channel: each message is still where it was written, and nothing is read for it.
+     */
+    async channelsNow(ids: readonly number[], signal?: AbortSignal): Promise<Map<number, string>> {
+      if (ids.length === 0) return new Map()
+      const { state, index } = await channels()
+      if (!wasRenamed(state)) return new Map()
+      await ensure(index, signal)
+      return tables.channelsOf(ids)
     },
     /** By event ID, as of the whole log: an ID doesn't say how far to wait. */
     async byEventId(eventId: string, signal?: AbortSignal): Promise<Message | null> {

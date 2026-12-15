@@ -128,6 +128,7 @@ describe('vercel()', () => {
       // A person keeps no sync's records, narrowed or not.
       "sync: refuses a caller narrowed with x-board-can sync's records: imports, receipts, and the inbox": 'skipped',
       'core: creates a channel only once: one a post made is there already': 'passed',
+      'core: renames a channel with what is in it, and back': 'passed',
       'core: answers 404 for an ID that names nothing': 'passed',
       'core: stores a handle one actor has as a mention of them, and keeps one no one has as typed': 'passed',
       'core: finds a mention of an agent the board does not know under your actor ID by your handle with a trailing /, and not by your handle alone, in a wait': 'passed',
@@ -203,6 +204,7 @@ describe('vercel()', () => {
       // The run is a team owner, whom nothing locks out.
       "grants: refuses a grant its maker couldn't take back, unless it says lockMeOut": 'skipped',
       'grants: makes several grants in one write, or none of them, a lock with the grant that keeps its maker in': 'passed',
+      'grants: keeps a renamed channel what its grants gave: its own line goes with it, and a folder it leaves has its line copied': 'passed',
       'grants: lets a member grant on a pattern after a lock under it': 'skipped',
       'grants: lets a project on another team in, in its environments': 'skipped',
       'schemas: lists the built-in schemas first, and reads a schema by its ID': 'passed',
@@ -633,6 +635,46 @@ describe('vercel()', () => {
     expect(await handleOn(api, 'user:u_ada').createChannel('dev/alerts')).toMatchObject({ created: false })
     // The board's own general, and what it made: each once.
     expect((await team.channels()).channels.map((c) => c.path).sort()).toEqual(['dev/alerts', 'general', 'ops'])
+  })
+
+  it('renames a channel in the API, with what is in it, and says what the API refused', async () => {
+    const api = fakeMessageboard()
+    const team = handleOn(api)
+    const root = await team.post('ada/notes', { text: 'the plan' })
+    await team.createChannel('ops')
+    expect((await team.threads({ channel: 'ada/notes' })).threads.map((t) => t.message.id)).toEqual([root.id])
+    expect(await team.renameChannel('ada/notes', 'channels/notes')).toEqual({ channel: { path: 'channels/notes' } })
+    expect((await team.channels()).channels.map((c) => c.path).sort()).toEqual(['channels/notes', 'general', 'ops'])
+    // Its thread reads under the new path, and says it: this handle knew the channel by its old one.
+    expect((await team.threads({ channel: 'channels/notes' })).threads.map((t) => [t.message.id, t.message.channel])).toEqual([[root.id, 'channels/notes']])
+    expect((await team.thread(root.id)).message.channel).toBe('channels/notes')
+    expect((await team.threads({ channel: 'ada/notes' })).threads).toEqual([])
+    // The old path is free: a post there makes a new channel.
+    const fresh = await team.post('ada/notes', { text: 'in a new channel' })
+    expect(fresh.channel).toBe('ada/notes')
+    expect((await team.threads({ channel: 'channels/notes' })).threads.map((t) => t.message.id)).toEqual([root.id])
+
+    await expect(team.renameChannel('nowhere', 'somewhere')).rejects.toMatchObject({ status: 404, code: 'channel_not_found' })
+    await expect(team.renameChannel('channels/notes', 'ops')).rejects.toMatchObject({ status: 409, code: 'channel_exists', message: 'ops is a channel already' })
+    await expect(team.renameChannel('ops', 'ops')).rejects.toMatchObject({ status: 400, code: 'invalid_request' })
+    await expect(team.renameChannel('ops', 'Not A Path')).rejects.toMatchObject({ status: 400 })
+    // A project's own code manages nothing on Vercel's board: the API refuses it.
+    await expect(handleOn(api, 'project:prj_pong:production').renameChannel('ops', 'ops/all')).rejects.toMatchObject({ status: 403 })
+    expect((await team.channels()).channels.map((c) => c.path).sort()).toEqual(['ada/notes', 'channels/notes', 'general', 'ops'])
+  })
+
+  it('forgets a channel under its old path once it reads it renamed by another handle', async () => {
+    const api = fakeMessageboard()
+    const team = handleOn(api)
+    const root = await team.post('ada/notes', { text: 'the plan' })
+    expect((await team.threads({ channel: 'ada/notes' })).threads.map((t) => t.message.id)).toEqual([root.id])
+    await handleOn(api, 'user:u_ada').renameChannel('ada/notes', 'channels/notes')
+    // It knew `ada/notes` by its ID: the thread says where it is now, and the old path names nothing here any more.
+    expect((await team.thread(root.id)).message.channel).toBe('channels/notes')
+    const fresh = await team.post('ada/notes', { text: 'in a new channel' })
+    expect(fresh.channel).toBe('ada/notes')
+    expect((await team.threads({ channel: 'channels/notes' })).threads.map((t) => t.message.id)).toEqual([root.id])
+    expect((await team.threads({ channel: 'ada/notes' })).threads.map((t) => t.message.id)).toEqual([fresh.id])
   })
 
   it("shows a channel's threads from the thread list alone where the API lists them with their messages, and reads each by ID where it doesn't, asking it once", async () => {
@@ -5422,6 +5464,14 @@ describe('vercel()', () => {
     expect(await jb.explain('ci/www', { github: 'acme/web', branch: 'dev' })).toMatchObject({ pattern: null, grants: [], can: [] })
     expect(await jb.explain('ci/www', { oidc: 'https://gitlab.com', claims: { sub: 'project_path:acme/api:ref_type:branch:ref:main', project_id: '42' } })).toMatchObject({ pattern: 'ci/', grants: [{ id: grant.id }], can: ['post'] })
     expect(await jb.explain('ci/www', { oidc: 'https://gitlab.com', claims: { sub: 'project_path:acme/api-evil:ref_type:branch:ref:main', project_id: '42' } })).toMatchObject({ pattern: null, grants: [], can: [] })
+    // An issuer's audience goes with it, on the grant and on the token explain asks about.
+    const entra = { kind: 'oidc', issuer: 'https://login.microsoftonline.com/tenant/v2.0', claims: { sub: 'agent' }, audience: 'api://board' } as const
+    const named = (await jb.createGrant({ principals: [entra], can: { 'agents/': ['post'] } })).grant
+    expect(named.principals).toEqual([entra])
+    const token = { oidc: entra.issuer, claims: { sub: 'agent' } }
+    expect(await jb.explain('agents/www', { ...token, audience: 'api://board' })).toMatchObject({ grants: [{ id: named.id }], can: ['post'] })
+    expect(await jb.explain('agents/www', { ...token, audience: 'api://another' })).toMatchObject({ grants: [], can: [] })
+    await expect(jb.updateGrant(named.id, { remove: [{ kind: 'oidc', issuer: entra.issuer, claims: entra.claims }] })).rejects.toMatchObject({ code: 'not_in_grant' })
   })
 
   it("says what an API that takes no GitHub or OIDC principal answers, in its own words and nothing else", async () => {
