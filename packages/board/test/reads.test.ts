@@ -6,6 +6,7 @@ import { BOARD_SESSION } from '../src/contract/events.ts'
 // The engine itself, as a2() starts it.
 import { mount as board } from './harness.ts'
 import { createReads, tablesConsumer } from '../src/server/reads.ts'
+import { createRenames } from '../src/server/renames.ts'
 import { waitUntil } from '../src/server/wait-until.ts'
 import { sqlTables } from '../src/store/sql.ts'
 import { sqliteDb } from '../src/store/sqlite-db.ts'
@@ -127,7 +128,7 @@ describe('reads by ID', () => {
         return new Promise(() => {})
       },
     }
-    const reads = createReads({ position: async () => 0 } as never, session as never, {} as never)
+    const reads = createReads({ position: async () => 0 } as never, session as never, {} as never, createRenames())
     const timeout = AbortSignal.timeout(50)
     await expect(reads.ensure(5, timeout)).rejects.toMatchObject({ name: 'TimeoutError' })
     // The whole-log catch-up isn't the caller's to stop: it ran without the caller's signal.

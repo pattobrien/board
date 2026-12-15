@@ -1,7 +1,7 @@
 import { derivedId } from '../client/ids.ts'
 import { ALONG_MAX, type BoardEvent } from '../contract/events.ts'
 import type { Link, Origin } from '../contract/external.ts'
-import { actorsReducer, channelsReducer } from '../contract/reducers.ts'
+import { actorsReducer } from '../contract/reducers.ts'
 import { foldMessages, type Actor, type ActorsState, type Channel, type Message, type MessagesState, type Task } from '../contract/folds.ts'
 import { own } from '../contract/own.ts'
 import { EDITED_HOLD, type Attachment, type Author, type Labels } from '../contract/schemas.ts'
@@ -22,6 +22,7 @@ import type { Via, WriteOrigin } from './origin.ts'
 export type { SyncTarget }
 
 import type { Identity } from './backend.ts'
+import type { Renaming } from './trust.ts'
 export type { Identity }
 
 /** A piece of the board's own deployment, writing as `actor` with full access. */
@@ -37,6 +38,15 @@ export type WriteContext = {
   session: BoardSession
   /** The board's tables, where writes check what they write to. */
   reads: BoardReads
+  /**
+   * The board's grants, as a rename keeps a channel's access through them: `rename` appends
+   * `events`, which move the channel, only while the board's last index is `index`, with the
+   * grants' lines for its new path in the same write. A board without them renames the channel
+   * alone.
+   */
+  grants?: {
+    rename(identity: Identity, rename: Renaming, index: number, events: Events): ReturnType<BoardSession['append']>
+  }
 }
 
 
@@ -542,6 +552,8 @@ async function unclaimed(ctx: WriteContext, target: SyncTarget, thread: string, 
  */
 export async function untilApplied(ctx: WriteContext, rows: readonly { index: number }[]) {
   if (rows.length === 0) return
+  // From here the write stands: a rename seen under it has it answered as it is, never run again.
+  ctx.reads.renames.landed()
   const events = ([...rows] as unknown as BoardEvent[]).sort((a, b) => a.index - b.index)
   const last = events.at(-1)!.index
   try {
@@ -616,7 +628,7 @@ export async function whileHeadMoves<T>(attempt: () => Promise<T>): Promise<T> {
 }
 
 /** How many times a conditional write looks again, as the board moves on, before it gives up. */
-const CONDITIONAL_TRIES = 10
+export const CONDITIONAL_TRIES = 10
 
 /** A reply's `after`: nothing came after it in the thread, as of the index the read reflects. */
 const nothingAfter = (ctx: WriteContext, root: number, after: number) => async () => {
@@ -886,14 +898,65 @@ export async function writeChannel(ctx: WriteContext, input: { identity: Identit
     { type: 'channel.created', payload: { channel: input.path, by: input.identity.author } },
   ]
   const made = await whileHeadMoves<{ found: Channel } | { rows: Awaited<ReturnType<typeof appendIfLast>> }>(async () => {
-    const { state, index } = await ctx.session.state(channelsReducer, { through: 'latest' })
-    const found = own(state, input.path)
+    const { state, index } = await ctx.reads.channels({ through: 'latest' })
+    // Asked again now that the board looked: a channel renamed to this path since the grants were
+    // read is said nothing of, and none is made under it, by grants from before.
+    authorize(access, 'read', input.path)
+    authorize(access, 'post', input.path)
+    const found = own(state.byPath, input.path)
     // Only while nothing has landed since it looked: a post or a create in between makes it look again.
     return found ? { found } : { rows: await appendIfLast(ctx.session, index, events) }
   })
   if ('found' in made) return { channel: made.found, created: false }
   await untilApplied(ctx, made.rows)
   return { channel: { path: input.path, lastIndex: 0, messages: 0, threads: 0 }, created: true }
+}
+
+/**
+ * A channel under another path, with everything in it. It needs `manage` where the channel is and
+ * where it goes, refused alike whether either is there: who manages both may know. Only a channel
+ * that's there is renamed (404 `channel_not_found`), and only to a path no channel has (409
+ * `channel_exists`).
+ *
+ * The channel keeps its access: grants name paths, so the lines that decided it are written at
+ * its new one, by `renamedGrants`' rule (409 `channel_granted` where it couldn't keep it). Grants
+ * are a log of their own, and both logs take the rename in one write or neither does: the
+ * channel is never at a path without its lines.
+ */
+export async function writeRename(ctx: WriteContext, input: { identity: Identity; from: string; to: string }): Promise<{ channel: Channel }> {
+  const { access } = input.identity.principal
+  const { from, to } = input
+  authorize(access, 'manage', from)
+  authorize(access, 'manage', to)
+  if (from === to) throw badRequest(`${from} is already its path`)
+  const seen = seenFor(input.identity, (await ctx.session.state(actorsReducer)).state)
+  const events: Events = [
+    ...(seen ? [seen] : []),
+    { type: 'channel.renamed', payload: { from, to, by: input.identity.author } },
+  ]
+  /** Whether a channel other than the renamed one is under each path. */
+  const under = (paths: string[]) => {
+    const others = paths.filter((path) => path !== from && path !== to)
+    return { from: others.some((path) => path.startsWith(`${from}/`)), to: others.some((path) => path.startsWith(`${to}/`)) }
+  }
+  const { channel, rows } = await whileHeadMoves(async () => {
+    const { state, index } = await ctx.reads.channels({ through: 'latest' })
+    // Asked again now that the board looked: whether a channel is at either path, one another
+    // rename just put there too, is said only by grants that are no older than it.
+    authorize(access, 'manage', from)
+    authorize(access, 'manage', to)
+    const found = own(state.byPath, from)
+    if (!found) throw new HttpError(404, 'channel_not_found', `no channel ${from}`)
+    if (own(state.byPath, to)) throw new HttpError(409, 'channel_exists', `${to} is a channel already`)
+    // Only while nothing has landed since it looked: a post in the channel, a channel made at
+    // its new path, or, with its grants' lines, a grant.
+    const rows = ctx.grants
+      ? await ctx.grants.rename(input.identity, { from, to, under: under(Object.keys(state.byPath)) }, index, events)
+      : await appendIfLast(ctx.session, index, events)
+    return { channel: { ...found, path: to }, rows }
+  })
+  await untilApplied(ctx, rows)
+  return { channel }
 }
 
 /** The batch, only while `index` is still the session's last: A2's conditional append. */

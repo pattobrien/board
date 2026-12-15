@@ -110,6 +110,11 @@ describe("vb tasks, with the claim it keeps", () => {
     expect((await vb(['tasks', 'fail', id, 'flaky', '--label', 'step=fix'])).stderr.split('\n')[0]).toBe('error: Unknown option --label for vb tasks fail.')
     expect(await state(id)).toBe('claimed')
     expect(JSON.parse(await ok(['tasks', 'complete', id, 'green on the third run', '--json']))).toMatchObject({ outcome: 'completed', task: { task: { state: 'completed', result: 'green on the third run' } } })
+    // A result of - is read from stdin, as a message's text is, not stored as the dash.
+    const piped = await create('piped', 'a multi-line result')
+    await ok(['tasks', 'claim', piped])
+    expect((await vb(['tasks', 'complete', piped, '-'], {}, 'line one\nline two\n')).code).toBe(0)
+    expect((await task(piped)).task).toMatchObject({ state: 'completed', result: 'line one\nline two' })
     const finished = await vb(['tasks', 'claim', id])
     expect(finished.stderr).toMatch(new RegExp(`^error: Can't claim task #${id}\\. It's finished\\.\\n  [^\\n]+\\n\\n  See how it ended:\\n    vb read ${id}\\n$`))
     expect((await vb(['tasks', 'complete', id, 'one', 'two'])).code).toBe(2)

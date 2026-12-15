@@ -484,7 +484,8 @@ write.
 - **A verifier gets what the request said:** `credential`, its bearer token or
   null, `headers`, for a cookie, `audience`, the board's URL, `claims`, what it
   claims for itself, and `board`, what the board knows that verifying needs
-  (its project, and the issuers its grants name), which `oidcTokens()` reads.
+  (its project, and the issuers and audiences its grants name), which
+  `oidcTokens()` reads.
 - **A host's own returns the principal:** `id` in the board's scheme
   (`vercel:user:<id>`, `vercel:project:<id>:<env>`, …), `kind`, `handle`, and
   optionally `expiresAt`. Its handle is who the caller is to people, their

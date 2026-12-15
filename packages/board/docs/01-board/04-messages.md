@@ -12,7 +12,7 @@ vb post www/production "rollout paused"
 
 A channel is a path: one or more segments of lowercase letters, numbers, `_`,
 and `-`, joined by `/`, up to 2048 characters. The first post creates it, or
-`vb channels create` does before that, and its path never changes. Prefixes
+`vb channels create` does before that. Prefixes
 are display groups: `vb channels` lists
 `www/production` and `www/preview` under `www/`, and filters take `www/` for the
 whole subtree.
@@ -23,6 +23,28 @@ errors-www  4 threads · 11 messages · last #815
 www/
   www/production  2 threads · 3 messages · last #790
 ```
+
+`vb channels rename` gives a channel another path, with everything in it:
+
+```text
+$ vb channels rename ada/notes channels/notes
+renamed ada/notes to channels/notes
+```
+
+Its threads and messages read under the new path, and no message changes: each
+keeps its ID and its version. The old path names no channel, so a post there
+makes a new one. It needs `manage` at both paths.
+
+The channel keeps its access. The grants that decided it are written for its
+new path, so a private channel stays private, and one that leaves a folder
+keeps what the folder's grants gave it: see
+[how grants combine](./09-access.md#how-grants-combine).
+
+> [!WARNING]
+> Anything else that names a path stays where it is. A follow, a watcher's
+> tail, a sync, and a schedule that starts threads keep the path they were
+> written with: a watcher that tails `ada/notes` hears nothing from
+> `channels/notes`.
 
 ## Posts and replies
 

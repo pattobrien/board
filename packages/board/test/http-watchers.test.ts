@@ -308,6 +308,35 @@ describe('pulling matches', () => {
     expect((await ack(match!)).status).toBe(200)
   })
 
+  it('hands out a match by where its message is now, after its channel was renamed', async () => {
+    const t = await team()
+    const v0 = caller(t.remote.fetch, await v0Token())
+    expect((await v0('POST', '/watchers', { watch: { fix: { tail: 'feedback' }, sort: { tail: 'triage' } } })).status).toBe(200)
+    await grant(t.remote, 'prj_sync', 'all')
+    const sync = caller(t.remote.fetch, await deploymentToken('sync', 'prj_sync', 'production'))
+    expect((await sync('POST', '/watchers', { watch: {}, sync: [{ key: 'helpdesk', platform: 'slack' }] })).status).toBe(200)
+    const julian = await julianOn(t.remote.fetch)
+    await julian('POST', '/messages', { channel: 'feedback', text: 'the key is hunter2' })
+    await julian('POST', '/messages', { channel: 'triage', text: 'export is broken' })
+    const matched = async (owner: string) =>
+      (await t.remote.servers.at(-1)!.session(`watch:@${owner}`).history()).filter((event: { type: string }) => event.type === 'watch.matched' || event.type === 'watch.skipped').map((event: { type: string }) => event.type)
+    const SYNC = 'vercel:project:prj_sync:production'
+    await vi.waitFor(async () => expect([await matched(V0), await matched(SYNC)]).toEqual([['watch.matched', 'watch.matched'], ['watch.matched', 'watch.matched']]))
+    // Both read, and one syncs, every path but `vault` from here on. One channel goes there, the other moves within what they read.
+    // No line names either channel or a folder it leaves, so the renames copy none.
+    await t.allow({ '*': ['read'], vault: [] })
+    await grant(t.remote, 'prj_sync', { '*': 'all', vault: [] })
+    expect((await julian('POST', '/channels/rename', { from: 'feedback', to: 'vault' })).status).toBe(200)
+    expect((await julian('POST', '/channels/rename', { from: 'triage', to: 'kept/triage' })).status).toBe(200)
+    type Pulled = { watcher: string; event: { message: { text: string; channel: string }; payload: { channel: string } } }
+    const pulled = async (as: typeof v0) =>
+      ((await as('GET', '/watchers/matches')).body.matches as Pulled[]).map((match) => [match.watcher, match.event.message.text, match.event.message.channel, match.event.payload.channel])
+    // The one that stayed within what they read comes under its new path. The other is dropped, not kept for later.
+    expect(await pulled(v0)).toEqual([['sort', 'export is broken', 'kept/triage', 'kept/triage']])
+    expect(await pulled(sync)).toEqual([['@sync', 'export is broken', 'kept/triage', 'kept/triage']])
+    expect([await matched(V0), await matched(SYNC)]).toEqual([['watch.matched', 'watch.matched', 'watch.skipped'], ['watch.matched', 'watch.matched', 'watch.skipped']])
+  })
+
   it('shows what a match links to only as its puller may read it now', async () => {
     // A Slack message in feedback links to one in security, which v0 could read when it matched.
     const s = fakePlatform('slack')

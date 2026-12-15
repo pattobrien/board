@@ -7,7 +7,7 @@ import { board as mount, type Middleware } from '../src/server/index.ts'
 import type { GrantInput } from '../src/api/routes.ts'
 import { slack } from '../src/sync/slack.ts'
 import { channels } from '../src/sync/fn.ts'
-import { BOARD_URL, caller, deploymentToken, personToken, PROJECT_ID, syncThread, TEAM_ID, testBoard, workflowToken } from './harness.ts'
+import { BOARD_URL, caller, deploymentToken, oidcToken, OIDC_ISS, personToken, PROJECT_ID, syncThread, TEAM_ID, testBoard, workflowToken } from './harness.ts'
 import { fakePlatform } from './sync-fixtures.ts'
 import { fakeQueue } from './queue.ts'
 
@@ -491,6 +491,30 @@ describe('schedules', () => {
     const { schedule, messages } = await regranted({ ci: ['post'] }, { ci: ['read'] })
     expect(schedule).toMatchObject({ state: 'canceled', sent: 0, canceled: { reason: 'revoked' } })
     expect(messages).toEqual([])
+  })
+
+  it("are sent for a token made out to a grant's audience only while a grant names that audience", async () => {
+    const agent = (audience?: string) => ({ principals: [{ kind: 'oidc', issuer: OIDC_ISS, claims: { sub: 'agent' }, ...(audience ? { audience } : {}) }], can: { ci: ['post'] } }) satisfies GrantInput
+    /** A schedule made with a token for `api://board`, due once the board's grants are `after`. */
+    const sent = async (after: GrantInput) => {
+      vi.setSystemTime(T0)
+      const queue = fakeQueue()
+      const board = await granting([agent('api://board')], { scheduler: queue.scheduler })
+      const scheduled = await caller(board.fetch, await oidcToken({ sub: 'agent' }, OIDC_ISS, 'api://board'))('POST', '/schedules', { channel: 'ci', text: 'nightly: green', in: '1h' })
+      expect(scheduled.status).toBe(201)
+      const [named] = (await board.grants()).filter((one) => one.principals.some((principal) => principal.kind === 'oidc'))
+      await board.createGrant(after)
+      await board.revokeGrant(named!.id)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      vi.setSystemTime(T0 + 61 * 60_000)
+      await queue.fire()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      const [schedule] = (await caller(board.fetch, await personToken())('GET', '/schedules?all=1')).body.schedules
+      return schedule
+    }
+    expect(await sent(agent('api://board'))).toMatchObject({ state: 'done', sent: 1 })
+    // The same subject let in for tokens made out to the board alone: the schedule's was made out to something else.
+    expect(await sent(agent())).toMatchObject({ state: 'canceled', sent: 0, canceled: { reason: 'revoked' } })
   })
 
   it('are sent by the latest deployment, under the grants as they are then, even while an earlier one still gets their timers', async () => {

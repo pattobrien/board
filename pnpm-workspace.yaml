@@ -5,6 +5,7 @@ packages:
 allowBuilds:
   esbuild: false
 minimumReleaseAgeExclude:
+  - experimental-a2@0.27.0
 
 ignoredOptionalDependencies:
   - "@mongodb-js/zstd"

@@ -28,7 +28,7 @@ export const testAuth = {
   oidc: { [OIDC_ISS]: jwks },
 }
 
-async function sign(claims: Record<string, unknown>, issuer: string, audience = BOARD_URL) {
+async function sign(claims: Record<string, unknown>, issuer: string, audience: string | string[] = BOARD_URL) {
   return new SignJWT(claims)
     .setProtectedHeader({ alg: 'RS256', kid: 'test' })
     .setIssuer(issuer)
@@ -117,9 +117,9 @@ export const workflowToken = (claims: Record<string, unknown> = {}, audience?: s
     audience,
   )
 
-/** A token from another OIDC issuer, GitLab's shape by default. */
-export const oidcToken = (claims: Record<string, unknown> = {}, issuer = OIDC_ISS) =>
-  sign({ sub: 'project_path:acme/api:ref_type:branch:ref:main', project_path: 'acme/api', ref: 'main', ...claims }, issuer)
+/** A token from another OIDC issuer, GitLab's shape by default, made out to the board unless `audience` says. */
+export const oidcToken = (claims: Record<string, unknown> = {}, issuer = OIDC_ISS, audience?: string | string[]) =>
+  sign({ sub: 'project_path:acme/api:ref_type:branch:ref:main', project_path: 'acme/api', ref: 'main', ...claims }, issuer, audience)
 
 /**
  * A config home where Julian is signed in to each board in `audiences`, as `vercel login` leaves

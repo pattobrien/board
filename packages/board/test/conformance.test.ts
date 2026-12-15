@@ -801,7 +801,7 @@ describe('the conformance kit', () => {
     expect(await grantIds()).toEqual(before)
   })
 
-  it('makes every grant inside conformance/grants/, and no channel but the two it posts in', async () => {
+  it('makes every grant inside conformance/grants/, and no channel but the three it posts in and the one it renames under its grants', async () => {
     const board = testBoard({ scheduler: fakeQueue().scheduler })
     const patterns: string[] = []
     // Every grant write it sends, by itself or narrowed with x-board-can, refused or not.
@@ -813,7 +813,7 @@ describe('the conformance kit', () => {
     expect(report.ok).toBe(true)
     expect(patterns.length).toBeGreaterThan(20)
     expect(patterns.filter((pattern) => !pattern.startsWith('conformance/grants/'))).toEqual([])
-    expect((await board.channels()).channels.map((channel) => channel.path)).toEqual(['conformance', 'conformance/tasks'])
+    expect((await board.channels()).channels.map((channel) => channel.path)).toEqual(['conformance', 'conformance/grants/kept/channel', 'conformance/rename', 'conformance/tasks'])
   })
 
   it('refuses principals that are its own before it writes anything, which the checks would change under it', async () => {

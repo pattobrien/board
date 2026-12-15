@@ -51,6 +51,13 @@ const SEEN = [
   { actor: 'slack:user:U3', kind: 'external', handle: 'constructor', name: 'Con', avatar: null },
 ] as const
 const CHANNELS = ['dev', 'dev/sub', 'dev_x', 'ops', 'constructor']
+/**
+ * Channels renamed along the way, each once the history is that long: out of a path, into one
+ * that's free and one that isn't, and back into one a channel left. No draw, so the events between
+ * are the ones the histories always had. A reply after one still names the path its root was
+ * posted in, as a reply written while its channel is renamed does.
+ */
+const RENAMES: [at: number, from: string, to: string][] = [[60, 'dev', 'dev/moved'], [150, 'ops', 'dev_x'], [240, 'dev/moved', 'ops'], [330, 'constructor', 'dev']]
 const WORDS = ['PR', '#1', 'fix', 'Bug', 'deploy', 'ÉCLAIR', 'naïve', '100%', 'a_b', 'shipit']
 /** Mentions as people write them, by handle, actor ID, or email, and one in code that doesn't count. */
 const MENTIONS = ['@bo', '@ADA', '@ada/claude', '@sam', '@constructor', '@[vercel:user:u_bo]', '@[vercel:user:u_ada+claude]', '@[slack:user:U1]', '@[Bo@Vercel.com]', '`@bo`']
@@ -77,7 +84,14 @@ function history(seed: number, length: number): BoardEvent[] {
   // A log from before mentions were text alone has the actor IDs they resolved to: nothing reads them now.
   const mentions = () => (r.chance(0.3) ? [r.pick(AUTHORS).actor] : [])
   const files = () => [...new Set([r.pick(FILES), r.pick(FILES)])].map((id) => ({ id, name: `${id}.png`, type: 'image/png', size: 1 }))
+  let renames = 0
   while (events.length < length) {
+    const rename = RENAMES[renames]
+    if (rename && events.length >= rename[0]) {
+      renames += 1
+      push('channel.renamed', { from: rename[1], to: rename[2], by: AUTHORS[0] })
+      continue
+    }
     const author = r.pick(AUTHORS)
     const target = posted.length ? r.pick(posted) : null
     const roll = r.next()
@@ -318,6 +332,8 @@ function conformance(open: () => Promise<MessageTables>) {
     const { messages } = fold(events)
     expect(await tables.position()).toBe(events.length)
     for (const message of Object.values(messages.byId)) expect(await tables.message(message.id)).toEqual(message)
+    // What they read says the newest rename applied, which a board holds its grants to.
+    expect(tables.renamed()).toBe(events.findLast((event) => event.type === 'channel.renamed')!.index)
     for (const root of Object.values(messages.byId).filter((m) => m.re === null)) {
       const expected = [root, ...(messages.replies[root.id] ?? []).map((id) => messages.byId[id]!)]
       expect(await tables.thread(root.id)).toEqual(expected)
@@ -327,7 +343,9 @@ function conformance(open: () => Promise<MessageTables>) {
       const then = fold(events, index).messages
       const ids = Object.keys(messages.byId).map(Number)
       const at = await tables.messagesAt(ids, index)
-      expect(Object.fromEntries(at)).toEqual(then.byId)
+      // Each as it was then, in the channel it's in now: a rename since changed no message.
+      expect(Object.fromEntries(at)).toEqual(Object.fromEntries(Object.values(then.byId).map((message) => [message.id, { ...message, channel: messages.byId[message.id]!.channel }])))
+      expect(Object.fromEntries(await tables.channelsOf(ids))).toEqual(Object.fromEntries(Object.values(messages.byId).map((message) => [message.id, message.channel])))
     }
     await tables.close()
   })
@@ -641,6 +659,38 @@ describe('the SQL tables', () => {
     expect(await found(['vercel:user:u_sam'])).toEqual([])
     expect((await upgraded.tables.threads({ mentions: { terms: ['sam'], prefixes: [] } }, { limit: 10 })).threads.map((t) => t.root.text)).toEqual(['@sam can you look?'])
     await upgraded.close()
+  })
+
+  it('tell an instance that applied none of it the newest rename applied, with each read that finds a message', async () => {
+    const events = history(1, 400)
+    const db = sqliteDb(':memory:')
+    const writer = sqlTables(db)
+    expect(writer.renamed()).toBe(0)
+    for (const event of events) await writer.apply(event)
+    const renamed = events.findLast((event) => event.type === 'channel.renamed')!.index
+    const { messages, sync } = fold(events)
+    const root = Object.values(messages.byId).find((message) => message.re === null && !message.deleted)!
+    const file = Object.values(messages.byId).flatMap((message) => (message.deleted ? [] : message.attachments))[0]!
+    const reads: Record<string, (tables: MessageTables) => Promise<unknown>> = {
+      message: (tables) => tables.message(root.id),
+      byEventId: (tables) => tables.byEventId(root.thread),
+      messagesAt: (tables) => tables.messagesAt([root.id], events.length),
+      channelsOf: (tables) => tables.channelsOf([root.id]),
+      thread: (tables) => tables.thread(root.id),
+      messages: (tables) => tables.messages({}, { limit: 1 }),
+      threads: (tables) => tables.threads({}, { limit: 1 }),
+      roots: (tables) => tables.roots({}, { limit: 1 }),
+      syncOf: (tables) => tables.syncOf(Object.keys(sync.threads)[0]!),
+      withAttachment: (tables) => tables.withAttachment(file.id),
+    }
+    for (const [name, read] of Object.entries(reads)) {
+      // Tables of its own over the same database, as another instance has: it applied nothing.
+      const reader = sqlTables(db)
+      expect(reader.renamed(), name).toBe(0)
+      await read(reader)
+      expect(reader.renamed(), name).toBe(renamed)
+    }
+    await writer.close()
   })
 
   it("never fold a writer's event onto what it read before the event ahead of it landed", async () => {

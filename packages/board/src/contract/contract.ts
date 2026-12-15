@@ -133,6 +133,8 @@ export const StoredPrincipal = z.object({
       issuer: z.enum(['vercel', 'github', 'oidc', 'host']),
       iss: z.string().max(1000),
       claims: z.record(z.string(), z.union([z.string().max(1000), z.number(), z.boolean()])),
+      /** What its token was made out to, where that wasn't the board's URL. */
+      audiences: z.array(z.string().max(1000)).max(16).optional(),
       /** The board's own Vercel team, as the board knew it when it verified the token. */
       team: z.string().max(200).optional(),
     })
@@ -297,7 +299,12 @@ const GrantPrincipal = z.discriminatedUnion('kind', [
     branch: z.string().min(1).max(255).optional(),
     event: z.string().min(1).max(64).optional(),
   }),
-  z.object({ kind: z.literal('oidc'), issuer: z.string().min(1).max(1000), claims: z.record(z.string().min(1).max(200), z.union([ClaimValue, z.array(ClaimValue).min(1).max(32)])) }),
+  z.object({
+    kind: z.literal('oidc'),
+    issuer: z.string().min(1).max(1000),
+    claims: z.record(z.string().min(1).max(200), z.union([ClaimValue, z.array(ClaimValue).min(1).max(32)])),
+    audience: z.string().min(1).max(1000).optional(),
+  }),
   z.object({ kind: z.literal('all-users') }),
   z.object({ kind: z.literal('all-projects'), environments: Environments }),
   z.object({ kind: z.literal('app'), clientId: z.string().min(1).max(200), name: z.string().max(200).optional() }),
@@ -329,6 +336,13 @@ export const accessContract = contract({
     'grant.updated': z.object({ id: z.number().int().positive(), principals: z.array(GrantPrincipal).min(1).max(32), can: GrantCan, by: ActorId }),
     /** A grant revoked. */
     'grant.deleted': z.object({ id: z.number().int().positive(), by: ActorId }),
+    /**
+     * The board renamed a channel, at event `index` of its own log, in the same write as this and
+     * as the updates right before it, which put the channel's lines at its new path. The grants
+     * before those are the ones the channel had at its old path, and from here on at its new one:
+     * a reader pairs grants with where a message is only when both are of the same side of it.
+     */
+    'channel.renamed': z.object({ index: z.number().int().positive(), by: ActorId }),
     /** From when boards issued tokens: kept so older logs load, and folded into nothing. */
     'token.minted': z.object({ by: ActorId }),
     /** From when boards issued tokens: folded into nothing. */
@@ -407,6 +421,8 @@ export const readersContract = contract({
      * request starts there.
      */
     'log.taken': z.object({ reader: Reader, through: At }),
+    /** (server) The board renamed a channel `reader` has an item in: each of their items in `from` is in `to` from here on. */
+    'channel.renamed': z.object({ reader: Reader, from: ChannelPath, to: ChannelPath }),
     /**
      * (server) Message `arrived` reached `reader`, in the thread rooted at `thread`, for `reasons`:
      * the item is there, unread, and no longer snoozed. `at` is when it was written. With `task`,

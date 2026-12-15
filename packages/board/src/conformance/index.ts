@@ -195,8 +195,9 @@ const projectFor = (ctx: Context, environments = ['preview']) => ({ kind: 'proje
 
 /**
  * The subtree every grant the grants checks make sits in, `conformance/grants/`, and every channel
- * they ask about: the same for every run, so a run leaves no channel behind, and no grant reaches
- * outside it. Two runs on one board at once see each other's grants there.
+ * they ask about: the same for every run, so no grant reaches outside it, and a run leaves one
+ * channel behind there, the one the rename check moves and brings back. Two runs on one board at
+ * once see each other's grants there.
  */
 const subtreeOf = (ctx: Context) => `${ctx.channel}/grants/`
 
@@ -1401,6 +1402,42 @@ const CHECKS: Check[] = [
       same(created, false, `creating ${ctx.channel}, which this run posted to`)
       same(channel.path, ctx.channel, "the channel's path")
       await rejects(ctx.board.createChannel('Not A Channel'), 400, 'invalid_request', 'creating a malformed channel')
+    },
+  },
+  {
+    group: 'core',
+    // The same two paths every run, there and back: a board keeps every channel, and a run leaves one behind.
+    name: 'renames a channel with what is in it, and back',
+    run: async (ctx) => {
+      needRoot(ctx)
+      const from = `${ctx.channel}/rename`
+      const to = `${ctx.channel}/renamed`
+      const paths = async () => (await everyChannel(ctx.board, from)).map((channel) => channel.path)
+      // A run that stopped between its two renames left the channel at `to`: back first.
+      const left = await paths()
+      if (left.includes(to)) {
+        if (left.includes(from)) throw new Skip(`${from} and ${to} are both channels here, so this has no free path to rename to`)
+        await ctx.board.renameChannel(to, from)
+      }
+      const root = await ctx.board.post(from, { text: 'conformance: a thread that moves with its channel', labels: ctx.labels, noSync: true })
+      ctx.posted.push(root.id)
+      const mine = async (channel: string) => show((await ctx.board.threads({ channel, label: ctx.labels })).threads.map((thread) => [thread.message.id, thread.message.channel]))
+      try {
+        const renamed = await ctx.board.renameChannel(from, to)
+        same(renamed.channel.path, to, "the renamed channel's path")
+        same(await mine(to), show([[root.id, to]]), `this run's threads in ${to}`)
+        same(await mine(from), show([]), `this run's threads in ${from}, which names no channel now`)
+        same((await ctx.board.thread(root.id)).message.channel, to, "the thread's channel, read by its ID")
+        const now = await paths()
+        check(now.includes(to) && !now.includes(from), `the channels should have ${to} and not ${from}, got ${show(now)}`)
+        await rejects(ctx.board.renameChannel(from, `${from}/again`), 404, 'channel_not_found', "renaming a channel that isn't there")
+        await rejects(ctx.board.renameChannel(to, ctx.channel), 409, 'channel_exists', "renaming to another channel's path")
+        await rejects(ctx.board.renameChannel(to, 'Not A Channel'), 400, 'invalid_request', 'renaming to a malformed path')
+      } finally {
+        // Back, whatever failed: the next run starts from `from`.
+        await ctx.board.renameChannel(to, from).catch(() => {})
+      }
+      same(await mine(from), show([[root.id, from]]), `this run's threads, back in ${from}`)
     },
   },
   {
@@ -3281,6 +3318,58 @@ const CHECKS: Check[] = [
         // What a board made of a batch it refused goes with the rest: this run made it.
         for (const id of after) if (!listed.includes(id)) await ctx.board.revokeGrant(id)
         alike(after, listed, 'the grants after a batch that was refused')
+      }),
+  },
+  {
+    group: 'grants',
+    // The same two paths every run, there and back, as the core rename check: a board keeps every channel.
+    name: 'keeps a renamed channel what its grants gave: its own line goes with it, and a folder it leaves has its line copied',
+    run: (ctx) =>
+      withGrants(ctx, async ({ make }) => {
+        const subtree = subtreeOf(ctx)
+        const folder = `${subtree}kept/`
+        const from = `${folder}channel`
+        const to = `${subtree}moved`
+        const taken = `${subtree}taken`
+        const paths = async () => (await everyChannel(ctx.board, subtree)).map((channel) => channel.path)
+        // A run that stopped between its two renames left the channel at `to`, its grants revoked: back first.
+        const left = await paths()
+        if (left.includes(to)) {
+          if (left.includes(from)) throw new Skip(`${from} and ${to} are both channels here, so this has no free path to rename to`)
+          await ctx.board.renameChannel(to, from)
+        }
+        // The project's production deployments post in the channel by a line for it alone. Its
+        // preview ones read it by a line for its folder, and name another path besides.
+        const production = { project: ctx.principals.project, environment: 'production' }
+        const preview = { project: ctx.principals.project, environment: 'preview' }
+        const own = await make({ principals: [projectFor(ctx, ['production'])], can: { [from]: ['post'] } })
+        const folders = await make({ principals: [projectFor(ctx, ['preview'])], can: { [folder]: ['read'] } })
+        await make({ principals: [projectFor(ctx, ['preview'])], can: { [`${taken}/`]: ['read', 'post'] } })
+        await ctx.board.createChannel(from)
+        const cans = async () => {
+          const grants = await ctx.board.grants()
+          return [own, folders].map((made) => grants.find((grant) => grant.id === made.id)?.can)
+        }
+        try {
+          await ctx.board.renameChannel(from, to)
+          const posts = await explain(ctx, to, production)
+          same(posts.pattern, to, `the pattern that decides ${to} for whom a line for ${from} let post`)
+          alike(posts.can, ['post'], 'what it may do there')
+          const reads = await explain(ctx, to, preview)
+          same(reads.pattern, `${to}/`, `the pattern that decides ${to} for whom ${folder} let read`)
+          alike(reads.can, ['read'], 'what it may do there')
+          alike(await cans(), [{ [to]: ['post'] }, { [folder]: ['read'], [`${to}/`]: ['read'] }], 'the two grants after the rename: no new one, the line for the channel renamed, and the folder\'s copied beside it')
+          // Where a grant names the new path already, it would decide the channel instead: nothing is renamed.
+          await rejects(ctx.board.renameChannel(to, taken), 409, 'channel_granted', 'renaming to a path a grant names with other lines')
+          const now = await paths()
+          check(now.includes(to) && !now.includes(taken), `a refused rename should leave the channel at ${to}, got ${show(now)}`)
+        } finally {
+          // Back, whatever failed: the next run starts from `from`.
+          await ctx.board.renameChannel(to, from).catch(() => {})
+        }
+        // Its folder's line decides it again, so the copy goes with the path it was for.
+        alike(await cans(), [{ [from]: ['post'] }, { [folder]: ['read'] }], 'the two grants once the channel is back')
+        alike((await explain(ctx, from, preview)).can, ['read'], `what the folder's line gives in ${from} again`)
       }),
   },
   {

@@ -34,6 +34,7 @@ const EARLY_MS = 1000
 
 export type Schedule = {
   id: number
+  /** The path it was made under. One that replies is where its thread is now, which `placed` says. */
   channel: string
   re: number | null
   text: string
@@ -282,7 +283,7 @@ export function createSchedules(options: { store?: A2Store | undefined; schedule
     const target = schedule.re === null ? { channel: schedule.channel } : { re: schedule.re }
     const proofs = access && (await authorizePost(writes, access, { ...target, labels: schedule.labels }).catch(refused))
     if (!access || !proofs) {
-      console.info(`[board] schedule s${id}'s creator can no longer post it in ${schedule.channel}`)
+      console.info(`[board] schedule s${id}'s creator can no longer post it in ${schedule.re === null ? schedule.channel : 'its thread'}`)
       await record({ type: 'schedule.canceled', payload: { id, by: SYSTEM.author, reason: 'revoked' } }, 'ended', String(id))
       return
     }
@@ -424,7 +425,19 @@ export function createSchedules(options: { store?: A2Store | undefined; schedule
     }
   }
 
-  /** `visible`: which schedules the caller may see. */
+  /**
+   * Each schedule with the channel it is in now. One that replies is where its thread is, and a
+   * rename moves a thread: who sees it and who cancels it is asked of that path, not of the one it
+   * was made under. One that starts threads names a path, and keeps it.
+   */
+  async function placed(schedules: Schedule[]): Promise<Schedule[]> {
+    if (!writes) throw new Error('schedules used before the board bound them')
+    const now = await writes.reads.channelsNow(schedules.flatMap((schedule) => schedule.re ?? []))
+    if (now.size === 0) return schedules
+    return schedules.map((schedule) => (schedule.re === null ? schedule : { ...schedule, channel: now.get(schedule.re) ?? schedule.channel }))
+  }
+
+  /** `visible`: which schedules the caller may see, each with the channel it is in now. */
   async function list(query: SchedulesQueryOutput & { root?: number }, visible: (schedule: Schedule) => boolean = () => true) {
     if (!writes) throw new Error('schedules used before the board bound them')
     const [{ state }, { state: actors }] = await Promise.all([
@@ -432,12 +445,13 @@ export function createSchedules(options: { store?: A2Store | undefined; schedule
       writes.session.state(actorsReducer),
     ])
     const made = query.by === undefined ? null : nameOrUnder(query.by)
-    return Object.values(state.byId)
-      .filter(visible)
+    const asked = Object.values(state.byId)
       .filter((s) => (query.all ? true : s.next !== null))
       .filter((s) => (query.root === undefined ? true : s.re === query.root))
-      .filter((s) => (query.channel === undefined ? true : s.channel === query.channel))
       .filter((s) => made === null || madeBy(made, s.as.actor))
+    return (await placed(asked))
+      .filter(visible)
+      .filter((s) => (query.channel === undefined ? true : s.channel === query.channel))
       .sort((a, b) => a.id - b.id)
       .map((s) => scheduleView(s, actors))
   }
@@ -503,6 +517,7 @@ export function createSchedules(options: { store?: A2Store | undefined; schedule
           ...(identity.principal.access.readable(channel!) ? {} : { blind: true as const }),
         },
       })
+      writes.reads.renames.landed()
       const { state } = await session.state(schedulesReducer)
       // Armed here too, not only by the arming consumer: an earlier deployment that drains the schedules first would arm it there, where it never sends.
       const created = state.byId[row!.index]!
@@ -519,15 +534,16 @@ export function createSchedules(options: { store?: A2Store | undefined; schedule
     async cancel(identity: Identity, id: number): Promise<{ schedule: ScheduleView; canceled: boolean }> {
       if (!writes) throw new Error('schedules used before the board bound them')
       const { state } = await session.state(schedulesReducer)
-      const schedule = state.byId[id]
       const missing = () => notFound(`schedule not found: s${id}`, 'schedule_not_found')
-      if (!schedule) throw missing()
-      if (!createdBy(schedule, identity)) authorize(identity.principal.access, 'manage', schedule.channel, missing)
-      const canceled = schedule.next !== null
+      if (!state.byId[id]) throw missing()
+      const [schedule] = await placed([state.byId[id]])
+      if (!createdBy(schedule!, identity)) authorize(identity.principal.access, 'manage', schedule!.channel, missing)
+      const canceled = schedule!.next !== null
       if (canceled) await session.append({ type: 'schedule.canceled', payload: { id, by: identity.author, reason: 'canceled' } })
+      if (canceled) writes.reads.renames.landed()
       const { state: after } = await session.state(schedulesReducer)
       const { state: actors } = await writes.session.state(actorsReducer)
-      return { schedule: scheduleView(after.byId[id]!, actors), canceled }
+      return { schedule: scheduleView({ ...after.byId[id]!, channel: schedule!.channel }, actors), canceled }
     },
   }
 }

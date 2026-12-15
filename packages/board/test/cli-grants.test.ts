@@ -131,6 +131,27 @@ describe('cli grants', () => {
     expect(listed.principals).toEqual([{ kind: 'oidc', issuer: 'https://gitlab.com', claims: { project_id: ['42', '43'], ref_type: 'branch', sub: 'project_path:acme/api:*' } }])
   })
 
+  it("names what an issuer's tokens are made out to with --audience, on the --oidc before it", async () => {
+    const ISS = 'https://login.microsoftonline.com/tenant/v2.0'
+    const made = await create('--oidc', ISS, '--audience', 'api://board', '--claim', 'sub=agent', '--can', 'ci/=post')
+    expect(made.stdout).toBe(`created ${made.id}  --oidc ${ISS} --audience api://board --claim sub=agent  ci/=post\n`)
+    const explain = async (...args: string[]) => (await vb(['grants', 'explain', '--oidc', ISS, '--claim', 'sub=agent', ...args, 'ci'])).stdout
+    expect(await explain('--audience', 'api://board')).toBe(`ci/ wins. Closest grant for ${ISS}: ${made.id} (--oidc): post.\n`)
+    expect(await explain('--audience', 'api://another')).toBe(`Nothing lets ${ISS} into ci.\n`)
+    // A removal names the principal as the grant does, its audience included.
+    const update = (...args: string[]) => vb(['grants', 'update', made.id, ...args])
+    expect((await update('--add-oidc', ISS, '--claim', 'sub=deploy')).stdout).toBe(`updated ${made.id}  --oidc ${ISS} --audience api://board --claim sub=agent --oidc ${ISS} --claim sub=deploy  ci/=post\n`)
+    expect((await update('--remove-oidc', ISS, '--claim', 'sub=agent')).code).toBe(2)
+    expect((await update('--remove-oidc', ISS, '--claim', 'sub=agent', '--audience', 'api://board')).stdout).toBe(`updated ${made.id}  --oidc ${ISS} --claim sub=deploy  ci/=post\n`)
+
+    const refused = async (...args: string[]) => {
+      const { code, stderr } = await vb(['grants', 'create', ...args, '--can', 'ci/=post'])
+      return [code, stderr.split('\n')[0]]
+    }
+    expect(await refused('--github', 'acme/web', '--audience', 'api://board')).toEqual([2, 'error: --audience is for --oidc, not --github acme/web.'])
+    expect(await refused('--oidc', ISS, '--claim', 'sub=agent', '--audience', 'api://a', '--audience', 'api://b')).toEqual([2, `error: --oidc ${ISS} takes one --audience: name the issuer again for another.`])
+  }, 30_000)
+
   it("says the board's refusal of an issuer's grant that names no sub", async () => {
     expect(await vb(['grants', 'create', '--oidc', 'https://gitlab.com', '--claim', 'project_id=42', '--can', 'ci/=post'])).toEqual({
       code: 2,

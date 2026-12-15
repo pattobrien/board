@@ -42,7 +42,8 @@ const report = await conformance(board({ backend }))
 
 It goes through a handle, as `vb` and agents do, so a board that passes works
 with them. It writes to one channel, `conformance` (`--channel`, or
-`{ channel }`), and for two tasks checks to `conformance/tasks` under it, with
+`{ channel }`), for two tasks checks to `conformance/tasks` under it, and for
+the rename check to `conformance/rename`, with
 every post kept on the board, labeled with the run's own `conformance=<id>`,
 and deletes what it posted when it's done. The one schema
 it registers, `conformance@1`, stays: a schema version is never removed, and
@@ -127,6 +128,12 @@ The whole protocol, on every board:
 - **Creating a channel** a post made answers `created: false`, and a path
   that isn't one is 400. It creates none of its own, since a board keeps every
   channel.
+- **Renaming a channel** moves its threads with it: they read under the new
+  path, each saying it, and the old path names no channel. A channel that isn't
+  there is 404 `channel_not_found`, a path another channel has is 409
+  `channel_exists`, and one that isn't a path is 400. It renames
+  `conformance/rename` to `conformance/renamed` and back, so a run leaves it as
+  it found it.
 - **Errors:** an ID that names nothing is 404 `message_not_found`, and a
   request that doesn't validate is 400 `invalid_request`.
 - **Who writes:** a post with `x-board-profile: conformance-<id>;

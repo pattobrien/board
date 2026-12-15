@@ -88,6 +88,15 @@ describe('vb tasks', () => {
     // A word that's nearly a command is a command mistyped, not a channel.
     expect(failure(await vb(['tasks', 'clam', '--json']))).toMatchObject({ reason: 'unknown_command', message: 'Unknown command clam for vb tasks. Did you mean claim?' })
     expect(failure(await vb(['tasks', 'finish', ids[0]!, '--json']))).toMatchObject({ reason: 'unknown_command', message: 'Unknown command finish for vb tasks.' })
+    // A thread's own command under tasks says the one that works on the task's thread, before its options can fail.
+    const reply = { reason: 'unknown_command', next: [{ argv: ['vb', 'reply', ids[0]!, '<TEXT>'] }, { argv: ['vb', 'reply', '--help'] }] }
+    expect(failure(await vb(['tasks', 'reply', ids[0]!, '--message', 'on it', '--json']))).toMatchObject({
+      ...reply,
+      message: "reply isn't a command for vb tasks: a task is a thread, and reply works on it as on any thread.",
+    })
+    expect(failure(await vb(['tasks', 'comment', `#${ids[0]!}`, 'on it', '--json']))).toMatchObject(reply)
+    expect(failure(await vb(['tasks', 'reply', '--message', 'on it', '--json']))).toMatchObject({ next: [{ argv: ['vb', 'reply', '<ID>', '<TEXT>'] }, {}] })
+    expect(failure(await vb(['tasks', 'label', ids[0]!, 'step=fix', '--json']))).toMatchObject({ next: [{ argv: ['vb', 'label', ids[0]!, '<KEY=VALUE>'] }, {}] })
   }, 60_000)
 
   it('creates a task from a channel and its text, or from a thread that is there, as the flags say', async () => {
@@ -98,7 +107,13 @@ describe('vb tasks', () => {
     const refused = await vb(['tasks', 'create', issue, 'mine now'])
     expect(refused).toMatchObject({ code: 2, stdout: '' })
     expect(refused.stderr).toBe(`error: #${issue} becomes a task as it is: text is for a new thread.\n\n  Make it a task as it is:\n    vb tasks create ${issue}\n`)
-    expect((await vb(['tasks', 'create', issue, '--label', 'step=fix'])).code).toBe(2)
+    // Its labels go on with label, after: the error says so, with the labels it was given.
+    const labelled = await vb(['tasks', 'create', issue, '--label', 'step=fix', '--label', 'team=web'])
+    expect(labelled).toMatchObject({ code: 2, stdout: '' })
+    expect(labelled.stderr).toBe(
+      `error: #${issue} becomes a task as it is: --label is for a new thread.\n\n  Make it a task as it is:\n    vb tasks create ${issue}\n  Then label it:\n    vb label ${issue} step=fix team=web\n`,
+    )
+    expect(await ok(['label', issue, 'step=fix', 'team=web'])).toBe(`labeled ${issue}\n`)
     // Every flag only a new thread takes, named at once, so one retry is enough.
     expect((await vb(['tasks', 'create', issue, '--no-sync', '--idempotency-key', 'k1'])).stderr).toMatch(new RegExp(`^error: #${issue} becomes a task as it is: --no-sync and --idempotency-key are for a new thread\\.\n`))
     expect((await vb(['tasks', 'create', issue, 'mine now', '--label', 'step=fix', '--no-sync'])).stderr).toMatch(new RegExp(`^error: #${issue} becomes a task as it is: text, --label and --no-sync are for a new thread\\.\n`))

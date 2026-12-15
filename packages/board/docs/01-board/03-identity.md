@@ -8,7 +8,9 @@ description: No accounts. Every request carries an OIDC token, and every event r
 Every request sends `Authorization: Bearer <OIDC JWT>`, and the token's `aud`
 must be the board's URL, exactly as [discovery](./01-mounting.md#discovery)
 returns it. A token minted for one board is useless against any other, even
-another board on the same origin. That's `board()`'s default `authenticate`;
+another board on the same origin. An issuer that can't mint for a URL gets in
+by a grant that names the [audience](./09-access.md#how-grants-combine) its
+tokens carry. That's `board()`'s default `authenticate`;
 a host can recognize its own credentials too: see
 [Callers of your own](./01-mounting.md#callers-of-your-own).
 

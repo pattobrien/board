@@ -140,6 +140,43 @@ describe('grantAccess', () => {
     expect([token(staging), token({ ...staging, every: true })]).toEqual([false, true])
   })
 
+  it("matches an issuer's token made out to another audience only by a grant that names it, and every token of its subject by any", () => {
+    const issuer = 'https://login.microsoftonline.com/tenant/v2.0'
+    const sub = 'agent'
+    const forAudience: DecidingGrant = { principals: [{ kind: 'oidc', issuer, claims: { sub }, audience: 'api://board' }], can: { 'ci/': ['post'] } }
+    const forBoard: DecidingGrant = { principals: [{ kind: 'oidc', issuer, claims: { sub } }], can: { 'ops/': ['read'] } }
+    const can = (caller: GrantFacts['caller']) => grantAccess({ caller, grants: [forAudience, forBoard] })?.caller.summary() ?? null
+    const token = { kind: 'oidc', issuer, claims: { sub } } as const
+    // Made out to the board, it fits both grants. Made out to the audience, the one that names it.
+    expect(can(token)).toEqual({ 'ci/': ['post'], 'ops/': ['read'] })
+    expect(can({ ...token, audiences: ['api://board'] })).toEqual({ 'ci/': ['post'] })
+    expect(can({ ...token, audiences: ['api://another', 'api://board'] })).toEqual({ 'ci/': ['post'] })
+    expect(can({ ...token, audiences: ['api://another'] })).toBeNull()
+    // The same audience under another issuer's grant is not this issuer's.
+    expect(can({ kind: 'oidc', issuer: 'https://gitlab.com', claims: { sub }, audiences: ['api://board'] })).toBeNull()
+    // Every token of the subject at once: what any of them may do, whatever one was made out to.
+    expect(can({ ...token, audiences: ['api://another'], every: true })).toEqual({ 'ci/': ['post'], 'ops/': ['read'] })
+  })
+
+  it("adds up an actor's tokens made out to an audience apart from those made out to the board: a grant that takes a channel from the board's takes it from no other's", () => {
+    const issuer = 'https://login.microsoftonline.com/tenant/v2.0'
+    const token = { kind: 'oidc', issuer, claims: { sub: 'agent' } } as const
+    // The subject's tokens made out to the audience read ops/. Those made out to the board read ci/, and are kept out of ops/secret.
+    const forAudience: DecidingGrant = { principals: [{ ...token, audience: 'api://board' }], can: { 'ops/': ['read'] } }
+    const forBoard: DecidingGrant = { principals: [token], can: { 'ci/': ['read'], 'ops/secret': [] } }
+    const grants = [forAudience, forBoard]
+    const reads = (caller: GrantFacts['caller']) => ['ops/secret', 'ops/open', 'ci/open'].filter((channel) => grantAccess({ caller, grants })?.caller.readable(channel))
+    expect(reads(token)).toEqual(['ops/open', 'ci/open'])
+    expect(reads({ ...token, audiences: ['api://board'] })).toEqual(['ops/secret', 'ops/open'])
+    // Whichever token stands for all of them: ops/secret is read, as the ones made out to the audience read it.
+    expect(reads({ ...token, every: true })).toEqual(['ops/secret', 'ops/open', 'ci/open'])
+    expect(reads({ ...token, audiences: ['api://board'], every: true })).toEqual(['ops/secret', 'ops/open', 'ci/open'])
+    // An audience its grant names for another subject adds nothing, and one no grant names lets none in.
+    const others: DecidingGrant = { principals: [{ kind: 'oidc', issuer, claims: { sub: 'deploy' }, audience: 'api://deploys' }], can: { 'deploys/': ['read'] } }
+    expect(grantAccess({ caller: { ...token, every: true }, grants: [...grants, others] })?.caller.readable('deploys/www')).toBe(false)
+    expect(grantAccess({ caller: { ...token, audiences: ['api://another'], every: true }, grants: [others] })).toBeNull()
+  })
+
   it('lets an app capped by its scope, or narrowed where everyone reads, let no one in', () => {
     const app = { caller: { kind: 'app', clientId: 'cl_ship' }, teamApp: true } as const
     const manages: DecidingGrant = { principals: [{ kind: 'app', clientId: 'cl_ship' }], can: { '*': 'all' } }

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { createServer } from 'experimental-a2/server'
 import { ACCESS_SESSION, accessContract } from '../src/contract/contract.ts'
 import { memory } from '../src/store/memory.ts'
-import { caller, deploymentToken, localUserToken, oidcToken, OIDC_ISS, personToken, testBoard, testKeys, workflowToken } from './harness.ts'
+import { caller, deploymentToken, localUserToken, oidcToken, OIDC_ISS, personToken, testAuth, testBoard, testKeys, testLocal, workflowToken } from './harness.ts'
 
 /**
  * A board, its owner (its local user, as `vb serve` mints a token for it), a person on the team,
@@ -449,6 +449,86 @@ describe('grants', () => {
     expect((await gitlab('POST', '/messages', { channel: 'ci', text: 'from gitlab' })).status).toBe(201)
     const another = await as(oidcToken({ project_path: 'acme/other', sub: 'project_path:acme/other' }))
     expect((await another('POST', '/messages', { channel: 'ci', text: 'not granted' })).status).toBe(403)
+  })
+
+  it("lets in an issuer's token made out to an audience its grant names, and by that grant alone", async () => {
+    const OTHER_ISS = 'https://idp.acme.dev'
+    const keys = testAuth.oidc[OIDC_ISS]
+    const { person, as } = await setUp({ auth: { ...testAuth, local: testLocal, oidc: { [OIDC_ISS]: keys, [OTHER_ISS]: keys } } })
+    const AUDIENCE = 'api://board'
+    const posts = async (channel: string, claims: Record<string, unknown>, audience?: string | string[], issuer = OIDC_ISS) =>
+      (await (await as(oidcToken(claims, issuer, audience)))('POST', '/messages', { channel, text: 'run' })).status
+    await person('POST', '/grants', { principals: [{ kind: 'oidc', issuer: OIDC_ISS, claims: { sub: 'deploy' } }], can: { 'ops/': ['post'] } })
+    await person('POST', '/grants', { principals: [{ kind: 'oidc', issuer: OTHER_ISS, claims: { sub: 'agent' } }], can: { 'ci/': ['post'] } })
+    // Until a grant names the audience, a token made out to it is no token for this board.
+    expect(await posts('ci', { sub: 'agent' }, AUDIENCE)).toBe(401)
+    const named = { kind: 'oidc', issuer: OIDC_ISS, claims: { sub: 'agent' }, audience: AUDIENCE }
+    const set = await person('POST', '/grants', { principals: [named], can: { 'ci/': ['post'] } })
+    expect(set.body.grant.principals).toEqual([named])
+    expect(await posts('ci', { sub: 'agent' }, AUDIENCE)).toBe(201)
+    expect(await posts('ci', { sub: 'agent' }, ['api://another', AUDIENCE])).toBe(201)
+    // The board's own URL still gets it in, and an audience no grant names doesn't.
+    expect(await posts('ci', { sub: 'agent' })).toBe(201)
+    expect(await posts('ci', { sub: 'agent' }, 'api://another')).toBe(401)
+    // It opens for the grant that names it alone: the issuer's other grant takes a token made out to the board, and no other.
+    expect(await posts('ops', { sub: 'deploy' })).toBe(201)
+    expect(await posts('ops', { sub: 'deploy' }, AUDIENCE)).toBe(403)
+    // And for its own issuer alone: another one's token for it is refused, though a grant lets that subject in.
+    expect(await posts('ci', { sub: 'agent' }, undefined, OTHER_ISS)).toBe(201)
+    expect(await posts('ci', { sub: 'agent' }, AUDIENCE, OTHER_ISS)).toBe(401)
+    // Once nothing names it, its tokens are refused again.
+    expect((await person('POST', `/grants/${set.body.grant.id}/revoke`, {})).body).toEqual({ revoked: true })
+    expect(await posts('ci', { sub: 'agent' }, AUDIENCE)).toBe(401)
+  })
+
+  it("matches a token by every audience it's made out to, each once, so a grant that takes a channel from one of them holds", async () => {
+    const { person, as } = await setUp()
+    const made = (audience: string) => ({ kind: 'oidc', issuer: OIDC_ISS, claims: { sub: 'agent' }, audience })
+    const posts = async (channel: string, audience: string | string[]) =>
+      (await (await as(oidcToken({ sub: 'agent' }, OIDC_ISS, audience)))('POST', '/messages', { channel, text: 'run' })).status
+    await person('POST', '/grants', { principals: [made('api://board')], can: { 'ops/': ['post'] } })
+    await person('POST', '/grants', { principals: [made('api://audit')], can: { 'ops/secret': [] } })
+    expect(await posts('ops/secret', 'api://board')).toBe(201)
+    expect(await posts('ops/secret', ['api://board', 'api://audit'])).toBe(403)
+    // However many times it names the first, the second still counts.
+    expect(await posts('ops/secret', [...Array.from({ length: 16 }, () => 'api://board'), 'api://audit'])).toBe(403)
+    // Made out to more audiences than a caller holds, it's refused, never cut short, whether grants name them or not.
+    const many = Array.from({ length: 17 }, (_, index) => `api://team-${index}`)
+    await person('POST', '/grants', { principals: [made(many[0]!)], can: { 'ci/': ['post'] } })
+    expect(await posts('ci', many.slice(0, 16))).toBe(201)
+    expect(await posts('ci', many)).toBe(401)
+  })
+
+  it("holds a token to a grant made for another of its audiences after the board first verified it", async () => {
+    const { person, as } = await setUp()
+    const made = (audience: string) => ({ kind: 'oidc', issuer: OIDC_ISS, claims: { sub: 'agent' }, audience })
+    await person('POST', '/grants', { principals: [made('api://board')], can: { 'ops/': ['post'] } })
+    const call = await as(oidcToken({ sub: 'agent' }, OIDC_ISS, ['api://board', 'api://audit']))
+    const posts = async () => (await call('POST', '/messages', { channel: 'ops/secret', text: 'run' })).status
+    expect(await posts()).toBe(201)
+    await person('POST', '/grants', { principals: [made('api://audit')], can: { 'ops/secret': [] } })
+    expect(await posts()).toBe(403)
+  })
+
+  it("keeps an issuer's principal with an audience apart from the one without: each is removed and explained as itself", async () => {
+    const { person } = await setUp()
+    const named = { kind: 'oidc', issuer: OIDC_ISS, claims: { sub: 'agent' }, audience: 'api://board' }
+    const plain = { kind: 'oidc', issuer: OIDC_ISS, claims: { sub: 'deploy' } }
+    const { id } = (await person('POST', '/grants', { principals: [named, plain], can: { 'ci/': ['post'] } })).body.grant
+    const explain = async (query: string) => {
+      const { status, body } = await person('GET', `/grants/explain?channel=ci&${query}`)
+      return status === 200 ? body.can : body.error.code
+    }
+    const token = (sub: string) => `oidc=${encodeURIComponent(OIDC_ISS)}&claim=${encodeURIComponent(`sub=${sub}`)}`
+    expect(await explain(`${token('agent')}&audience=${encodeURIComponent('api://board')}`)).toEqual(['post'])
+    expect(await explain(`${token('agent')}&audience=${encodeURIComponent('api://another')}`)).toEqual([])
+    expect(await explain(`${token('deploy')}&audience=${encodeURIComponent('api://board')}`)).toEqual([])
+    expect(await explain(token('deploy'))).toEqual(['post'])
+    expect(await explain(`user=u_ada&audience=${encodeURIComponent('api://board')}`)).toBe('invalid_request')
+    // The same issuer and claims without the audience are another principal, which the grant doesn't name.
+    expect((await person('POST', `/grants/${id}/update`, { remove: [{ kind: 'oidc', issuer: OIDC_ISS, claims: { sub: 'agent' } }] })).body.error.code).toBe('not_in_grant')
+    expect((await person('POST', `/grants/${id}/update`, { remove: [named] })).body.grant.principals).toEqual([plain])
+    expect((await person('POST', '/grants', { principals: [{ ...plain, audience: '' }], can: { 'ci/': ['post'] } })).status).toBe(400)
   })
 
   it("refuses a token whose sub would read as another workflow's profile, and changes no one's ID", async () => {

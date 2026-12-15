@@ -5,6 +5,7 @@ import {
   createAuthority,
   fromTokens,
   GITHUB_ISSUER,
+  grantAudiences,
   grantIssuers,
   verifiedIssuers,
   hostPrincipal,
@@ -91,9 +92,14 @@ export function createPolicy(options: PolicyOptions, keeps: boolean, serving: ((
 
   // What callers may do: requests, and stored principals. A board whose verifier is the built-in one
   // alone takes no host's principals.
-  const authority = createAuthority({ project, hosts: options.authenticate !== undefined && !verifiesTokens(options.authenticate), grants })
+  const authority = createAuthority({
+    project,
+    hosts: options.authenticate !== undefined && !verifiesTokens(options.authenticate),
+    grants,
+    decided: trust?.decided ? (access, from) => trust.decided!(access, from) : null,
+  })
   /** One for every request, so a verifier keeps what it built: its issuers change only when grants name new ones. */
-  const context: { project: AuthenticateContext['project']; issuers: readonly string[] } = { project, issuers: [] }
+  const context: { project: AuthenticateContext['project']; issuers: readonly string[]; audiences: ReadonlyMap<string, readonly string[]> } = { project, issuers: [], audiences: new Map() }
 
   /**
    * Trusts the issuers grants name, before a token from one is verified: only for a token from an
@@ -104,8 +110,10 @@ export function createPolicy(options: PolicyOptions, keeps: boolean, serving: ((
     const iss = issuerOf(credential)
     // A grant's issuer is https: a local board's own (`vb serve`'s) never is.
     if (iss === null || !iss.startsWith('https://') || iss === GITHUB_ISSUER || VERCEL_ISSUER.test(iss)) return
-    const issuers = verifiedIssuers([], grantIssuers(await grants()))
+    const stored = await grants()
+    const issuers = verifiedIssuers([], grantIssuers(stored))
     if (issuers.join('\n') !== context.issuers.join('\n')) context.issuers = issuers
+    context.audiences = grantAudiences(stored)
   }
 
   /** Verified principals by credential, until they expire, so a stream's polls don't verify from scratch. */

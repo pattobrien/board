@@ -364,6 +364,14 @@ Neither reaches a handle on Vercel's board, its types included (`test/browser.te
   full-state fold, every filter, and writers and the consumer taking turns, in a
   file and in `memory()`. A change to either keeps it passing, and a new backend
   joins its `BACKENDS`.
+- **Grants and where a message is are of one moment.** A local board reads its
+  grants from one log and a message's channel from the other, and a rename moves
+  both. `src/server/renames.ts` holds the two to the newest rename an instance
+  has seen, and runs a call again when one lands under it. So read a message's
+  channel only through `reads` (`src/server/reads.ts`), never from
+  `store.tables`. A write that looks a channel up by its path asks its access
+  again once it has looked, and one that picks from a list of channels proves
+  what it picked where the tables have it.
 - **Folds mutate in place.** A2 clones state at every read and snapshot
   boundary, so an event costs O(1). Never share a fold's state object outside
   the fold.

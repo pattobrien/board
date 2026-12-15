@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto'
 import { A2Error, idempotentId, reducer, type ContractEvent } from 'experimental-a2'
-import type { BoardEventView, MatchView } from '../api/routes.ts'
+import type { BoardEventView, MatchView, MessageView } from '../api/routes.ts'
 import { watchContract, type WatchEvents } from '../contract/contract.ts'
 import type { Access } from './access.ts'
+import { indexOf } from './feed.ts'
 
 /**
  * Registered watchers' matches, as a queue per watcher and thread in their registrant's session
@@ -121,14 +122,42 @@ export type QueueSession = {
 const describe = (error: unknown) => ((error instanceof Error ? error.message : String(error)) || 'unknown error').slice(0, 500)
 
 /**
- * Whether `access` may see `event` now, as it was matched: a message's channel, or every channel for
- * none. Sync's queue gets what its registrant may sync, since it speaks for platform users there.
+ * Whether `access` may see `event` now: its message's channel, or every channel for none. Sync's
+ * queue gets what its registrant may sync, since it speaks for platform users there.
  */
 function readable(access: Access, event: unknown, queue: string) {
   const channel = (event as BoardEventView).message?.channel
   if (queue === SYNC_QUEUE) return channel === undefined ? access.everywhere('sync') : access.can('sync', channel)
   return channel === undefined ? access.readsAll : access.readable(channel)
 }
+
+/** The message a queued event is about, by its log index: none for an event about no message. */
+const messageOf = (event: unknown): number | null => {
+  const id = (event as BoardEventView).message?.id
+  return id === undefined ? null : indexOf(id)
+}
+
+/**
+ * A queued event with its message where it is `now`. A match keeps the event as it was made, with
+ * the path its channel had then: after a rename the message is under another, and that path's
+ * access is the one a pull answers to.
+ */
+function placed(event: unknown, now: ReadonlyMap<number, string>): unknown {
+  const held = event as { type: string; payload?: Record<string, unknown>; message?: MessageView; before?: MessageView }
+  const at = messageOf(event)
+  const channel = at === null ? undefined : now.get(at)
+  if (!held.message || channel === undefined || channel === held.message.channel) return event
+  return {
+    ...held,
+    // A post's payload names its channel too.
+    ...(held.type === 'message.posted' && held.payload ? { payload: { ...held.payload, channel } } : {}),
+    message: { ...held.message, channel },
+    ...(held.before ? { before: { ...held.before, channel } } : {}),
+  }
+}
+
+/** How many queue heads a pull places at a time: the most one hands out. */
+const PLACED_AT_ONCE = 50
 
 /** An append that holds an event ID already in the log: another pull's lease. */
 const taken = (error: unknown) => error instanceof A2Error && error.code === 'PARTIAL_DUPLICATE_BATCH'
@@ -141,13 +170,24 @@ export type Leased = { id: string; queue: string; thread: string; event: unknown
 
 /**
  * Hands out what the registrant's watchers and sync may run now: each queue's oldest match, if it's
- * free, leased to this pull. The inbox's queues are `pullInbox`'s.
+ * free, leased to this pull. Each is checked where its message is now, which `channelsNow` says of
+ * the messages a rename moved, and handed out with that channel. The inbox's queues are `pullInbox`'s.
  */
 export async function pull(
   session: QueueSession,
-  options: { access: Access; limit: number; now: number },
+  options: { access: Access; limit: number; now: number; channelsNow: (ids: readonly number[]) => Promise<ReadonlyMap<number, string>> },
 ): Promise<MatchView[]> {
-  const leased = await lease(session, { ...options, queues: (queue) => !queue.startsWith('@inbox:'), visible: (event, queue) => readable(options.access, event, queue) })
+  const leased = await lease(session, {
+    ...options,
+    queues: (queue) => !queue.startsWith('@inbox:'),
+    async shown(heads) {
+      const now = await options.channelsNow(heads.flatMap((head) => messageOf(head.event) ?? []))
+      return (head) => {
+        const event = placed(head.event, now)
+        return readable(options.access, event, head.queue) ? { event } : null
+      }
+    },
+  })
   return leased.map(({ id, queue, thread, lease, attempt, event }) => ({ id, watcher: queue, thread, lease, attempt, event: event as BoardEventView }))
 }
 
@@ -157,47 +197,57 @@ export async function pull(
  */
 export function pullInbox(session: QueueSession, key: string, options: { access: Access; limit: number; now: number }): Promise<Leased[]> {
   const queue = inboxQueue(key)
-  return lease(session, { ...options, queues: (name) => name === queue, visible: () => options.access.anywhere('sync') })
+  return lease(session, { ...options, queues: (name) => name === queue, shown: async () => (head) => (options.access.anywhere('sync') ? { event: head.event } : null) })
 }
 
+/** For the queue heads a pull looks at, read together: each one's event as its registrant may have it now, or null once it can't. */
+type Shown = (heads: readonly Pending[]) => Promise<(head: Pending) => { event: unknown } | null>
+
 /**
- * Leases what's free in the queues `queues` picks: each one's oldest item, which `visible` says
- * its registrant may still have. What the pull changes goes in one append, and one read after
+ * Leases what's free in the queues `queues` picks: each one's oldest item, as `shown` says its
+ * registrant may still have it. What the pull changes goes in one append, and one read after
  * tells which leases are this pull's: two pulls at once derive the same lease ID for a try, and
  * only one lands.
  */
 async function lease(
   session: QueueSession,
-  options: { limit: number; now: number; queues: (queue: string) => boolean; visible: (event: unknown, queue: string) => boolean },
+  options: { limit: number; now: number; queues: (queue: string) => boolean; shown: Shown },
 ): Promise<Leased[]> {
   const { state } = await session.state(queueReducer)
   const events: WatchInput[] = []
-  const offered: { head: Pending; lease: string; attempt: number }[] = []
-  for (const ids of Object.values(state.queues)) {
-    if (offered.length >= options.limit) break
-    const head = state.pending[ids[0]!]!
-    if (!options.queues(head.queue) || !free(head, options.now)) continue
-    let attempts = head.attempts
-    if (head.lease) {
-      // It ran out before a sweep said so: a try that didn't finish.
-      events.push({ type: 'watch.expired', payload: { matched: head.id, lease: head.lease.id } })
-      attempts += 1
-      if (attempts >= MATCH_TRIES) {
-        events.push(failure(head, `its lease ran out ${attempts} times`))
+  const offered: { head: Pending; event: unknown; lease: string; attempt: number }[] = []
+  const heads = Object.values(state.queues)
+    .map((ids) => state.pending[ids[0]!]!)
+    .filter((head) => options.queues(head.queue) && free(head, options.now))
+  // A stretch at a time, so a pull reads no further into a long backlog than it hands out.
+  for (let from = 0; from < heads.length && offered.length < options.limit; from += PLACED_AT_ONCE) {
+    const stretch = heads.slice(from, from + PLACED_AT_ONCE)
+    const shown = await options.shown(stretch)
+    for (const head of stretch) {
+      if (offered.length >= options.limit) break
+      let attempts = head.attempts
+      if (head.lease) {
+        // It ran out before a sweep said so: a try that didn't finish.
+        events.push({ type: 'watch.expired', payload: { matched: head.id, lease: head.lease.id } })
+        attempts += 1
+        if (attempts >= MATCH_TRIES) {
+          events.push(failure(head, `its lease ran out ${attempts} times`))
+          continue
+        }
+      }
+      const seen = shown(head)
+      if (!seen) {
+        events.push({ type: 'watch.skipped', payload: { matched: head.id, reason: "its registrant can't have it anymore" } })
         continue
       }
+      const lease = randomBytes(16).toString('hex')
+      events.push({
+        type: 'watch.leased',
+        id: await idempotentId('board-lease', head.id, String(attempts)),
+        payload: { matched: head.id, lease, until: options.now + LEASE_MS },
+      })
+      offered.push({ head, event: seen.event, lease, attempt: attempts })
     }
-    if (!options.visible(head.event, head.queue)) {
-      events.push({ type: 'watch.skipped', payload: { matched: head.id, reason: "its registrant can't have it anymore" } })
-      continue
-    }
-    const lease = randomBytes(16).toString('hex')
-    events.push({
-      type: 'watch.leased',
-      id: await idempotentId('board-lease', head.id, String(attempts)),
-      payload: { matched: head.id, lease, until: options.now + LEASE_MS },
-    })
-    offered.push({ head, lease, attempt: attempts })
   }
   if (events.length === 0) return []
   // Another pull leased one of these first: the rest land one at a time, and its lease stays.
@@ -208,7 +258,7 @@ async function lease(
   if (offered.length === 0) return []
   const { state: after } = await session.state(queueReducer)
   const handed = offered.filter(({ head, lease }) => after.pending[head.id]?.lease?.id === lease)
-  return handed.map(({ head, lease, attempt }) => ({ id: head.id, queue: head.queue, thread: head.thread, lease, attempt, event: head.event }))
+  return handed.map(({ head, event, lease, attempt }) => ({ id: head.id, queue: head.queue, thread: head.thread, lease, attempt, event }))
 }
 
 /** Records how a pulled match went: done, skipped, or an error that waits, then tries again. */

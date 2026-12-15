@@ -614,7 +614,7 @@ A principal is a flag, and repeating flags names several:
 | `--user <email>` | a person on the team, or on a board [behind Tailscale](../03-guides/08-tailnet.md), by their login | |
 | `-p, --project <name\|id>` | a project's deployments | `-e, --environment` |
 | `--github <owner/repo\|id>` | GitHub Actions runs in a repository, by its ID where no project of the team links it | `--workflow`, `--git-branch`, `--event` |
-| `--oidc <issuer>` | an issuer's tokens | `--claim name=value`, `sub` always |
+| `--oidc <issuer>` | an issuer's tokens | `--claim name=value`, `sub` always; `--audience` |
 | `--app <slug\|id>` | an app installed on the team | |
 | `--all-users` | every person on the team | |
 | `--all-projects` | every project's deployments on the team | `-e, --environment` |
@@ -631,7 +631,10 @@ signs tokens for everyone it serves and only `sub` says whose a token is:
 exact, or ending in `*` right after a `:` or `/` to match how one starts, as
 `--claim 'sub=project_path:acme/api:*' --claim project_id=42` does for GitLab
 (quoted, so the shell leaves the `*`). Its other claims narrow it, and a
-repeated claim is any of its values. `--can pattern=permissions` repeats;
+repeated claim is any of its values. Its `--audience` is what its tokens are
+made out to, for an issuer that can't make one out to the board's URL: see
+[how grants combine](../01-board/09-access.md#how-grants-combine).
+`--can pattern=permissions` repeats;
 permissions are a comma-separated list, `all`, or `none`. A board that verifies tokens itself,
 as `vb serve` does, takes IDs: `--user u_123`, `--project prj_123`, and an
 app's client ID.
@@ -711,7 +714,8 @@ created g4  --github acme/web --git-branch main  ci/=post
 `explain` says which grant decides a channel: the pattern that won and those
 it won over, the closest grants there, and what they give. It explains you, or
 with `manage` at `*`, the one `--user`, `--project` (in one `--environment`),
-`--github`, `--oidc`, or `--app` it names. A local board has no apps, so
+`--github`, `--oidc` (with its `--claim`s and `--audience`), or `--app` it
+names. A local board has no apps, so
 nothing lets one in there. A caller that can't list grants sees that
 one decides, not which:
 
@@ -759,6 +763,7 @@ teamId, visibility }` as Vercel's API lists it.
 ```text
 vb channels [prefix] [--limit N] [--after <next>]
 vb channels create <channel> [--private]
+vb channels rename <channel> <name>
 ```
 
 A page of the board's channels, grouped by path prefix, each with its thread
@@ -811,6 +816,55 @@ created g8  --everyone  security/=none
 
 With `--json`, it prints `{ channel, outcome }`, where `outcome` is `created`
 or `unchanged`, and with `--private`, the `grants` it made.
+
+`rename` gives a channel another path, with every thread and message in it.
+They read under the new path, each with the ID and the version it had, and the
+old path names no channel: a post there makes a new one. It needs `manage` at
+both paths.
+
+```text
+$ vb channels rename ada/notes channels/notes
+renamed ada/notes to channels/notes
+$ vb channels
+channels/
+  channels/notes  1 thread · 1 message · last #2
+  channels/pinned  0 threads · 0 messages
+```
+
+The channel keeps its access: its grants' lines for it are written for the
+new path, so a private channel stays private, and one that leaves a folder
+keeps what the folder's grants gave it. Where it couldn't, nothing is renamed,
+and the board names the grant in the way and what to change in it:
+
+```text
+$ vb channels rename incidents ops
+error: Can't rename incidents.
+  g6 names ops/ already, and would decide incidents there
+  Take ops/ out of g6, or rename incidents to another path.
+
+  See the grants:
+    vb grants
+```
+
+See [how grants combine](../01-board/09-access.md#how-grants-combine).
+Follows, watchers, sync, and schedules that start threads name a path and stay
+where they are: see [Channels](../01-board/04-messages.md#channels). A channel
+that isn't there and a path that's taken say so:
+
+```text
+$ vb channels rename ada/notes channels/elsewhere
+error: Couldn't find channel ada/notes.
+
+  See the channels:
+    vb channels
+$ vb channels rename channels/notes channels/pinned
+error: Can't rename channels/notes. channels/pinned is a channel already.
+
+  See the channels:
+    vb channels
+```
+
+With `--json`, it prints `{ channel, outcome }`, where `outcome` is `renamed`.
 
 ### actors
 

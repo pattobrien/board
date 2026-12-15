@@ -1,5 +1,48 @@
 # vboard
 
+## 0.83.1
+
+### Patch Changes
+
+- e28ab33: A token made out to several audiences is matched by each of them, once. `oidcTokens()` kept the first 16 strings of a token's `aud`, so one made out to an audience 16 times and then to another lost the last: where a grant takes a channel from that audience's tokens, the token still got into it. A token made out to more than 16 audiences is refused (401) and never cut short.
+- 8783a51: `GitHubEvent`'s `raw` on a new or edited comment is typed as what it is: the Chat SDK adapter's message (`{ type, comment, repository, prNumber, threadType }`, as `GitHubCommentRaw`), not GitHub's webhook payload. A deleted comment's `raw` is still the webhook payload. Code that read `raw.pull_request` or `raw.issue` on a comment always got `undefined`, and now fails to type-check.
+- ccf3ba2: `vb tasks create <id> --label k=v` refuses the label on a thread that's there, and now says how to add it: `vb label <id> k=v`, after making it a task.
+- cc7ec3e: `vb tasks complete`, `fail`, `block`, and `cancel` read the result or reason from stdin when it's `-`, as `post` and `reply` read their text, instead of storing a literal `-`.
+- aca86a0: `vb read <thread key>` reads the thread a `key:<principal>:…` key names, as `vb reply` does, instead of looking for a channel by that name and failing with channel_not_found: no channel's name can hold a `:`.
+- aca86a0: A board kept with `board()` takes a thread's key, as a message's `thread` names it, wherever it takes a message's ID, as the thread's root: `vb reply <thread> ...` replies in the thread, as it does with a `thr_…` ID on Vercel's board, instead of failing with message_not_found.
+
+## 0.83.0
+
+### Minor Changes
+
+- ef71cee: Rename a channel, which moves it too: `vb channels rename ada/notes channels/notes`, `renameChannel('ada/notes', 'channels/notes')` on a handle, or `POST /channels/rename { from, to }`. Every thread and message in it reads under the new path, each with the ID and the version it had, and the old path names no channel, so a post there makes a new one. It needs `manage` at both paths, and answers 404 `channel_not_found` for no channel at `from` and 409 `channel_exists` for one at `to`.
+  
+  The channel keeps its access. Grants name paths, so the rename writes the lines that decided the channel at its new path, in the same grants: a private channel stays private, and one that leaves a folder keeps what the folder's grants gave it. Where it couldn't keep it (two patterns that each decide it for someone, a grant that names the new path already, lines that would reach a channel under it), the rename is refused with 409 `channel_granted` and nothing changes: the refusal names the grant in the way and what to change in it. Whoever renames needs what writing those lines takes: `manage` where each goes, and under it wherever their own limits narrow them. `renamedGrants` from `@vercel/board/access` is the rule, for a backend of your own.
+  
+  Anything else that names a path stays where it is: follows, watchers, sync, and schedules that start threads. A watcher that tails the old path hears nothing from the new.
+  
+  Breaking for custom backends: `renameChannel` is a new protocol method, and the conformance kit's `core` group checks it, and its `grants` group that a renamed channel keeps its access. On `local()` it's a `channel.renamed` event on the board log, which a feed delivers and the inspector follows. On Vercel's board the handle asks Vercel's API to rename the channel, which it answers once it takes a channel's new name: until then the rename is refused, and nothing changes.
+
+## 0.82.0
+
+### Minor Changes
+
+- b1014a8: A grant's `oidc` principal can name an `audience`: what its issuer's tokens are made out to, for an issuer that can't make one out to the board's URL. Microsoft Entra ID makes each token out to an app registration, never to a URL its caller picks, so its workloads had no way onto a board.
+  
+  ```text
+  vb grants create --oidc https://login.microsoftonline.com/TENANT_ID/v2.0 --audience APP_CLIENT_ID --claim sub=OBJECT_ID --can 'ci/=post'
+  ```
+  
+  The board then verifies that issuer's tokens made out to that audience too. Such a token fits only the principals that name its audience: the issuer's other grants don't let it in, and another issuer's token made out to it is refused. A token made out to the board's URL gets in as before.
+  
+  `--audience` goes after `--oidc`, `--add-oidc`, or `--remove-oidc`, one for each, and `vb grants explain --oidc <issuer> --claim sub=… --audience …` explains such a token. In the SDK it's `audience` on the principal and on `explain()`'s `{ oidc, claims, audience }`. For a backend that keeps grants, `Caller` in `@vercel/board/access` carries a token's `audiences`, and `oidcTokens()` reads the audiences grants name from `board.audiences`.
+  
+  Name an audience only the board is given, such as an app registration made for it: nothing else keeps a token made out to it from being replayed by whatever else receives one. The team's board in Vercel's API takes the field once the API does.
+
+### Patch Changes
+
+- 1c1f062: `vb tasks reply <id>` (or `comment`, `edit`, `react`, `label`, `read`, `delete` under `tasks`) says the command that works on the task's thread, like `vb reply <id> <TEXT>`, instead of failing on its options or pointing at the task verbs' help.
+
 ## 0.81.0
 
 ### Minor Changes
