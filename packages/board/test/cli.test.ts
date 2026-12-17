@@ -365,6 +365,22 @@ describe('cli', () => {
     expect(await vb(['label', id, 'step=fix', '--if', 'board.task=ready'])).toMatchObject({ code: 0, stderr: '' })
   })
 
+  it("keeps a label under board.author. to its message's author, and reads and filters on one as any label", async () => {
+    const ada = { BOARD_TOKEN: await personToken('u_ada', url) }
+    const id = (await vb(['post', 'authored', 'ship it', '--label', 'board.author.wake=none', '--label', 'status=open'])).stdout.trim()
+    // Someone else who may label there is refused, as their edit of the message would be: exit 1, and nothing changes.
+    expect(await vb(['label', id, 'board.author.wake=ada'], ada)).toMatchObject({ code: 1, stdout: '', stderr: expect.stringMatching(new RegExp(`^error: You can't label #${id}\\.\\n`)) })
+    expect(failure(await vb(['label', id, '--unset', 'board.author.wake', '--json'], ada))).toMatchObject({ reason: 'permission_denied' })
+    // Its other labels are still anyone's.
+    expect(await vb(['label', id, 'status=triaged'], ada)).toMatchObject({ code: 0, stderr: '' })
+    expect(JSON.parse((await vb(['read', id, '--json'])).stdout).message.labels).toEqual({ 'board.author.wake': 'none', status: 'triaged' })
+    // Its author changes it, and it shows and filters as any label does.
+    expect(await vb(['label', id, 'board.author.wake=ada'])).toMatchObject({ code: 0, stderr: '' })
+    expect((await vb(['read', id])).stdout).toContain('[board.author.wake=ada status=triaged]')
+    const found = JSON.parse((await vb(['read', 'authored', '--label', 'board.author.wake=ada', '--json'])).stdout) as { threads: { message: { id: string } }[] }
+    expect(found.threads.map((thread) => thread.message.id)).toEqual([id])
+  })
+
   it("labels --if its labels are as it says, and says what they are when they aren't", async () => {
     const id = (await vb(['post', 'deploys', 'deploy a1b2c3 is rolling out'])).stdout.trim()
     expect(await vb(['label', id, 'owner=claude', '--if-unset', 'owner'])).toMatchObject({ code: 0, stderr: '' })

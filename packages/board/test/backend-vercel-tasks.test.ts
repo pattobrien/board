@@ -96,7 +96,7 @@ describe("vercel()'s tasks", () => {
       'makes none of a batch when one of its tasks can not be made, wherever it comes in it': 'passed',
       'holds a task for a person, by its owner or its claim, and gives it back when unblocked': 'passed',
       'keeps a task assigned to a profile for that actor alone': 'passed',
-      'says on a task who assigned it and who set what it waits for, whoever did last, and no one once it is for anyone or waits for nothing': 'passed',
+      'says on a task who set who it is for, for anyone included, and who set what it waits for, whoever did last, and no one once it waits for nothing': 'passed',
       'takes a task for a profile under another, which claims it as itself, as the profile above it may': 'passed',
       'lists the tasks for an actor alone, and with a trailing / those for the profiles under it too': 'passed',
       // This run sends no headers of its own: the kit's run with them, in backend-vercel.test.ts, checks it.
@@ -213,7 +213,7 @@ describe("vercel()'s tasks", () => {
     // A task is its root: its ID is the root message's, and it reads as its thread does.
     expect(fix.id).toMatch(/^msg_[0-9a-f-]{36}_1$/)
     expect(fix).toMatchObject({ channel: 'work', text: 'fix CVE-123 in acme/web', re: null, labels: { step: 'fix', 'board.task': 'ready' } })
-    expect(fix.task).toEqual({ state: 'ready', owner: JULIAN, by: JULIAN, for: null, assignedBy: null, needs: [], needsBy: null, epoch: 0, claim: null, blocked: null, result: null, reason: null })
+    expect(fix.task).toEqual({ state: 'ready', owner: JULIAN, by: JULIAN, for: null, assignedBy: { actor: JULIAN, principal: JULIAN, profile: null }, needs: [], needsBy: null, epoch: 0, claim: null, blocked: null, result: null, reason: null })
     // What it waits for is named by its root's ID, as the board names a task, where the API names its thread.
     expect(review.task).toMatchObject({ state: 'waiting', needs: [fix.id], for: `${JULIAN}+reviewer` })
     expect(review.labels['board.task']).toBe('waiting')
@@ -624,9 +624,9 @@ describe("vercel()'s tasks", () => {
       [triage!.id, 'intake', 'triage the outage', { 'board.task': 'ready' }, expect.objectContaining({ state: 'ready', needs: [], for: 'vercel:project:prj_pong:production+triager', claim: null })],
     ])
     expect(again.map((root) => root.noSync)).toEqual([true, false])
-    // Its maker had the one wait and assigned the other, as the API says of the tasks it answered whole.
+    // Its maker set who each is for, the one for anyone, and had that one wait, as the API says of the tasks it answered whole.
     const itself = { actor: 'vercel:project:prj_pong:production', principal: 'vercel:project:prj_pong:production', profile: null }
-    for (const roots of [first, again]) expect(roots.map((root) => [root.task?.assignedBy, root.task?.needsBy])).toEqual([[null, itself], [itself, null]])
+    for (const roots of [first, again]) expect(roots.map((root) => [root.task?.for, root.task?.assignedBy, root.task?.needsBy])).toEqual([[null, itself, itself], ['vercel:project:prj_pong:production+triager', itself, null]])
     // What the API answered: the tasks whole to the call that made them, and their IDs alone to the retry.
     const [whole, alone] = await Promise.all(answers)
     expect(whole!.tasks.map((task) => [task.id, typeof task.message])).toEqual([[threadOf(writeUp!.id), 'object'], [threadOf(triage!.id), 'object']])
@@ -1252,11 +1252,11 @@ describe("vercel()'s tasks", () => {
     await refused(() => claim.renew(3601), /\/renew$/, lease)
     // A result or a reason, and a hold's kind.
     const note = 'x'.repeat(1001)
-    await refused(() => claim.complete(note), /\/complete$/, shape('result is 1 to 1,000 characters, not blank.'))
-    await refused(() => claim.fail(note), /\/fail$/, shape('reason is 1 to 1,000 characters, not blank.'))
-    await refused(() => claim.block(note), /\/block$/, shape('reason is 1 to 1,000 characters, not blank.'))
+    await refused(() => claim.complete(note), /\/complete$/, shape('Invalid request: `result` should NOT be longer than 1000 characters.'))
+    await refused(() => claim.fail(note), /\/fail$/, shape('Invalid request: `reason` should NOT be longer than 1000 characters.'))
+    await refused(() => claim.block(note), /\/block$/, shape('Invalid request: `reason` should NOT be longer than 1000 characters.'))
     await refused(() => claim.block('approve the deploy?', { kind: 'k'.repeat(65) }), /\/block$/, shape('kind is up to 64 lowercase letters, numbers, and _.-'))
-    await refused(() => julian.tasks.cancel(task.id, note), /\/cancel$/, shape('reason is 1 to 1,000 characters, not blank.'))
+    await refused(() => julian.tasks.cancel(task.id, note), /\/cancel$/, shape('Invalid request: `reason` should NOT be longer than 1000 characters.'))
     // A batch: a task's name in it, and of each task what one made alone holds.
     const batch = /^\/tasks\/batch$/
     await refused(() => julian.tasks.createMany('work', [{ key: 'k'.repeat(65), text: 'a long name' }]), batch, shape('key is 1 to 64 characters.'))
@@ -1649,13 +1649,15 @@ describe("vercel()'s tasks", () => {
     expect((await julian.tasks.list({ channel: 'work', state: 'all' })).tasks.map((task) => task.message.text)).toEqual(['deploy a1b2c3', 'lint'])
   })
 
-  it("says who assigned a task and who set what it waits for as the API does, each as an author, and no one where the API is from before it said", async () => {
+  it("says who set who a task is for, back in the pool too, and who set what it waits for as the API does, each as an author, and no one where the API is from before it said", async () => {
     const api = fakeMessageboard()
     const julian = handleOn(api)
     const fixer = julian.as('fixer')
     const himself = { actor: JULIAN, principal: JULIAN, profile: null }
     const theFixer = { actor: `${JULIAN}+fixer`, principal: JULIAN, profile: 'fixer' }
+    // Made for anyone: that's its maker's word.
     const { task: fix } = await julian.tasks.create('work', { text: 'fix CVE-123 in acme/web' })
+    expect(fix.task).toMatchObject({ for: null, assignedBy: himself })
     // His profile makes one for itself, waiting: an actor's ID, its principal's, and the profile's name.
     const { task: review } = await fixer.tasks.create('work', { text: 'review the fix', for: `${JULIAN}+fixer`, needs: [fix.id] })
     expect(review.task).toMatchObject({ assignedBy: theFixer, needsBy: theFixer })
@@ -1665,7 +1667,14 @@ describe("vercel()'s tasks", () => {
     expect((await julian.tasks.assign(review.id, `${JULIAN}+reviewer`)).task).toMatchObject({ assignedBy: himself, needsBy: himself })
     expect((await fixer.thread(review.id)).message.task).toMatchObject({ assignedBy: himself, needsBy: himself })
     expect((await fixer.tasks.list({ channel: 'work', state: 'all' })).tasks.find((listed) => listed.message.id === review.id)?.message.task).toMatchObject({ assignedBy: himself, needsBy: himself })
-    expect((await julian.tasks.assign(review.id, null)).task).toMatchObject({ for: null, assignedBy: null })
+    // Ada, who manages the channel and owns none of it, puts it back in the pool: a pick she took off is her word, to him and to his profile.
+    const herself = { actor: ADA, principal: ADA, profile: null }
+    expect((await handleOn(api, 'user:u_ada').tasks.assign(review.id, null)).task).toMatchObject({ for: null, assignedBy: herself })
+    expect((await julian.thread(review.id)).message.task).toMatchObject({ for: null, assignedBy: herself })
+    expect((await fixer.tasks.list({ channel: 'work', state: 'all' })).tasks.find((listed) => listed.message.id === review.id)?.message.task).toMatchObject({ for: null, assignedBy: herself })
+    // He picks again and puts it back himself: his word.
+    await julian.tasks.assign(review.id, `${JULIAN}+reviewer`)
+    expect((await julian.tasks.assign(review.id, null)).task).toMatchObject({ for: null, assignedBy: himself })
     expect((await julian.tasks.needs(review.id, [])).task).toMatchObject({ needs: [], needsBy: null })
 
     // An API from before tasks said who answers neither field: the board says no one, never nothing.

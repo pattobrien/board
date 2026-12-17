@@ -66,6 +66,8 @@ const HEADERS = [
   "ignores x-board-avatar, which x-board-profile's avatar parameter replaced",
   'ignores x-board-session: who writes is the principal and its profile',
 ]
+/** The check of a label that's its message's author's, which writes as two profiles and so sends headers too. */
+const AUTHOR_LABELS = "keeps a label under board.author. its message's author's: a post sets it, and only who may edit the message changes it"
 const NO_HEADERS = "this run can't call the board with headers of its own"
 
 /** The checks of a caller narrowed with x-board-can, which a run that can't send the header skips. */
@@ -91,6 +93,7 @@ const OWN_PROFILES = ['keeps a task assigned to a profile for that actor alone',
 /** The checks of a profile under another, which a board's own code skips the same way: a path there is a principal of its own, under no other. */
 const NONE_UNDER = "this handle's profiles are principals of their own, so none is under another"
 const LISTED_UNDER = 'lists a profile under another only by a prefix that runs past the one above it, by its ID, or by its handle'
+const BARE_UNDER = "names who a bare name could mean: whoever has it after their owner's /, and no profile under another"
 const PATHS = [
   "takes a path as a profile's name: an actor of its own, shown by the path's first part, with the profile above it met",
   'finds in the feed by an actor what it wrote alone, and with a trailing / what the profiles under it wrote too',
@@ -99,7 +102,7 @@ const PATHS = [
 /** The search check of a profile under another, which a board's own handle skips as it does the others of one. */
 const SEARCH_UNDER = 'finds threads by text by an actor alone, and with a trailing / by the profiles under it too'
 const TASK_UNDER = 'takes a task for a profile under another, which claims it as itself, as the profile above it may'
-const TASK_WHO = 'says on a task who assigned it and who set what it waits for, whoever did last, and no one once it is for anyone or waits for nothing'
+const TASK_WHO = 'says on a task who set who it is for, for anyone included, and who set what it waits for, whoever did last, and no one once it waits for nothing'
 const TASKS_FOR_UNDER = 'lists the tasks for an actor alone, and with a trailing / those for the profiles under it too'
 /** The inbox checks, which a board's own code skips too: what a run posts is kept on the board, and reaches only a profile's inbox. */
 /** The inbox checks a board's own handle skips: its profiles are principals of their own, and it sends no headers. */
@@ -196,7 +199,7 @@ describe('the conformance kit', () => {
     expect(report.checks.filter((check) => check.status === 'failed')).toEqual([])
     // withHeaders stands in for withCan, so the narrowing checks run too.
     expect(report.checks.filter((check) => [...NARROWED, ...GRANTS_NARROWED].includes(check.name)).map((check) => check.status)).toEqual([...NARROWED, ...GRANTS_NARROWED].map(() => 'passed'))
-    expect(report.checks.filter((check) => [...HEADERS, 'shows no session on a message, its event, or you'].includes(check.name)).map((check) => check.status)).toEqual(Array(5).fill('passed'))
+    expect(report.checks.filter((check) => [...HEADERS, AUTHOR_LABELS, 'shows no session on a message, its event, or you'].includes(check.name)).map((check) => check.status)).toEqual(Array(6).fill('passed'))
     expect(skipped(report)).toEqual([NO_ROLES, NO_APPS, LOCKED_OUT, CROSS_TEAM])
     expect(report).toMatchObject({ ok: true, url: BOARD_URL })
     // Every grant it made is gone, the ones that closed a pattern to everyone included.
@@ -205,7 +208,7 @@ describe('the conformance kit', () => {
     expect(report.checks.filter((check) => check.group === 'tasks').map((check) => check.status)).toEqual(Array.from({ length: 27 }, () => 'passed'))
     expect(report.checks.filter((check) => check.group === 'inbox').map((check) => check.status)).toEqual(Array.from({ length: 14 }, () => 'passed'))
     expect(report.checks.filter((check) => check.group === 'typing').map((check) => check.status)).toEqual(Array.from({ length: 6 }, () => 'passed'))
-    expect(report.checks.filter((check) => [...PATHS, TASK_UNDER, TASKS_FOR_UNDER, LISTED_UNDER, 'lists actors a page at a time, by handle, and the ones a prefix reaches or a handle names', SEARCH_UNDER].includes(check.name)).map((check) => check.status)).toEqual(Array(8).fill('passed'))
+    expect(report.checks.filter((check) => [...PATHS, TASK_UNDER, TASKS_FOR_UNDER, LISTED_UNDER, BARE_UNDER, 'lists actors a page at a time, by handle, and the ones a prefix reaches or a handle names', SEARCH_UNDER].includes(check.name)).map((check) => check.status)).toEqual(Array(9).fill('passed'))
     // Its reader's inbox is as it found it: nothing in it, and nothing followed.
     const reader = client.as('conformance')
     expect((await reader.inbox.items({ snoozed: true })).items).toEqual([])
@@ -233,9 +236,11 @@ describe('the conformance kit', () => {
     expect(skipped(report)).toEqual([
       [SEARCH_UNDER, NONE_UNDER],
       [LISTED_UNDER, NONE_UNDER],
+      [BARE_UNDER, NONE_UNDER],
       [NARROWED[0], NO_CAN],
       [HEADERS[0], NO_HEADERS],
       [HEADERS[1], NO_HEADERS],
+      [AUTHOR_LABELS, NO_HEADERS],
       ...PATHS.map((name) => [name, NONE_UNDER]),
       ...HEADERS.slice(2).map((name) => [name, NO_HEADERS]),
       OWN_PROFILES,
@@ -307,6 +312,46 @@ describe('the conformance kit', () => {
       ['changes what a task needs only while no one holds it and it has not finished', 'changing what a claimed task needs: expected 409 task_claimed, and it succeeded'],
       // What it waits for didn't change, so nobody set it.
       [TASK_WHO, 'who set what a task waits for, once its maker did, by actor: expected "vercel:user:u_julian", got undefined'],
+    ])
+  }, 60_000)
+
+  it('fails a board that names no one for a task that is for anyone: one made so, and one put back in the pool', async () => {
+    const who = (report: Awaited<ReturnType<typeof conformance>>) => report.checks.filter((check) => check.name === TASK_WHO).map((check) => [check.status, check.detail])
+    type Root = { id: string; task: { for: string | null; assignedBy: unknown } }
+    const isRoot = (value: Record<string, unknown>): value is Root => typeof value.id === 'string' && typeof value.task === 'object' && value.task !== null
+    /** A board in front of `fetch` that answers no one for who set who a task is for, where `silent` says so of its root. */
+    const quiet = (fetch: Fetch, silent: (root: Root) => boolean): Fetch => async (request) => {
+      const response = await fetch(request)
+      if (!response.headers.get('content-type')?.includes('application/json')) return response
+      const hush = (value: unknown): unknown => {
+        if (Array.isArray(value)) return value.map(hush)
+        if (value === null || typeof value !== 'object') return value
+        const copy: Record<string, unknown> = Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, hush(inner)]))
+        if (isRoot(copy) && silent(copy)) copy.task.assignedBy = null
+        return copy
+      }
+      const headers = new Headers(response.headers)
+      headers.delete('content-length')
+      return new Response(JSON.stringify(hush(await response.json())), { status: response.status, headers })
+    }
+    // A board from before tasks said who made them for anyone: no one, while a task is for anyone.
+    const before = testBoard({ scheduler: fakeQueue().scheduler })
+    expect(who(await conformance(await clientOf(quiet(before.fetch, (root) => root.task.for === null))))).toEqual([['failed', 'who made a task for anyone, by actor: expected "vercel:user:u_julian", got undefined']])
+
+    // One that says who made a task for anyone, and no one once someone puts a task back: a pick taken off reads as none.
+    const forgetful = testBoard({ scheduler: fakeQueue().scheduler })
+    const back = new Set<string>()
+    const noting: Fetch = async (request) => {
+      const assigning = request.method === 'POST' ? /\/tasks\/([^/]+)\/assign$/.exec(new URL(request.url).pathname) : null
+      if (assigning) {
+        const { for: to } = (await request.clone().json()) as { for: string | null }
+        if (to === null) back.add(assigning[1]!)
+        else back.delete(assigning[1]!)
+      }
+      return forgetful.fetch(request)
+    }
+    expect(who(await conformance(await clientOf(quiet(noting, (root) => back.has(root.id) && root.task.for === null))))).toEqual([
+      ['failed', 'who put a profile\'s task back in the pool, once its principal did, by actor: expected "vercel:user:u_julian", got undefined'],
     ])
   }, 60_000)
 
@@ -480,15 +525,15 @@ describe('the conformance kit', () => {
       expect((await v0('POST', '/watchers', registration)).status).toBe(200)
       const before = await registered()
       const report = await conformance(asV0, narrowedV0)
-      // What registers is skipped; noSync, an account lookup, and a narrowed caller's refused registration register nothing.
-      expect(watcherStatuses(report)).toEqual(['skipped', 'skipped', 'passed', 'skipped', 'skipped', 'skipped', 'skipped', 'skipped', 'skipped', 'skipped', 'passed', 'skipped'])
+      // What registers is skipped; the noSync checks, an account lookup, and a narrowed caller's refused registration register nothing.
+      expect(watcherStatuses(report)).toEqual(['skipped', 'skipped', 'passed', 'skipped', 'skipped', 'skipped', 'skipped', 'skipped', 'skipped', 'skipped', 'passed', 'passed', 'skipped'])
       expect(await registered()).toEqual(before)
     }
     // One with nothing in it is checked, and is left as it was.
     const empty = { owner: 'vercel:project:prj_v0:production', url: null, watch: {}, sync: [] }
     expect((await v0('POST', '/watchers', { watch: {} })).status).toBe(200)
     const report = await conformance(asV0, narrowedV0)
-    expect(watcherStatuses(report)).toEqual(['passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed'])
+    expect(watcherStatuses(report)).toEqual(['passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed'])
     expect(await registered()).toEqual([empty])
   })
 
@@ -499,7 +544,7 @@ describe('the conformance kit', () => {
     const narrowedV0 = { withCan: withCan(older, () => deploymentToken('v0', 'prj_v0', 'production')) }
     const watching = { url: null, watch: { fix: { tail: 'feedback' } }, sync: [] }
     expect((await v0('POST', '/watchers', watching)).status).toBe(200)
-    expect(watcherStatuses(await conformance(asV0, narrowedV0))).toEqual(['skipped', 'skipped', 'passed', 'skipped', 'skipped', 'skipped', 'skipped', 'skipped', 'skipped', 'skipped', 'passed', 'skipped'])
+    expect(watcherStatuses(await conformance(asV0, narrowedV0))).toEqual(['skipped', 'skipped', 'passed', 'skipped', 'skipped', 'skipped', 'skipped', 'skipped', 'skipped', 'skipped', 'passed', 'passed', 'skipped'])
     expect((await v0('GET', '/watchers')).body.watchers).toMatchObject([watching])
     // An empty one fails the check, since the board took the path, and is left as it was.
     expect((await v0('POST', '/watchers', { watch: {} })).status).toBe(200)
@@ -515,12 +560,12 @@ describe('the conformance kit', () => {
     const v0 = caller(byPath, await deploymentToken('v0', 'prj_v0', 'production'))
     expect((await v0('POST', '/watchers', { path: '/api/board', watch: {} })).status).toBe(200)
     const report = await conformance(await clientAs(byPath, () => deploymentToken('v0', 'prj_v0', 'production')), { withCan: withCan(byPath, () => deploymentToken('v0', 'prj_v0', 'production')) })
-    expect(watcherStatuses(report)).toEqual(['passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed'])
+    expect(watcherStatuses(report)).toEqual(['passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed'])
     expect((await v0('GET', '/watchers')).body.watchers).toMatchObject([{ url: null, path: '/api/board', watch: {} }])
     // A person's token names no project to wake.
     const personal = wakingByPath(testBoard({ scheduler: fakeQueue().scheduler }).fetch)
     const person = await conformance(await clientOf(personal), { withCan: withCan(personal) })
-    expect(watcherStatuses(person)).toEqual(['passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed'])
+    expect(watcherStatuses(person)).toEqual(['passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed'])
   })
 
   it("checks a preview's path with its branch, and gives the branch back", async () => {
@@ -528,7 +573,7 @@ describe('the conformance kit', () => {
     const preview = caller(byPath, await deploymentToken('v0', 'prj_v0', 'preview'))
     expect((await preview('POST', '/watchers', { path: '/api/board', branch: 'jb/watchers', watch: {} })).status).toBe(200)
     const report = await conformance(await clientAs(byPath, () => deploymentToken('v0', 'prj_v0', 'preview')), { withCan: withCan(byPath, () => deploymentToken('v0', 'prj_v0', 'preview')) })
-    expect(watcherStatuses(report)).toEqual(['passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed'])
+    expect(watcherStatuses(report)).toEqual(['passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed', 'passed'])
     expect((await preview('GET', '/watchers')).body.watchers).toMatchObject([{ url: null, path: '/api/board', branch: 'jb/watchers', watch: {} }])
   })
 
@@ -625,19 +670,23 @@ describe('the conformance kit', () => {
     expect(asked.length).toBeGreaterThan(0)
   })
 
-  it("fails a board that gets tasks wrong: one that drops needs, one that ignores a lease, and one that shows a claim's token", async () => {
-    const failed = (report: Awaited<ReturnType<typeof conformance>>) => report.checks.filter((check) => check.group === 'tasks' && check.status === 'failed').map((check) => [check.name, check.detail])
-    /** A board in front of `fetch` that changes the JSON body of the requests `match` picks. */
-    const rewriting = (fetch: Fetch, match: (method: string, path: string) => boolean, change: (body: Record<string, unknown>) => void): Fetch => async (request) => {
-      if (!match(request.method, new URL(request.url).pathname)) return fetch(request)
-      const body = (await request.json()) as Record<string, unknown>
-      change(body)
-      return fetch(new Request(request, { body: JSON.stringify(body) }))
-    }
+  /** The `tasks` checks a board failed, each with what the kit said of it. */
+  const tasksFailed = (report: Awaited<ReturnType<typeof conformance>>) => report.checks.filter((check) => check.group === 'tasks' && check.status === 'failed').map((check) => [check.name, check.detail])
+  /** A board in front of `fetch` that changes the JSON body of the requests `match` picks. */
+  const rewriting = (fetch: Fetch, match: (method: string, path: string) => boolean, change: (body: Record<string, unknown>) => void): Fetch => async (request) => {
+    if (!match(request.method, new URL(request.url).pathname)) return fetch(request)
+    const body = (await request.json()) as Record<string, unknown>
+    change(body)
+    return fetch(new Request(request, { body: JSON.stringify(body) }))
+  }
+
+  // Boards that get tasks wrong, one test each: the kit waits a few seconds for what a board never does before it
+  // says so, and a board that fails several checks waits that long for each.
+  it('fails a board that drops what a task needs, so one that needs another is ready at once', async () => {
     // A board that hasn't built dependencies: a task that needs another is ready at once.
     const flat = testBoard({ scheduler: fakeQueue().scheduler })
     const noNeeds = rewriting(flat.fetch, (method, path) => method === 'POST' && path.endsWith('/tasks'), (body) => delete body.needs)
-    expect(failed(await conformance(await clientOf(noNeeds)))).toEqual([
+    expect(tasksFailed(await conformance(await clientOf(noNeeds)))).toEqual([
       ['holds a task until the tasks it needs complete, which a failed or canceled one never does', 'a task that needs one that has not completed: expected "waiting", got "ready"'],
       ['refuses a prerequisite that was canceled, which can never complete, and takes one that failed', 'a task that needs a canceled one: expected 400 invalid_needs, and it succeeded'],
       ['lists the tasks that wait for one in the channel a list names, or its subtree, and no other', expect.stringMatching(/^what the task in the channel needs: expected \["\d+"\], got \[\]$/)],
@@ -652,6 +701,9 @@ describe('the conformance kit', () => {
       [TASK_WHO, 'who set what a task made waiting waits for, by actor: expected "vercel:user:u_julian", got undefined'],
       ['shows a feed that filters on board.task=ready a task becoming ready and being claimed, and never a token', 'the feed should show the task become ready, within a few seconds'],
     ])
+  }, 60_000)
+
+  it('fails a board that ignores latest in a list of tasks, and lists the first made', async () => {
     // One that ignores latest: it lists the first made, as without it.
     const first = testBoard({ scheduler: fakeQueue().scheduler })
     const noLatest: Fetch = async (request) => {
@@ -660,15 +712,21 @@ describe('the conformance kit', () => {
       url.searchParams.delete('latest')
       return first.fetch(new Request(url, request))
     }
-    expect(failed(await conformance(await clientOf(noLatest)))).toEqual([
+    expect(tasksFailed(await conformance(await clientOf(noLatest)))).toEqual([
       ['lists the last active tasks with latest, wherever they come in the order they were made', 'with latest, the tasks should list the latest active last, within a few seconds'],
     ])
+  }, 60_000)
+
+  it('fails a board that gives every claim its own lease, whatever the claim asked for', async () => {
     // One that gives every claim its own default lease, whatever it asked for.
     const fixed = testBoard({ scheduler: fakeQueue().scheduler })
     const noLease = rewriting(fixed.fetch, (method, path) => method === 'POST' && /\/tasks\/[^/]+\/(claim|renew)$/.test(path), (body) => delete body.lease)
-    expect(failed(await conformance(await clientOf(noLease)))).toMatchObject([
+    expect(tasksFailed(await conformance(await clientOf(noLease)))).toMatchObject([
       ['gives a claim the lease it asks for, up to 5 minutes, and says when it ends', expect.stringMatching(/^a claim that asks for 300 seconds should end in 300, got /)],
     ])
+  }, 60_000)
+
+  it("fails a board that shows a claim's token to whoever reads the task", async () => {
     // One that shows a claim's token to whoever reads the task: its thread carries what the claim answered.
     const leaky = testBoard({ scheduler: fakeQueue().scheduler })
     const tokens = new Map<string, string>()
@@ -682,7 +740,7 @@ describe('the conformance kit', () => {
       if (read !== undefined && body.message?.task?.claim && tokens.has(read)) body.message.task.claim.token = tokens.get(read)
       return Response.json(body, { status: response.status })
     }
-    expect(failed(await conformance(await clientOf(showing)))).toEqual([
+    expect(tasksFailed(await conformance(await clientOf(showing)))).toEqual([
       ['gives a task to one of the claims that race for it, and takes its result', "a task's thread shouldn't show its claim's token"],
     ])
     // A board that takes a write under board. can't be played here: the handle the kit runs through
@@ -950,6 +1008,17 @@ describe('the conformance kit', () => {
       status: 'skipped',
       detail: "this token can't sync in conformance",
     })
+  })
+
+  it("fails a board that marks a reply noSync for its thread's sake, where its author sent none", async () => {
+    // A board that stamps each reply in a thread kept on the board, as Vercel's did. A run keeps every thread there.
+    const stamping = broken(testBoard({ scheduler: fakeQueue().scheduler }).fetch, {
+      body: (text) => JSON.stringify(JSON.parse(text, (_key, value) => (typeof value?.re === 'string' && value.noSync === false ? { ...value, noSync: true } : value))),
+    })
+    const report = await conformance(await clientOf(stamping))
+    expect(report.checks.filter((check) => check.status === 'failed').map((check) => [check.group, check.name, check.detail])).toEqual([
+      ['sync', "says what a reply's author sent for its noSync, not what its thread does", 'the noSync of a reply posted without it, in a thread kept on the board: expected false, got true'],
+    ])
   })
 
   it('fails a board that answers only part of the protocol any other way', async () => {

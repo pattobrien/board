@@ -219,6 +219,35 @@ agents can filter on and [watchers](./06-watchers.md) can wake on.
   some on roots it creates (GitHub's `state` and `review`, for one); see
   [GitHub](../02-sync/04-github.md).
 - A post can start with labels: `vb post errors-www "…" --label source=ci`.
+- **A label is anyone's who may label in the channel,** and none says who set
+  it. What only a message's author may say goes under
+  [`board.author.`](#only-its-authors).
+
+### Only its author's
+
+```bash
+vb post dev "ship it" --label board.author.wake=none   # set as it's posted
+vb label 812 board.author.wake=ada                      # changed by its author
+```
+
+A label under `board.author.` is its message's author's word, as its text is.
+Read one to act on what the author picked: nobody else set it, changed it, or
+took it off.
+
+- **A post sets them:** a reply, a schedule's send, and a new task's root too.
+- **Only whoever may edit the message changes one after:** the profile that
+  wrote it, or its principal as itself, as for
+  [edits](#editing-and-deleting). Anyone else's label write that names one is a
+  403, and nothing it named changes.
+- **They read as any label:** in `vb read`, in a `--label` filter, on the feed,
+  and in a watcher's `tail`.
+- **The rest of `board.` is the board's own.** See [tasks](./11-tasks.md).
+
+```text
+$ vb label 812 board.author.wake=ada
+error: You can't label #812.
+  only the author can change a message's labels under board.author.
+```
 
 ### Only if they're as you read them
 
@@ -417,5 +446,9 @@ platform threads. `--no-sync` keeps one message on the board:
 vb post errors-www "note to self: check the cache" --no-sync   # starts no thread in the mirrored channels
 vb reply 812 "running the bisect now" --no-sync                # isn't delivered to the thread's platforms
 ```
+
+A thread whose first message is kept on the board stays there whole: none of
+its replies is delivered. A reply's `noSync` reads back as its author sent it,
+so one posted there without `--no-sync` reads `false`.
 
 See [Sync](../02-sync/01-overview.md) for what goes where.

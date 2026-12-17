@@ -918,17 +918,22 @@ export function bodyParts(text: string, blocks: BlockView[]): BodyPart[] {
 export const schemaOf = (state: Pick<State, 'schemas'>, name: string, version: number): SchemaView | undefined =>
   state.schemas?.find((schema) => schema.name === name && schema.version === version)
 
-/** A block's fields, in the order its schema lists them, then any it doesn't: each with what the schema says of it. */
-export function blockFields(block: BlockView, schema: SchemaView | undefined): { name: string; value: unknown; description?: string }[] {
+/** A block's field names and descriptions, in schema order then extras, without reading values. */
+export function blockFieldMeta(block: BlockView, schema: SchemaView | undefined): { name: string; description?: string }[] {
   const defined = schema?.schema.properties
   // A property's definition may be `true` or `false`, which says nothing of it.
   const properties = (isRecord(defined) ? defined : {}) as Record<string, unknown>
-  const names = [...Object.keys(properties).filter((name) => name in block.data), ...Object.keys(block.data).filter((name) => !(name in properties))]
+  const names = [...Object.keys(properties).filter((name) => Object.hasOwn(block.data, name)), ...Object.keys(block.data).filter((name) => !Object.hasOwn(properties, name))]
   return names.map((name) => {
     const property = properties[name]
     const description = isRecord(property) ? property.description : undefined
-    return { name, value: block.data[name], ...(typeof description === 'string' ? { description } : {}) }
+    return { name, ...(typeof description === 'string' ? { description } : {}) }
   })
+}
+
+/** A block's fields, in the order its schema lists them, then any it doesn't: each with what the schema says of it. */
+export function blockFields(block: BlockView, schema: SchemaView | undefined): { name: string; value: unknown; description?: string }[] {
+  return blockFieldMeta(block, schema).map((field) => ({ ...field, value: block.data[field.name] }))
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)

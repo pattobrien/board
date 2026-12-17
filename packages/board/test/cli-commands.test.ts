@@ -158,6 +158,25 @@ describe("the CLI's commands, as data", () => {
     }
   })
 
+  it('writes a default as (default: VALUE) and no other way, as the Vercel CLI asks of every description it shows', () => {
+    // What the Vercel CLI reads as a default written another way: `(default 20)`, a description that ends in brackets as `[3m]` does, and `defaults to`.
+    const inAny = [/\(default(?!: )/, /\[[^\]]+\]\.?$/, /\bdefaults? to\b/i]
+    // In an option's description also `by default`, `, default`, `Default: `, and `is the default`.
+    const inAnOption = [...inAny, /\bby default\b/i, /[,;·] default\b/, /\bDefault: /, /\bthe default when\b|\bis the default\b/]
+    // It shows each one with a capital first.
+    const shown = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+    const described = every.flatMap((path) => {
+      const at = path.map((command) => command.name).join(' ')
+      const command = path.at(-1)!
+      const own = [...command.options, ...(command.filters ? filters : []), ...globalOptions].filter((option) => !option.hidden)
+      return [{ at, text: shown(command.description), forms: inAny }, ...own.map((option) => ({ at: `${at} --${option.name}`, text: shown(option.description), forms: inAnOption }))]
+    })
+    // It reads the descriptions that say a default, and the one that shows a list.
+    expect(described.map(({ at }) => at)).toEqual(expect.arrayContaining(['read --limit', 'tasks create --file']))
+    expect(described.some(({ text }) => text.includes('(default: '))).toBe(true)
+    expect([...new Set(described.filter(({ text, forms }) => forms.some((form) => form.test(text))).map(({ at, text }) => `${at}: ${text}`))]).toEqual([])
+  })
+
   it('ships as data that imports nothing, so a CLI that runs board can read its commands on every start', async () => {
     const root = join(import.meta.dirname, '..')
     const exports = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).exports as Record<string, { default: string }>

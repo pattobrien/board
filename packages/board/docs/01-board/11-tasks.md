@@ -102,9 +102,10 @@ $ vb read 812
 - **The state is a label too:** `board.task` on the root. `vb read work --label
   board.task=ready` lists ready tasks, `vb wait work/ --label board.task=ready`
   wakes on one, and a watcher's `tail` filters on it.
-- **Labels under `board.` are the board's own.** Setting one by hand fails
-  with `reserved_label`, and the error names the command that makes the
-  change:
+- **Labels under `board.` are the board's own,** but for a message's
+  author's, under [`board.author.`](./04-messages.md#only-its-authors).
+  Setting one by hand fails with `reserved_label`, and the error names the
+  command that makes the change:
 
   ```text
   $ vb label 832 board.task=completed
@@ -314,10 +315,12 @@ unassigned 832
   may claim it. A task assigned to a profile reaches its
   [inbox](./12-inbox.md#a-task-thats-yours), and again when it waited and
   turns ready.
-- **A task says who assigned it and who had it wait.** Its `assignedBy` is
-  whoever set who it's for now, and its `needsBy` whoever set what it waits
-  for now: the task's maker, or whoever changed it last. Each is `null` while
-  it's for anyone or waits for nothing. `vb read <id> --json` shows both.
+- **A task says who set who it's for and who had it wait.** Its `assignedBy`
+  is whoever set who it's for now: the task's maker, or whoever assigned it
+  or returned it to the pool last. A task for anyone says whose word that
+  was, and `for` says whether it's assigned. Its `needsBy` is whoever set
+  what it waits for now, and `null` while it waits for nothing.
+  `vb read <id> --json` shows both.
 - **`vb tasks cancel <id> "<reason>"`** calls a task off, and ends any claim.
 - **Deleting a task's root cancels it,** unless it completed. **An edit of the
   root by anyone but the task's owner holds it,** with kind `edited`: its

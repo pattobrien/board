@@ -134,6 +134,20 @@ describe('listing actors', () => {
     expect((await caller(team.fetch, await personToken('u_julian'))('GET', `/actors?${Array.from({ length: 101 }, (_, n) => `handle=h${n}`).join('&')}`)).status).toBe(400)
   })
 
+  it("names who a bare name could mean: whoever has it after their owner's /, in any case, and no profile under another", async () => {
+    const { team, julian } = await written()
+    await (await as(team, 'u_ada', 'claude')).post('dev', "hello from ada's claude")
+    const page = await julian.actors({ bare: ['Claude', '812', 'claude/812', 'u_ada', 'u_julian/claude'] })
+    expect([handles(page), page.next]).toEqual([['u_ada/claude', 'u_julian/claude'], null])
+    // Over the route, each name is a value of its own, and a handle in full beside them names its actor too, each once.
+    const { body } = await caller(team.fetch, await personToken('u_julian'))('GET', '/actors?bare=CODEX&bare=claude&handle=u_julian/claude&handle=u_ada')
+    expect(body.actors.map((actor: { handle: string }) => actor.handle)).toEqual(['u_ada', 'u_ada/claude', 'u_julian/claude', 'u_julian/codex'])
+    // More than a request holds goes in several, and answers as one.
+    const many = await julian.actors({ bare: [...Array.from({ length: 120 }, (_, n) => `nobody${n}`), 'codex'] })
+    expect(handles(many)).toEqual(['u_julian/codex'])
+    expect((await caller(team.fetch, await personToken('u_julian'))('GET', `/actors?${Array.from({ length: 101 }, (_, n) => `bare=b${n}`).join('&')}`)).status).toBe(400)
+  })
+
   it('names by ID at any depth, with no page after', async () => {
     const { julian } = await written()
     const page = await julian.actors({ id: [`${JULIAN}+claude/812/sub`, `${JULIAN}+claude`, 'vercel:user:u_nobody'] })
@@ -199,43 +213,53 @@ describe('a handle written in a text', () => {
     expect(shared.mentions![0]!.candidates.map((actor) => actor.id).sort()).toEqual(['github:repo:123456+claude', 'vercel:user:acme+web/claude'])
   })
 
-  /** A board whose backend notes each list of actors it's asked for: the handles named, or none for the list itself. */
+  /** A board whose backend notes each read of actors it's asked for: the handles it names in full, and the bare names. */
   function counting() {
     const backend = a2({ store: memory() })
-    const asked: (string[] | undefined)[] = []
-    const noting: typeof backend = { ...backend, actors: (asker, query, signal) => (asked.push(query.handle as string[] | undefined), backend.actors(asker, query, signal)) }
+    const asked: { handle?: string[]; bare?: string[]; list?: true }[] = []
+    const noting: typeof backend = {
+      ...backend,
+      actors: (asker, query, signal) => {
+        asked.push({ ...(query.handle ? { handle: [...query.handle] } : {}), ...(query.bare ? { bare: [...query.bare] } : {}), ...(query.handle || query.bare || query.id ? {} : { list: true as const }) })
+        return backend.actors(asker, query, signal)
+      },
+    }
     return { team: board({ backend: noting, url: BOARD_URL, authenticate: oidcTokens(testAuth) }), asked }
   }
 
-  it('asks once for all of the handles a text has that could be under a profile, a hundred a request', async () => {
+  it('asks once for all of the handles a text has, a hundred a request, and never for the list', async () => {
     const { team, asked } = counting()
     const julian = await as(team, 'u_julian')
     const posted = await julian.post('dev', Array.from({ length: 30 }, (_, n) => `@a/b/c${n}`).join(' '))
     expect(posted.text).toContain('@a/b/c29')
-    // The list, then the thirty in one read.
-    expect(asked.map((handles) => handles?.length ?? null)).toEqual([null, 30])
+    expect(asked.map(({ handle, bare, list }) => [handle?.length, bare?.length, list])).toEqual([[30, undefined, undefined]])
     asked.length = 0
-    await julian.post('dev', Array.from({ length: 150 }, (_, n) => `@d/e/f${n}`).join(' '))
-    expect(asked.map((handles) => handles?.length ?? null)).toEqual([null, 100, 50])
+    await julian.post('dev', Array.from({ length: 150 }, (_, n) => `@d${n}`).join(' '))
+    // A handle with no `/` is asked for as a bare name too: whoever has it under a name is who it could mean.
+    expect(asked.map(({ handle, bare, list }) => [handle?.length, bare?.length, list])).toEqual([
+      [100, 100, undefined],
+      [50, 50, undefined],
+    ])
   })
 
-  it('asks for a profile under another only when a handle is long enough to be one', async () => {
+  it('asks for the handles a text has, each once a request, and for nothing when it has none', async () => {
     const { team, asked } = counting()
     const { julian } = await written(team)
     asked.length = 0
-    // No handle: nothing is listed. A handle the list has, or too short to be under a profile: the list alone.
     await julian.post('dev', 'no one here')
     expect(asked).toEqual([])
-    await julian.post('dev', '@u_ada and @u_julian/claude and @u_julian/nobody')
-    expect(asked).toEqual([undefined])
+    // Whoever has one in full, and for the one with no `/`, whoever has it under a name.
+    const posted = await julian.post('dev', '@u_ada and @u_julian/claude and @u_julian/nobody')
+    expect(asked).toEqual([{ handle: ['u_ada', 'u_julian/claude', 'u_julian/nobody'], bare: ['u_ada'] }])
+    expect(posted.text).toBe(`@[vercel:user:u_ada] and @[${JULIAN}+claude] and @u_julian/nobody`)
     asked.length = 0
-    // One that could be: the list, and that handle by name, once however often it's written.
+    // A profile under another like anyone, once however often it's written.
     await julian.post('dev', '@u_julian/claude/812 and again @u_julian/claude/812')
-    expect(asked).toEqual([undefined, ['u_julian/claude/812']])
+    expect(asked).toEqual([{ handle: ['u_julian/claude/812'] }])
     asked.length = 0
     // And once for one request, however many of its texts name it: only what's new is asked for.
     await julian.tasks.createMany('dev', [{ text: 'for @u_julian/claude/812' }, { text: 'for @u_julian/claude/812 and @u_julian/claude/790' }])
-    expect(asked).toEqual([undefined, ['u_julian/claude/812'], ['u_julian/claude/790']])
+    expect(asked).toEqual([{ handle: ['u_julian/claude/812'] }, { handle: ['u_julian/claude/790'] }])
   })
 
   it("reads the board's actors once for a write that names a handle, however many pages they fill", async () => {

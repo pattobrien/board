@@ -1,14 +1,15 @@
-import { ListTodo, X } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
-import type { SyncedView } from '@vercel/board'
+import { ChevronDown, ChevronRight, Layers, ListTodo, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { MessageView, SyncedView } from '@vercel/board'
 import * as board from './board.ts'
-import { setEditing } from './chrome.ts'
+import { setEditing, useEditing } from './chrome.ts'
 import { Composer } from './composer.tsx'
 import { Feed } from './feed.tsx'
 import { FollowToggle } from './inbox.tsx'
 import { Divider, Messages, Pendings, type RowOptions } from './message.tsx'
 import { here, navigate, type Where } from './nav.tsx'
 import { arriving, isTask, lastOwn, lookedAt, mentionables, namesOf, newFromFor, profilesOf, thread as threadOf, threadItem, threadSchedules, typingLine, type State, type Viewer } from './store.ts'
+import { NO_PROJECTORS, resolveSectionDisclosure, runThreadProjectors, syncFrozenProjection, unreadReplyIds, type ThreadProjector } from './structured.ts'
 import { actorFor, TaskCard, taskIds } from './task.tsx'
 import { Ask, Header, nativeMenu, type KnownLabels } from './ui.tsx'
 import { cadence, firstLine, until } from './words.ts'
@@ -18,7 +19,16 @@ import { cadence, firstLine, until } from './words.ts'
  * which the inbox reads as it's opened. `one` is why the item is there and how much was new, and
  * where that starts: the item's `unreadFrom`, as its reader came to it.
  */
-export function ThreadPane(props: { id: string; target: Where['target']; state: State; viewer: Viewer; now: number; known: KnownLabels; one?: { why: string; newFrom: string | null } }) {
+export function ThreadPane(props: {
+  id: string
+  target: Where['target']
+  state: State
+  viewer: Viewer
+  now: number
+  known: KnownLabels
+  projectors?: readonly ThreadProjector[]
+  one?: { why: string; newFrom: string | null }
+}) {
   const { id, state, viewer } = props
   const [missing, setMissing] = useState(false)
   useEffect(() => {
@@ -64,9 +74,85 @@ export function ThreadPane(props: { id: string; target: Where['target']; state: 
   const platforms = Object.fromEntries((state.discovery?.sync ?? []).map((entry) => [entry.key, entry.platform]))
   const names = namesOf(state)
   const options: RowOptions = { me: state.me!.actor, now: props.now, known: props.known, platforms, schemas: state.schemas, names }
+  const projectors = props.projectors ?? NO_PROJECTORS
+  const editingId = useEditing()
+  // Stabilize the layout while an inline edit is active so a live reprojection
+  // cannot move or remount the active editor and lose its unsaved draft.
+  const stableProjection = useRef<ReturnType<typeof runThreadProjectors>>(null)
+  const computedProjection = useMemo(
+    () => (t ? runThreadProjectors({ root: t.root, replies: t.replies, schemas: state.schemas }, projectors, newFrom) : null),
+    [t, state.schemas, projectors, newFrom],
+  )
+  const { projection, trailingReplies } = useMemo(() => {
+    if (editingId !== null && stableProjection.current !== null && t) {
+      const synced = syncFrozenProjection(stableProjection.current, t.replies)
+      return { projection: synced.projection, trailingReplies: synced.trailing }
+    }
+    return { projection: computedProjection, trailingReplies: [] as MessageView[] }
+  }, [editingId, computedProjection, t])
+  useEffect(() => {
+    if (editingId === null) stableProjection.current = computedProjection
+  }, [editingId, computedProjection])
+
+  const [structuredMode, setStructuredMode] = useState(true)
+  const [openGroups, setOpenGroups] = useState<ReadonlyMap<string, boolean>>(() => new Map())
+  const [openNotes, setOpenNotes] = useState<ReadonlyMap<string, boolean>>(() => new Map())
+  const [seenOpen, setSeenOpen] = useState<ReadonlySet<string>>(() => new Set())
+  const showStructured = Boolean(projection && structuredMode)
+  const targetId = props.target?.id ?? null
+  const unreadIds = useMemo(() => (t ? unreadReplyIds(t.replies, newFrom) : new Set<string>()), [t, newFrom])
+  const projectedFacts = showStructured ? (projection?.facts ?? []) : []
+  const projectedDiagnostics = showStructured ? (projection?.diagnostics ?? []) : []
+
+  const sectionDisclosures = useMemo(() => {
+    if (!showStructured || !projection) return []
+    return projection.sections.map((section, idx) =>
+      resolveSectionDisclosure({
+        section,
+        index: idx,
+        total: projection.sections.length,
+        explicitOpen: openGroups.get(section.id),
+        explicitNotesOpen: openNotes.get(section.id),
+        everOpened: seenOpen.has(section.id),
+        unreadIds,
+        targetId,
+        editingId,
+      }),
+    )
+  }, [showStructured, projection, openGroups, openNotes, seenOpen, unreadIds, targetId, editingId])
+
+  useEffect(() => {
+    if (!showStructured || !projection) return
+    const newlyOpened = projection.sections.filter((s, i) => sectionDisclosures[i]?.open && !seenOpen.has(s.id)).map((s) => s.id)
+    if (newlyOpened.length === 0) return
+    setSeenOpen((prev) => {
+      const next = new Set(prev)
+      for (const sid of newlyOpened) next.add(sid)
+      return next
+    })
+  }, [showStructured, projection, sectionDisclosures, seenOpen])
+
   return (
     <>
-      <Header title={isTask(t?.root) ? 'Task' : 'Thread'} meta={t ? `in #${t.root.channel}${props.one ? ` · ${props.one.why}` : ''}` : undefined}>
+      <Header
+        title={isTask(t?.root) ? 'Task' : 'Thread'}
+        meta={
+          t
+            ? `in #${t.root.channel}${props.one ? ` · ${props.one.why}` : ''}${showStructured && projection && projection.sections.length >= 2 ? ` · ${projection.sections.length} sections` : ''}`
+            : undefined
+        }
+      >
+        {projection && (
+          <button
+            type="button"
+            className={`tool${showStructured ? ' on' : ''}`}
+            aria-pressed={showStructured}
+            title={showStructured ? 'Show raw flat log' : 'Show projected thread'}
+            onClick={() => setStructuredMode((was) => !was)}
+          >
+            <Layers size={14} strokeWidth={1.75} />
+          </button>
+        )}
         {t && !isTask(t.root) && !t.root.deleted && viewer.may('label', t.root.channel) && (
           <Ask
             label={<ListTodo size={15} strokeWidth={1.75} />}
@@ -89,8 +175,22 @@ export function ThreadPane(props: { id: string; target: Where['target']; state: 
         )}
       </Header>
       {t && isTask(t.root) && <TaskCard root={t.root} state={state} viewer={viewer} />}
-      {(synced.length > 0 || scheduled.length > 0) && (
-        <dl className="facts thread-facts" {...nativeMenu}>
+      {(synced.length > 0 || scheduled.length > 0 || projectedFacts.length > 0 || projectedDiagnostics.length > 0) && (
+        <dl className={`facts thread-facts${projectedFacts.length > 0 || projectedDiagnostics.length > 0 ? ' projected' : ''}`} {...nativeMenu}>
+          {projectedFacts.map((fact, i) => (
+            <div key={`${fact.label}-${i}`} className="fact">
+              <dt>{fact.label}</dt>
+              <dd className={fact.tone ? `structured-status tone-${fact.tone}` : undefined}>{fact.value}</dd>
+            </div>
+          ))}
+          {projectedDiagnostics.map((diag, i) => (
+            <div key={`${diag.messageId}-${i}`} className="fact">
+              <dt className={diag.tone === 'bad' ? 'error-text' : undefined}>Notice</dt>
+              <dd className={diag.tone === 'bad' ? 'error-text' : 'structured-status tone-warn'}>
+                #{diag.messageId}: {diag.detail}
+              </dd>
+            </div>
+          ))}
           {synced.length > 0 && (
             <>
               <dt>Synced</dt>
@@ -133,9 +233,135 @@ export function ThreadPane(props: { id: string; target: Where['target']; state: 
         ) : (
           <>
             <Messages messages={[t.root]} now={props.now} options={options} newFrom={newFrom} />
-            {/* The first reply's line is this one. */}
             <Divider fresh={newFrom !== null && newFrom === t.replies[0]?.id}>{t.replies.length === 1 ? '1 reply' : `${t.replies.length} replies`}</Divider>
-            <Messages messages={t.replies} now={props.now} options={options} after={t.root} newFrom={newFrom === t.replies[0]?.id ? null : newFrom} />
+            {showStructured && projection ? (
+              (() => {
+                let lastDisplayed = t.root
+                const ungroupedEl =
+                  projection.ungrouped.length > 0 ? (
+                    <Messages
+                      messages={projection.ungrouped}
+                      now={props.now}
+                      options={options}
+                      after={lastDisplayed}
+                      newFrom={newFrom === t.replies[0]?.id ? null : newFrom}
+                    />
+                  ) : null
+                if (projection.ungrouped.length > 0) lastDisplayed = projection.ungrouped.at(-1)!
+                return (
+                  <>
+                    {ungroupedEl}
+                    {projection.sections.map((section, idx) => {
+                      const disclosure = sectionDisclosures[idx]!
+                      const { open, lockedOpen, notesOpen, lockedNotesOpen } = disclosure
+                      const afterForVisible = lastDisplayed
+                      if (open && section.visible.length > 0) lastDisplayed = section.visible.at(-1)!
+                      const afterForNotes = lastDisplayed
+                      if (open && notesOpen && section.notes.length > 0) lastDisplayed = section.notes.at(-1)!
+                      const headContent = (
+                        <>
+                          {!lockedOpen && (open ? <ChevronDown size={13} strokeWidth={1.75} /> : <ChevronRight size={13} strokeWidth={1.75} />)}
+                          <span className="structured-section-label">{section.label}</span>
+                          {section.token && <span className="structured-section-token faint">{section.token}</span>}
+                          {!open && section.summary && <span className="structured-section-summary faint">{section.summary}</span>}
+                          <span className="spacer" />
+                          <span className="structured-section-meta">
+                            {!open && section.notes.length > 0 && (
+                              <span className="faint">
+                                {section.notes.length} {section.notes.length === 1 ? 'note' : 'notes'}
+                              </span>
+                            )}
+                            {!open && section.notes.length > 0 && section.status && <span className="faint"> · </span>}
+                            {section.status && <span className={`structured-status tone-${section.status.tone}`}>{section.status.label}</span>}
+                          </span>
+                        </>
+                      )
+                      return (
+                        <section key={section.id} className="structured-section">
+                          {lockedOpen ? (
+                            <div className="structured-section-head structured-section-static" title={section.id}>
+                              {headContent}
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              className="structured-section-head"
+                              aria-expanded={open}
+                              title={section.id}
+                              onClick={() =>
+                                setOpenGroups((prev) => {
+                                  const next = new Map(prev)
+                                  next.set(section.id, !open)
+                                  return next
+                                })
+                              }
+                            >
+                              {headContent}
+                            </button>
+                          )}
+                          {open && (
+                            <>
+                              <Messages
+                                messages={section.visible}
+                                now={props.now}
+                                options={options}
+                                after={afterForVisible}
+                                newFrom={newFrom === t.replies[0]?.id ? null : newFrom}
+                              />
+                              {section.notes.length > 0 && (
+                                <div className="structured-notes">
+                                  {!lockedNotesOpen && (
+                                    <button
+                                      type="button"
+                                      className="structured-notes-toggle faint"
+                                      aria-expanded={notesOpen}
+                                      onClick={() =>
+                                        setOpenNotes((prev) => {
+                                          const next = new Map(prev)
+                                          next.set(section.id, !notesOpen)
+                                          return next
+                                        })
+                                      }
+                                    >
+                                      {notesOpen ? <ChevronDown size={12} strokeWidth={1.75} /> : <ChevronRight size={12} strokeWidth={1.75} />}
+                                      <span>
+                                        {notesOpen
+                                          ? `Hide ${section.notes.length} ${section.notes.length === 1 ? 'note' : 'notes'}`
+                                          : `Show ${section.notes.length} ${section.notes.length === 1 ? 'note' : 'notes'}`}
+                                      </span>
+                                    </button>
+                                  )}
+                                  {notesOpen && (
+                                    <Messages
+                                      messages={section.notes}
+                                      now={props.now}
+                                      options={options}
+                                      after={afterForNotes}
+                                      newFrom={newFrom === t.replies[0]?.id ? null : newFrom}
+                                    />
+                                  )}
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </section>
+                      )
+                    })}
+                    {trailingReplies.length > 0 && (
+                      <Messages
+                        messages={trailingReplies}
+                        now={props.now}
+                        options={options}
+                        after={lastDisplayed}
+                        newFrom={newFrom === t.replies[0]?.id ? null : newFrom}
+                      />
+                    )}
+                  </>
+                )
+              })()
+            ) : (
+              <Messages messages={t.replies} now={props.now} options={options} after={t.root} newFrom={newFrom === t.replies[0]?.id ? null : newFrom} />
+            )}
             <Pendings posts={t.pending} me={state.me!} after={t.replies.at(-1)} />
           </>
         )}

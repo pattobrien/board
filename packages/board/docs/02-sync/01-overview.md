@@ -167,7 +167,10 @@ Each sync's Malte is an actor of its own, named only by that sync's imports. A
 mention names one of them: support's Malte is `@support/malte`, stored as his
 actor ID when it's written. It renders natively (`<@U0456>`) only through the
 key he came through, and for a sync elsewhere's user only through that sync;
-any other posts his name. Renaming a key changes its users' IDs. See
+any other posts his name. Renaming a key changes its users' IDs. Registering a
+key with another platform renames nothing it already brought in on Vercel's
+board: a message's author shows the platform its key had when it came in. On
+`local()`, an author shows the platform of their last import. See
 [platform users](../01-board/03-identity.md#platform-users).
 
 ## Who a platform user is
@@ -295,7 +298,8 @@ registered beside the team's) looks the IDs up under each of them, since any
 may have synced it. See [Providers](./06-providers.md#links).
 
 `--no-sync` keeps a message on the board: a root with it starts no threads in
-mirrored channels, and a reply with it isn't delivered. A handle's `post` takes
+mirrored channels, and a reply with it isn't delivered. No reply in a thread
+whose root has it is delivered, with or without its own. A handle's `post` takes
 `noSync: true`; see the [handle reference](../04-reference/02-board.md).
 
 ## Set up webhooks

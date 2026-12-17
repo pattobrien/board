@@ -12,7 +12,7 @@ import type { ExternalAuthor, Link, Origin } from '../contract/external.ts'
 import { actorsReducer } from '../contract/reducers.ts'
 import { type Actor, type ActorsState, type ExternalCopy, type Message } from '../contract/folds.ts'
 import { actorAbove, importedHandle, isProfileName, shownName, userIdOf } from '../contract/profiles.ts'
-import { extractMentions, isEmail, replaceMentions } from '../contract/mentions.ts'
+import { extractMentions, isEmail, nameUnderOwner, replaceMentions } from '../contract/mentions.ts'
 import { ATTACHMENT_BYTES_MAX, ATTACHMENTS_PER_MESSAGE_MAX, IMPORT_BYTES_MAX, MESSAGE_TEXT_MAX, platformAvatar, RemoteWatcherId, type Labels } from '../contract/schemas.ts'
 import { ACTORS_LIMIT_DEFAULT, CHANNELS_LIMIT_DEFAULT, INBOX_EVENT_ID_MAX, REGISTERED_WATCHERS_MAX, routes, TYPING_LEASE_S, type Discovery, type SourceEvent, type Me, type ScheduleView, type TypingView } from '../api/routes.ts'
 import type { Protocol } from '../api/protocol.ts'
@@ -415,7 +415,7 @@ function build(options: A2Options, binding: BoardBinding) {
   }
 
   /** The board's actors as last read, in the order a list of them has, and where the tables stood then. */
-  let actorsAt: { position: number; state: ActorsState; index: number; directory: ActorDirectory<Actor> } | null = null
+  let actorsAt: { position: number; state: ActorsState; index: number; directory: ActorDirectory<Actor>; owned: ReadonlyMap<string, readonly string[]> } | null = null
 
   /**
    * The board's actors, read and put in order once for each position of the tables: a list read a page at a time,
@@ -426,7 +426,16 @@ function build(options: A2Options, binding: BoardBinding) {
     const position = await reads.position()
     if (actorsAt?.position === position) return actorsAt
     const { state, index } = await session.state(actorsReducer)
-    return (actorsAt = { position, state, index, directory: actorDirectory(Object.values(state.byId)) })
+    // Who has each name after their owner's `/`: whom a bare handle could mean.
+    const owned = new Map<string, string[]>()
+    for (const { id, handle } of Object.values(state.byId)) {
+      const name = nameUnderOwner(handle.toLowerCase())
+      if (name === null) continue
+      const ids = owned.get(name)
+      if (ids) ids.push(id)
+      else owned.set(name, [id])
+    }
+    return (actorsAt = { position, state, index, directory: actorDirectory(Object.values(state.byId)), owned })
   }
 
   async function scanActorsIn(access: Access): Promise<Set<string>> {
@@ -593,18 +602,19 @@ function build(options: A2Options, binding: BoardBinding) {
     async renameChannel(caller, { from, to }) {
       return writeRename(writes, { identity: await identityOf(caller), from, to })
     },
-    async actors(caller, { id: only, handle: handles, prefix, after, limit = ACTORS_LIMIT_DEFAULT }) {
+    async actors(caller, { id: only, handle: handles, bare, prefix, after, limit = ACTORS_LIMIT_DEFAULT }) {
       const { principal, actor } = (await identityOf(caller))
-      const { state, index, directory } = await actorsNow()
+      const { state, index, directory, owned } = await actorsNow()
       // A reader of every channel sees everyone; anyone else, who wrote, was mentioned by ID, or reacted where they read, and themselves.
       let shown: ((found: { id: string }) => boolean) | undefined
       if (!principal.access.readsAll) {
         const ids = await actorsIn(principal.access)
         shown = ({ id }) => id === actor.id || ids.has(id)
       }
-      // Named by ID, or by a handle in full: whoever has it, since several can.
+      // Named by ID, by a handle in full, or by the name after their owner's: whoever has it, since several can.
       const having = (handle: string) => (Object.hasOwn(state.byHandle, handle.toLowerCase()) ? state.byHandle[handle.toLowerCase()]! : [])
-      const wanted = only || handles ? new Set([...(only ?? []), ...(handles ?? []).flatMap(having)]) : null
+      const wanted =
+        only || handles || bare ? new Set([...(only ?? []), ...(handles ?? []).flatMap(having), ...(bare ?? []).flatMap((name) => owned.get(name.toLowerCase()) ?? [])]) : null
       // By handle, a page at a time: what's under a profile only by a prefix that reaches it, or by name.
       const page = wanted
         ? actorsPage(actorDirectory([...wanted].flatMap((id) => (Object.hasOwn(state.byId, id) ? [state.byId[id]!] : []))), { prefix, after, limit, named: true, ...(shown ? { shown } : {}) })

@@ -4,7 +4,7 @@ import type { Link, Origin } from '../contract/external.ts'
 import { actorsReducer } from '../contract/reducers.ts'
 import { foldMessages, type Actor, type ActorsState, type Channel, type Message, type MessagesState, type Task } from '../contract/folds.ts'
 import { own } from '../contract/own.ts'
-import { EDITED_HOLD, type Attachment, type Author, type Labels } from '../contract/schemas.ts'
+import { AUTHOR_LABEL_PREFIX, EDITED_HOLD, isAuthorLabel, type Attachment, type Author, type Labels } from '../contract/schemas.ts'
 import { platformProfile } from '../contract/profiles.ts'
 import { wroteAs, type Granted } from './auth.ts'
 import { authorize, FULL_ACCESS, type Access, type Permission, type Proof } from './access.ts'
@@ -821,6 +821,9 @@ export async function writeLabels(
   },
 ) {
   const message = spent(input.authorized, 'label')
+  // A label under `board.author.` is its message's author's word: changed only as a message is edited, by who wrote it.
+  if ([...Object.keys(input.set ?? {}), ...(input.unset ?? [])].some(isAuthorLabel) && !wroteAs(input.identity, message.by))
+    throw forbidden(`only the author can change a message's labels under ${AUTHOR_LABEL_PREFIX}`)
   if (message.deleted) throw badRequest('message was deleted', 'message_deleted')
   const { state: actors } = await ctx.session.state(actorsReducer)
   const seen = seenFor(input.identity, actors)

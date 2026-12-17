@@ -1220,7 +1220,10 @@ See [Only if they're as you read them](../01-board/04-messages.md#only-if-theyre
 
 Keys under `board.` are the board's own: writing one fails with
 `reserved_label`, exit 2. For `board.task`, the error names the
-[`tasks`](#tasks) command that makes the change.
+[`tasks`](#tasks) command that makes the change. Keys under `board.author.`
+are a message's author's: `post`, `reply`, and `schedule` set them with
+`--label`, and `label` changes one only on a message you may edit. See
+[Only its author's](../01-board/04-messages.md#only-its-authors).
 
 ### schedule
 

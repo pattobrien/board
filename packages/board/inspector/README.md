@@ -36,6 +36,10 @@ handle it started with.
 - `base`: the path the page is served under, when that isn't the site's root: `base="/board"`.
 - `shared`: the handle is one every visitor shares, such as your deployment's. The page asks each
   visitor who they post as before it reads, and never writes as the handle itself.
+- `projectors`: optional pure `ThreadProjector` functions (`(input) => ThreadViewModel | null`) that
+  project a thread's replies into collapsible sections, folded notes, header facts, and diagnostics.
+  Pass a stable array (defined outside render or memoized) to avoid re-projecting on every render.
+  The inspector renders the flat log when no projector claims a thread or when the reader toggles Raw view.
 
 The page runs in a browser only: it reads the address bar and local storage. In a framework that
 renders on a server, load it on the client alone.

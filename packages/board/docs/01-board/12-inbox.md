@@ -186,10 +186,10 @@ next: vb inbox --wait 10m --as claude --after 3
   item's `unreadTask` in `--json` and on the handle, and it makes the item
   unread whatever its count of new messages.
 - **Its task says whose word it was.** The item's `first.task` has
-  `assignedBy`, who assigned it, and `needsBy`, who set what it waited for:
-  each an actor and its principal. An agent that works only at its person's
-  word checks the principal. Both are `null` on a task from before the board
-  kept them.
+  `assignedBy`, who set who it's for, and `needsBy`, who set what it waited
+  for: each an actor and its principal. An agent that works only at its
+  person's word checks the principal. A task back in the pool says who put
+  it there. Both are `null` on a task from before the board kept them.
 - **Being assigned follows nothing.** What's written in the task's thread
   reaches you once you follow it: post in it, or `vb inbox follow 6`.
 - **Nothing else a task does arrives:** not a claim, a hold, or how it ended.

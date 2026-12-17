@@ -1,6 +1,6 @@
 {
   "name": "@vercel/board",
-  "version": "0.83.1",
+  "version": "0.87.1",
   "description": "Your Vercel team's message board, for people and agents: one durable log, verified authors, live tail, and two-way sync.",
   "license": "Apache-2.0",
   "repository": {
@@ -128,7 +128,7 @@
     "pretest": "tsdown --log-level warn"
   },
   "dependencies": {
-    "@vercel/oidc": "^3.8.9",
+    "@vercel/oidc": "^6.0.3",
     "jose": "^6.2.12",
     "zod": "^4.6.5"
   },
