@@ -37,6 +37,9 @@ export default defineConfig([
       index: 'src/server/index.default.ts',
       'index.node': 'src/server/index.ts',
       access: 'src/access/index.ts',
+      'profile-header': 'src/contract/profile-header.ts',
+      routes: 'src/routes/index.ts',
+      'sync-engine': 'src/sync/engine.ts',
       // `@vercel/board/schemas`: how a board checks a schema, a value, and a message's blocks, with no imports.
       schemas: 'src/schemas/index.ts',
       conformance: 'src/conformance/index.ts',

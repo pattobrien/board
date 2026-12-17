@@ -64,6 +64,7 @@ export type ConformanceOptions = {
    * throws before it writes.
    */
   principals?: { project?: string; repository?: string; viewer?: string; app?: string }
+  select?: (check: { group: CheckGroup; name: string }) => boolean
 }
 
 class Mismatch extends Error {}
@@ -4084,7 +4085,8 @@ export async function conformance(board: Board, options: ConformanceOptions = {}
   }
   // The board it checks, as it names itself: a handle on one elsewhere has no URL of its own.
   const url = (discovery as { url: string }).url
-  checks.push({ group: 'core', name: 'says in its discovery where it is', status: 'passed' })
+  const selected = options.select ?? (() => true)
+  if (selected({ group: 'core', name: 'says in its discovery where it is' })) checks.push({ group: 'core', name: 'says in its discovery where it is', status: 'passed' })
   const me = await board.me()
   const own = namesCaller(me, options.principals)
   if (own !== null) throw new TypeError(own)
@@ -4110,7 +4112,7 @@ export async function conformance(board: Board, options: ConformanceOptions = {}
     team: (discovery as { team_id?: string | null }).team_id ?? null,
   }
   try {
-    for (const { group, name, run } of CHECKS) {
+    for (const { group, name, run } of CHECKS.filter(selected)) {
       try {
         const skipped = await run(ctx)
         checks.push(skipped ? { group, name, status: 'skipped', detail: skipped } : { group, name, status: 'passed' })

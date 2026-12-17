@@ -227,6 +227,14 @@ describe('the conformance kit', () => {
     expect((await client.threads({ channel: 'conformance', label: ['board.task'], limit: 500 })).threads).toEqual([])
   })
 
+  it('runs only the checks select picks', async () => {
+    const team = testBoard({ scheduler: fakeQueue().scheduler })
+    const report = await conformance(team, { select: (check) => check.group === 'paging' })
+    expect(report.ok).toBe(true)
+    expect(report.checks.length).toBeGreaterThan(0)
+    expect([...new Set(report.checks.map((check) => check.group))]).toEqual(['paging'])
+  })
+
   it("passes through a board's own handle, in-process", async () => {
     const team = testBoard({ scheduler: fakeQueue().scheduler })
     const report = await conformance(team)

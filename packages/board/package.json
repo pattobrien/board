@@ -37,6 +37,18 @@
       "types": "./dist/access.d.mts",
       "default": "./dist/access.mjs"
     },
+    "./profile-header": {
+      "types": "./dist/profile-header.d.mts",
+      "default": "./dist/profile-header.mjs"
+    },
+    "./routes": {
+      "types": "./dist/routes.d.mts",
+      "default": "./dist/routes.mjs"
+    },
+    "./sync-engine": {
+      "types": "./dist/sync-engine.d.mts",
+      "default": "./dist/sync-engine.mjs"
+    },
     "./schemas": {
       "types": "./dist/schemas.d.mts",
       "default": "./dist/schemas.mjs"
