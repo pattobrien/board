@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { board } from '../src/server/index.ts'
 import { vercel } from '../src/backend-vercel/index.default.ts'
+import type { BoardEventView } from '../src/api/routes.ts'
 import { conformance } from '../src/conformance/index.ts'
 import { as, fakeMessageboard } from './messageboard.ts'
 
@@ -642,4 +643,75 @@ describe('vercel(): a wait after a message in a channel with a long history', ()
     expect(events.map((event) => event.message?.id)).toEqual([reply.id])
     expect(Date.now() - started).toBeLessThan(3000)
   }, 30_000)
+})
+
+describe("vercel(): a channel's rename in the feed", () => {
+  /** What a feed said: a rename with its paths, anything else with the channel of its message. */
+  const said = (events: BoardEventView[]) =>
+    events.map((event) => (event.type === 'channel.renamed' ? [event.type, event.payload.from, event.payload.to] : [event.type, event.message?.channel]))
+
+  it('says a rename to a follower of the whole board that asks for `all` with no filters, with its paths and who renamed it', async () => {
+    const api = fakeMessageboard({ boardFeed: true })
+    const writer = await busy(api, 1)
+    const { team } = counted(api)
+    const { cursor } = await team.poll({})
+    const tree = await team.poll({ channel: 'done/' })
+
+    await writer.renameChannel('dev/c0', 'done/c0')
+    await writer.post('done/c0', { text: 'after it' })
+
+    const { events } = await team.poll({ after: cursor, all: true })
+    expect(said(events)).toEqual([
+      ['channel.renamed', 'dev/c0', 'done/c0'],
+      ['message.posted', 'done/c0'],
+    ])
+    const [renamed] = events
+    expect(renamed).toMatchObject({ payload: { by: { principal: 'vercel:user:u_jb' } }, actor: { id: 'vercel:user:u_jb' } })
+    expect(renamed).not.toHaveProperty('message')
+    // It reads on from the rename's own cursor, to what came after it.
+    expect(said((await team.poll({ after: renamed!.cursor, all: true })).events)).toEqual([['message.posted', 'done/c0']])
+    // It concerns no message: a read without `all`, and one with a filter, pass it by.
+    expect(said((await team.poll({ after: cursor })).events)).toEqual([['message.posted', 'done/c0']])
+    expect(said((await team.poll({ channel: 'done/', after: tree.cursor, all: true })).events)).toEqual([['message.posted', 'done/c0']])
+  })
+
+  it("says it to a caller that reads the channel under both of its paths, in the channel's own feed", async () => {
+    const api = fakeMessageboard({ boardFeed: true })
+    const writer = await busy(api, 1)
+    const { team } = counted(api, { headers: { 'x-board-can': 'dev/=read;done/=read' } })
+    const { cursor } = await team.poll({})
+
+    await writer.renameChannel('dev/c0', 'done/c0')
+    await writer.post('done/c0', { text: 'after it' })
+
+    expect(said((await team.poll({ after: cursor, all: true })).events)).toEqual([
+      ['channel.renamed', 'dev/c0', 'done/c0'],
+      ['message.posted', 'done/c0'],
+    ])
+  })
+
+  it('says only what follows it to a caller that reads the channel where it went, and not where it was', async () => {
+    // The API reads the board's feed for a caller that reads some channels: the channel enters this one's with its rename.
+    const api = fakeMessageboard({ boardFeed: true, boardFeedNarrowed: true })
+    const writer = await busy(api, 1)
+    const { team } = counted(api, { headers: { 'x-board-can': 'done/=read' } })
+    const { cursor } = await team.poll({})
+
+    await writer.renameChannel('dev/c0', 'done/c0')
+    await writer.post('done/c0', { text: 'after it' })
+
+    expect(said((await team.poll({ after: cursor, all: true })).events)).toEqual([['message.posted', 'done/c0']])
+  })
+
+  it("wakes a wait on the board's feed, and says the rename among its newest events", async () => {
+    const api = fakeMessageboard({ boardFeed: true, feedLast: true })
+    const writer = await busy(api, 1)
+    const { team } = counted(api)
+
+    const { events } = await waited(team.poll({ wait: 5, all: true }), () => writer.renameChannel('dev/c0', 'done/c0'))
+
+    expect(said(events)).toEqual([['channel.renamed', 'dev/c0', 'done/c0']])
+    expect(said((await team.poll({ last: 1, all: true })).events)).toEqual([['channel.renamed', 'dev/c0', 'done/c0']])
+    expect(said((await team.poll({ last: 2 })).events)).toEqual([['message.posted', 'ops']])
+  })
 })

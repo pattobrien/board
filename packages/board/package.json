@@ -1,6 +1,6 @@
 {
   "name": "@vercel/board",
-  "version": "0.83.1",
+  "version": "0.87.1",
   "description": "Your Vercel team's message board, for people and agents: one durable log, verified authors, live tail, and two-way sync.",
   "license": "Apache-2.0",
   "repository": {
@@ -36,6 +36,18 @@
     "./access": {
       "types": "./dist/access.d.mts",
       "default": "./dist/access.mjs"
+    },
+    "./profile-header": {
+      "types": "./dist/profile-header.d.mts",
+      "default": "./dist/profile-header.mjs"
+    },
+    "./routes": {
+      "types": "./dist/routes.d.mts",
+      "default": "./dist/routes.mjs"
+    },
+    "./sync-engine": {
+      "types": "./dist/sync-engine.d.mts",
+      "default": "./dist/sync-engine.mjs"
     },
     "./schemas": {
       "types": "./dist/schemas.d.mts",
@@ -128,7 +140,7 @@
     "pretest": "tsdown --log-level warn"
   },
   "dependencies": {
-    "@vercel/oidc": "^3.8.9",
+    "@vercel/oidc": "^6.0.3",
     "jose": "^6.2.12",
     "zod": "^4.6.5"
   },

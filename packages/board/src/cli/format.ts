@@ -211,7 +211,7 @@ function taskNote(message: MessageView, task: TaskView, room: number): string {
   if ((task.state === 'failed' || task.state === 'canceled') && task.reason) return noteLine(task.reason, room)
   if (task.state === 'blocked' && task.blocked) return noteLine(task.blocked.reason, room)
   // Its state has a column of its own, so the label that says it again is left out.
-  const own = Object.entries(message.labels).filter(([key]) => !key.startsWith('board.')).map(([key, value]) => `${key}=${lineText(value)}`).join(' ')
+  const own = Object.entries(message.labels).filter(([key]) => key !== 'board.task').map(([key, value]) => `${key}=${lineText(value)}`).join(' ')
   const needs = task.state === 'waiting' && task.needs.length ? `needs ${task.needs.map((id) => `#${id}`).join(' ')}` : ''
   return [own, needs].filter(Boolean).join('  ')
 }

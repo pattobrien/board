@@ -92,7 +92,7 @@ export const Text = memo(function Text({ text, edited = false, names = NO_NAMES 
   )
 })
 
-/** A message's body: its prose as markdown, and each block it carries as a card, where its fence was. */
+/** A message's body: its prose as markdown, and each block it carries as a footnote or card, where its fence was. */
 function Body({ m, schemas, names }: { m: MessageView; schemas: SchemaView[] | null | undefined; names: Record<string, string> | undefined }) {
   const parts = useMemo(() => bodyParts(m.text, m.blocks ?? []), [m.text, m.blocks])
   const edited = m.editedAt !== null
@@ -108,6 +108,7 @@ function Body({ m, schemas, names }: { m: MessageView; schemas: SchemaView[] | n
             block={part.block}
             schema={schemaOf({ schemas: schemas ?? null }, part.block.schema, part.block.version)}
             registry={schemas !== null && schemas !== undefined}
+            collapsedByDefault={lastText !== -1}
           />
         ),
       )}

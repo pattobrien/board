@@ -3315,11 +3315,11 @@ async function tasks(args: string[]): Promise<number> {
   }
 }
 
-/** Which note a board refused as too long, from its words: `result: a task's result is at most 1,000 characters` here, `result should NOT be longer than 1000 characters` on Vercel's. Null for anything else, and off a task's settling. */
+/** Which note a board refused as too long, from its words: `result: a task's result is at most 1,000 characters` here, ``Invalid request: `result` should NOT be longer than 1000 characters.`` on Vercel's. Null for anything else, and off a task's settling. */
 function taskNoteTooLong(said: string): 'result' | 'reason' | null {
   const { command, args } = current
   if (command !== 'tasks' || !['run', 'complete', 'fail', 'block', 'cancel'].includes(args[0] ?? '')) return null
-  const what = /^\s*(result|reason)\b/i.exec(said)?.[1]?.toLowerCase()
+  const what = /^\s*(?:invalid request:\s*)?`?(result|reason)\b/i.exec(said)?.[1]?.toLowerCase()
   if ((what !== 'result' && what !== 'reason') || !/(at most|longer than|too long)/i.test(said)) return null
   return what
 }

@@ -428,8 +428,10 @@ The backend picks them; the protocol only says their shape:
   still send and which must be ignored: a post that carries them lands as its
   verified actor, with no avatar but its profile's header's and no session. A
   `core` check also reads that no `by` on a message or an event, and no `/me`,
-  carries a `session`, and another that a profile changes only its own
-  messages, and its principal all of them. It exits 1 when a check fails.
+  carries a `session`, another that a profile changes only its own
+  messages, and its principal all of them, and another that a label under
+  `board.author.` is set by a post and changed after only by who may edit
+  the message. It exits 1 when a check fails.
   Vercel's API fails `x-board-avatar`'s check: it reads the profile as the
   protocol has it, and still reads an avatar from `x-board-avatar` where the
   profile's header names none, for the clients that send it
@@ -1181,20 +1183,26 @@ type By = { actor: string; principal: string; profile: string | null }
   handle of the one above it: `julian/claude/` lists claude's sessions, and
   `julian/`, `julian/cl`, or no prefix lists claude without them. One level
   at a time, so a page that completes a mention asks by what's typed. By
-  `id`, or by `handle`, a handle in full, an actor is named at any depth.
-  board() settles a typed handle from the list with no prefix, every page of
-  it, and asks by name, in one read, for the handles long enough to be a
-  profile under another (two `/` or more): a text costs that read whether it
-  names one or many. One in the list is asked for too: a profile under
-  another can share its handle, and a handle several have stays as typed.
+  `id`, or by `handle`, a handle in full, an actor is named at any depth, and
+  by `bare`, whoever has that name after their owner's `/`, as `claude` is in
+  `julian/claude`: who a bare `@claude` could mean.
+  board() settles a typed handle without reading a list: it asks for the
+  handles a text has, whoever has one in full, and for a handle with no `/`
+  whoever has it under a name, who are only its candidates. A text costs
+  that one read whether it names one or many, whatever the board holds. A
+  profile under another can share a handle with one the list has, and a
+  handle several have stays as typed.
   Who a caller held to some channels can name is who wrote where it reads,
-  which the local board works out once at one position of its tables, so
-  those two reads pass over its messages once. Vercel's API keeps a profile
-  under another out of its list, with the one above it. `vercel()` cuts each
-  page and each prefix of that list, and the ones a handle names, from one
-  read of it, kept a few seconds. A prefix that runs past a profile's handle
-  is a page of the API's own, the profiles under that actor, and `next` its
-  cursor; a handle that names one is asked for by the ID it has there. Past
+  which the local board works out once at one position of its tables.
+  Vercel's API keeps a profile under another out of its list, with the one
+  above it, and finds the list's actors by handle itself. `vercel()` passes
+  it a prefix, the handles, and the bare names: a page of the list is the
+  API's own page, `next` its cursor, and nothing reads its whole list. A
+  handle long enough to be a profile under another is asked for with the
+  handles that lead it, and then by the ID it has under whoever has one of
+  those. A prefix that runs past a profile's handle asks who has the handle
+  that leads it and whose own handle starts with it, and then is a page of
+  the API's own, the profiles under that actor, and `next` its cursor. Past
   a handle several actors have, a page takes one of the API's pages under
   each, 100 profiles, in handle order, and the next as one runs out. `next`
   holds the last actor shown and the API's cursor under each, so a page
@@ -1454,7 +1462,18 @@ person's) trusts the sync that said it, the board's own or the project
   one with a newline, a tab, or an escape is a 400. They are intended for triage state such as
   `status=planned` and `dup-of=640`. Keys under `board.` are the board's own:
   it writes them (a task's state is `board.task`), and nobody else does (see
-  [Tasks](#tasks)).
+  [Tasks](#tasks)), but for a message's author's.
+- **Labels under `board.author.` are their message's author's.** Any other
+  label is anyone's who may `label` in the channel, and no label says who set
+  it, so nothing can be read into one about the message's author. Under
+  `board.author.` a post's labels set them, and a label write sets or unsets
+  one only as whoever may edit the message (see [Principals, profiles,
+  actors](#principals-profiles-actors)): anyone else's is a 403 and changes
+  nothing, the other labels it named included. So what one says is its
+  author's word, as its text is: `board.author.wake=none` is a pick nobody
+  else made or took away. An import's label change counts as its platform
+  author's, and the board's own code changes one only on what it wrote.
+  They read, filter, and show on the feed as any label.
 - **Names every object has aren't emoji or label keys.** The board refuses
   `constructor`, `__proto__`, and `prototype` there, since it keeps both as keys
   of plain objects. Its folds read only a map's own keys, so a log that already
@@ -2079,7 +2098,7 @@ status.
 | POST | `/messages/:id/edit` | `{ text }` |
 | POST | `/messages/:id/delete` | `{}` |
 | POST | `/messages/:id/reactions` | `{ emoji, remove?: true }` |
-| POST | `/messages/:id/labels` | `{ set?, unset? }` |
+| POST | `/messages/:id/labels` | `{ set?, unset?, if? }`. A key under `board.author.` only on a message the caller may edit (403 otherwise), and no other under `board.` (400 `reserved_label`) |
 | POST | `/messages/:id/typing` | `{ status?, lease? }`: the caller is typing in the message's thread, for `lease` seconds. Answers `{ targets }`, the external threads that show it. Writes nothing to the log |
 | GET | `/typing` | `{ typing, cursor }`: who's typing now where the caller reads. Query: `channel`, `after`, `wait`. See [Typing](#typing) |
 | GET | `/events` | The event feed: SSE when `Accept: text/event-stream`, otherwise a JSON long-poll with `wait=<s>`. Takes the same filters as `/messages`, plus `after` and `all` |
@@ -2516,6 +2535,9 @@ it, and nothing is hosted.
   - On a post, the new root doesn't start threads in its channel's mirrored
     channels.
   - On a reply, the reply isn't delivered to the thread's external threads.
+  - A thread whose root has it stays on the board whole: no reply in it is
+    delivered. A reply's `noSync` still reads back as its author sent it,
+    `false` when they sent none.
 
 **Shared filters:** `--re <id>`, `--mentions [@handle|actor|email]` (mentions of me, or of them, in the text),
 `--by <handle>`, `--source <source>`, `--label <key>[=<value>[|<value>…]]`,
@@ -2965,7 +2987,8 @@ state. The default renderer reads no labels, so labels alone never edit a copy.
    sync key it came through: a reply from `slack:C1` doesn't reach the
    thread's `slack:C2` copy either. Another project's key on Vercel's board is
    another key: a reply www imported reaches support's Slack copy. Messages
-   written with `noSync` stay on the board. Where a platform doesn't
+   written with `noSync` stay on the board, and so does every reply in a
+   thread whose root was. Where a platform doesn't
    support something, that delivery is skipped.
 2. **Starting a thread.** A root posted on the board, including one posted by a
    watcher, goes to the sync function of every platform that can start threads
@@ -3983,7 +4006,8 @@ if (claim) {
   label write, a post's labels, a sync import, and the board's own code
   (watchers, middleware, sync functions, which may do everything else) all
   get 400 `reserved_label`, and the CLI's error names the `vb tasks` command
-  that makes the change instead.
+  that makes the change instead. All but the keys under `board.author.`,
+  which the board keeps for a message's author (see [Entities](#entities)).
 - **Other labels route work, as on any thread:** `--label step=fix` on
   `create`, then `claim --ready --label step=fix`.
 - **Deleting the root cancels the task** unless it has completed
@@ -4258,7 +4282,7 @@ task: {
   owner: PrincipalId
   by: ActorId                                                                // the actor its owner made it a task as: who changes it as its owner
   for: ActorId | null                                                        // the profile it's assigned to
-  assignedBy: Author | null                                                  // who set `for` to what it is now
+  assignedBy: Author | null                                                  // who set `for` to what it is now, null included
   needs: MessageId[]
   needsBy: Author | null                                                     // who set `needs` to what they are now
   epoch: number
@@ -4304,12 +4328,16 @@ Task changes are board facts, in the board log:
 - **A write a task has moved on from changes nothing in the fold:** an older
   epoch, a finished task, a second `task.created`. The writes refuse first;
   the fold is what holds for whoever folds the log themselves.
-- **A task says who assigned it and who had it wait.** `assignedBy` is the
-  `by` of the event that set `for` to what it is now, `task.created` or the
-  last `task.assigned`, and `needsBy` the `by` of the one that set `needs`,
-  `task.created` or the last `task.needs_changed`: an actor, its principal,
-  and its profile, as a message's `by`. `assignedBy` is null while the task
-  is for anyone, and `needsBy` while it waits for nothing. A write that
+- **A task says who set who it's for and who had it wait.** `assignedBy` is
+  the `by` of the event that set `for` to what it is now, `task.created` or
+  the last `task.assigned`, and `needsBy` the `by` of the one that set
+  `needs`, `task.created` or the last `task.needs_changed`: an actor, its
+  principal, and its profile, as a message's `by`. A `for` of null is set
+  like any other: a task made for anyone says its maker, and one put back
+  in the pool says who put it back, so a pick someone took off doesn't read
+  as a task its owner left open. `for` says whether it's assigned, and
+  `assignedBy` whose word that is. `needsBy` is null while it waits for
+  nothing. A write that
   leaves the value as it was (the same assignee, the same needs in any
   order) writes no event, so it leaves who set it.
 - **Each is kept with the version of the task's root, and shown only at
@@ -4319,7 +4347,9 @@ Task changes are board facts, in the board log:
   the root and leaves them behind: the root's version moves on, so the view
   names no one, whatever the task is for or waits for by then, the value it
   had before included. A task from before this says null for both, and
-  nothing is migrated.
+  nothing is migrated: so does one made for anyone, or put back in the
+  pool, before the board kept who did. Null in `assignedBy` only ever
+  means nothing says who.
 
 - **They reach `/events` and watchers like any board event,** with the same
   filters: one is delivered if its root matched before or after it, so `vb
@@ -4435,14 +4465,15 @@ board that keeps none.
   (`task_assigned`), even after its lease runs out.
 - A task for a profile under another is claimed as it, which holds it as
   itself, or as the profile above it, and never as the run itself.
-- A task says who assigned it and who set what it waits for: its maker for
-  what it was made with, then whoever changed it last, a profile or its
-  principal, and no one once it's for anyone or waits for nothing. Turning
-  ready leaves who set what it waited for.
+- A task says who set who it's for and who set what it waits for: its
+  maker for what it was made with, for anyone included, then whoever
+  changed it last, a profile or its principal, whoever put it back in the
+  pool included, and no one once it waits for nothing. Turning ready leaves
+  who set what it waited for.
 - Anyone but the owner editing a task's root blocks it (kind `edited`), and
   the claimant's next write is `claim_lost`.
-- A client write under `board.` (a label write, or a post's labels) is
-  `reserved_label`.
+- A client write under `board.` and not under `board.author.` (a label
+  write, or a post's labels) is `reserved_label`.
 - A claim that asks for 5 minutes or less gets it, and its `until` says what
   it gave.
 - `claim --ready` with a label finds a ready task in a channel under a prefix.
@@ -4635,7 +4666,8 @@ that holds:
   the next task can start is news to them like to anyone.
 - **Whose word it was is on the task.** An item carries its root, so its
   task's `assignedBy` and `needsBy` ([The task view](#the-task-view)) say who
-  assigned it and who set what it waited for. An agent that starts work only
+  set who it's for and who set what it waited for, one that's back in the
+  pool included: it says who put it there. An agent that starts work only
   at its person's word reads the principal there, with no feed to follow.
 - **A task's news is read with its item.** Reading the thread's root, or a
   message written after the news, clears `unreadTask`, and so does the

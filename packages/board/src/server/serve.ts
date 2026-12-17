@@ -69,7 +69,7 @@ import {
 import type { Method, Protocol } from '../api/protocol.ts'
 import type { ExternalAuthor } from '../contract/external.ts'
 import type { Actor } from '../contract/folds.ts'
-import { ATTACHMENT_BYTES_MAX, MESSAGE_TEXT_MAX, RESERVED_LABEL_PREFIX, TASK_BATCH_MAX, type Attachment, type Labels } from '../contract/schemas.ts'
+import { ATTACHMENT_BYTES_MAX, isAuthorLabel, MESSAGE_TEXT_MAX, RESERVED_LABEL_PREFIX, TASK_BATCH_MAX, type Attachment, type Labels } from '../contract/schemas.ts'
 import { findBlocks } from '../contract/blocks.ts'
 import type { SchemaDefinition } from '../contract/data-schemas.ts'
 import { checkValue } from '../contract/data-values.ts'
@@ -95,10 +95,12 @@ const CREATED = new Set<Method>(['post', 'schedule', 'createTask', 'createTasks'
 
 /**
  * Refuses a label write under `board.`: those keys are the board's own, which only its task writes
- * set, so no caller's write sets or unsets one, this deployment's own code included.
+ * set, so no caller's write sets or unsets one, this deployment's own code included. All but the
+ * ones under `board.author.`, which are a message's author's: a post's go with it, and the backend
+ * lets a label write change one only as that author.
  */
 function ownLabels(set: Labels | undefined, unset: readonly string[] = []) {
-  const key = [...Object.keys(set ?? {}), ...unset].find((name) => name.startsWith(RESERVED_LABEL_PREFIX))
+  const key = [...Object.keys(set ?? {}), ...unset].find((name) => name.startsWith(RESERVED_LABEL_PREFIX) && !isAuthorLabel(name))
   if (key !== undefined) throw new HttpError(400, 'reserved_label', `${key} is the board's own label: only its task writes set labels under ${RESERVED_LABEL_PREFIX}`)
 }
 
@@ -502,22 +504,21 @@ export async function createServe(context: BoardContext): Promise<Serve> {
    * exactly one of the actors the caller can see is written as that, and one that names none or
    * several stays as typed, a mention of no one. Of several, one on the board wins over platform
    * users (a synced user's handle is their display name, theirs to set), and else it's the one who
-   * wrote in `thread`, if exactly one did. The actors are read once, for the first text that has a handle: the
- * list down to the profiles directly under a principal, a page at a time, and for the handles that could name a
- * profile under another (`julian/claude/812`), which that list leaves out, whoever has them, asked by name in one read. A board behind
+   * wrote in `thread`, if exactly one did. No list is read: each text asks for the handles it has, whoever has one
+   * in full at any depth, and for a handle with no `/`, whoever has it under a name (`support/malte` for `@malte`),
+   * who are only its candidates. That is one read a text, whatever the board holds. A board behind
    * this one settles them itself, and a schedule's send goes as it was settled when it was made: a
    * handle that mentioned no one then mentions no one later. An ID is longer than a handle, so where
    * settling would take a text past what a message holds, it stays as typed, each handle's actor a
    * candidate: the writer is never refused for a length they didn't type.
    */
   function settler(caller: Caller, signal: AbortSignal) {
-    let listed: Promise<MentionedActor[]> | null = null
-    /** Each handle asked for by name, and the read that answers it. */
+    /** Each handle asked for, and the read that answers it. */
     const named = new Map<string, Promise<MentionedActor[]>>()
     // Platform users, whose handle is whatever their platform calls them: see `prefer` below.
     const external = new Set<string>()
-    /** Every page of a list of actors, as who a mention could name. */
-    const pages = async (query: { handle?: string[] }) => {
+    /** Every page of the actors a read names, as who a mention could name. */
+    const pages = async (query: { handle: string[]; bare?: string[] }) => {
       const found: MentionedActor[] = []
       for (let after: string | undefined; ; ) {
         const page = await backend.actors(caller, { ...query, limit: ACTORS_LIMIT_MAX, ...(after !== undefined ? { after } : {}) }, signal)
@@ -535,31 +536,22 @@ export async function createServe(context: BoardContext): Promise<Serve> {
         if (error instanceof HttpError && (error.status === 403 || error.status === 404)) return []
         throw error
       })
-    const listing = () => (listed ??= allowed(pages({})))
     /**
-     * Whoever has one of `handles` in full, at any depth: the ones not asked for yet go in one read, a hundred a
-     * request as the list takes them, so a text costs the same read whether it names one or many.
+     * Who the handles of `text` could name, each actor once: whoever has one of them in full, and whoever has one
+     * with no `/` after their owner's. The handles not asked for yet go in one read, a hundred a request as the list
+     * takes them, so a text costs the same read whether it names one or many.
      */
-    const having = async (handles: readonly string[]) => {
+    const actors = async (text: string) => {
+      const handles = [...new Set(extractMentions(text).flatMap((token) => (token.kind === 'handle' ? [token.handle] : [])))]
       const fresh = handles.filter((handle) => !named.has(handle))
       for (let at = 0; at < fresh.length; at += ACTORS_BY_ID_MAX) {
         const batch = fresh.slice(at, at + ACTORS_BY_ID_MAX)
-        const read = allowed(pages({ handle: batch }))
+        const bare = batch.filter((handle) => !handle.includes('/'))
+        const read = allowed(pages({ handle: batch, ...(bare.length > 0 ? { bare } : {}) }))
         for (const handle of batch) named.set(handle, read)
       }
-      return (await Promise.all([...new Set(handles.map((handle) => named.get(handle)!))])).flat()
-    }
-    /**
-     * Who the handles of `text` could name: the list, and whoever has a handle long enough to be a profile under
-     * another, which the list leaves out, each actor once. One in the list is asked for too, since a profile under
-     * another can share its handle.
-     */
-    const actors = async (text: string) => {
-      const known = await listing()
-      const deeper = extractMentions(text).flatMap((token) => (token.kind === 'handle' && token.handle.split('/').length > 2 ? [token.handle] : []))
-      if (deeper.length === 0) return known
-      const found = new Map(known.map((actor) => [actor.id, actor]))
-      for (const actor of await having(deeper)) if (!found.has(actor.id)) found.set(actor.id, actor)
+      const found = new Map<string, MentionedActor>()
+      for (const actor of (await Promise.all([...new Set(handles.map((handle) => named.get(handle)!))])).flat()) if (!found.has(actor.id)) found.set(actor.id, actor)
       return [...found.values()]
     }
     return async (text: string, thread: () => Promise<string | undefined>): Promise<{ text: string; mentions: Mentioned[] }> => {

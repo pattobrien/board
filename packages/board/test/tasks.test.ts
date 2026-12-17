@@ -94,7 +94,7 @@ describe('a task', () => {
     expect(made.status).toBe(201)
     const root = made.body.task as MessageView
     expect(root).toMatchObject({ channel: 'work', text: 'fix CVE-123 in acme/web', re: null, by: { actor: ADA }, labels: { step: 'fix', 'board.task': 'ready' } })
-    expect(root.task).toEqual({ state: 'ready', owner: ADA, by: ADA, for: null, assignedBy: null, needs: [], needsBy: null, epoch: 0, claim: null, blocked: null, result: null, reason: null })
+    expect(root.task).toEqual({ state: 'ready', owner: ADA, by: ADA, for: null, assignedBy: { actor: ADA, principal: ADA, profile: null }, needs: [], needsBy: null, epoch: 0, claim: null, blocked: null, result: null, reason: null })
     expect(made.body.claim).toBeUndefined()
 
     // Anyone who reads the channel reads it, replies in it, and finds it by its state.
@@ -998,14 +998,16 @@ describe("a task's owner", () => {
     expect(code(await deployment('POST', `/tasks/${own.id}/assign`, { for: null }))).toEqual([409, 'task_finished'])
   })
 
-  it("says who assigned it and who set what it waits for: whoever did last, its owner or someone who manages its channel, and no one once it's for anyone and waits for nothing", async () => {
+  it("says who set who it's for and who set what it waits for: whoever did last, its owner or someone who manages its channel, back in the pool too, and no one once it waits for nothing", async () => {
     const { board, ada } = setup()
     const deployment = web(board)
     const indexer = web(board, { 'x-board-profile': 'indexer' })
     const theIndexer = { actor: `${WEB}+indexer`, principal: WEB, profile: 'indexer' }
     const herself = { actor: ADA, principal: ADA, profile: null }
+    const itself = { actor: WEB, principal: WEB, profile: null }
+    // Made for anyone, waiting for nothing: that it's for anyone is its maker's word, and no one has it wait.
     const needed = await task(deployment, 'migrate the table')
-    expect(needed.task).toMatchObject({ for: null, assignedBy: null, needs: [], needsBy: null })
+    expect(needed.task).toMatchObject({ for: null, assignedBy: itself, needs: [], needsBy: null })
     // A profile of its owner's makes it for itself, waiting: both are that profile's word.
     const made = await task(indexer, 'rebuild the index', { for: `${WEB}+indexer`, needs: [needed.id] })
     expect(made.task).toMatchObject({ for: `${WEB}+indexer`, assignedBy: theIndexer, needs: [needed.id], needsBy: theIndexer })
@@ -1022,9 +1024,19 @@ describe("a task's owner", () => {
     await deployment('POST', `/tasks/${made.id}/needs`, { needs: [hers.id] })
     expect((await read(ada, made.id)).task).toMatchObject({ assignedBy: herself, needsBy: herself })
 
-    // Its owner takes both back, then gives it to anyone, waiting for nothing: no one assigned that, and no one has it wait.
-    expect((await deployment('POST', `/tasks/${made.id}/assign`, { for: `${WEB}+indexer` })).body.task.task.assignedBy).toEqual({ actor: WEB, principal: WEB, profile: null })
-    expect((await deployment('POST', `/tasks/${made.id}/assign`, { for: null })).body.task.task).toMatchObject({ for: null, assignedBy: null, needsBy: herself })
+    // Its owner takes who it's for back. Ada puts it in the pool: a pick she took off is her word, not a task its owner left open, to its owner and to whoever lists it.
+    expect((await deployment('POST', `/tasks/${made.id}/assign`, { for: `${WEB}+indexer` })).body.task.task.assignedBy).toEqual(itself)
+    expect((await ada('POST', `/tasks/${made.id}/assign`, { for: null })).body.task.task).toMatchObject({ for: null, assignedBy: herself })
+    expect((await read(deployment, made.id)).task).toMatchObject({ for: null, assignedBy: herself })
+    expect((await deployment('GET', '/tasks?state=all')).body.tasks.find((listed: { message: MessageView }) => listed.message.id === made.id).message.task).toMatchObject({ for: null, assignedBy: herself })
+    // Putting back what's in the pool changes nothing, so it leaves who did. Whatever else changes the task does too.
+    await deployment('POST', `/tasks/${made.id}/assign`, { for: null })
+    await deployment('POST', `/tasks/${made.id}/block`, { reason: 'hold' })
+    await deployment('POST', `/tasks/${made.id}/unblock`)
+    expect((await read(ada, made.id)).task).toMatchObject({ for: null, assignedBy: herself })
+    // Its owner picks again and puts it back themself: their word now. Waiting for nothing, no one has it wait.
+    await deployment('POST', `/tasks/${made.id}/assign`, { for: `${WEB}+indexer` })
+    expect((await deployment('POST', `/tasks/${made.id}/assign`, { for: null })).body.task.task).toMatchObject({ for: null, assignedBy: itself, needsBy: herself })
     expect((await deployment('POST', `/tasks/${made.id}/needs`, { needs: [] })).body.task.task).toMatchObject({ needs: [], needsBy: null })
   })
 
@@ -1904,6 +1916,17 @@ describe("the fold, for whoever folds the board's events themselves", () => {
     expect(shown(then(folded(made), labeled, 'older'))).toMatchObject({ assignedBy: null, needsBy: null })
     // One that changes nothing is no change: an assignment to who it's for already.
     expect(shown(then(folded(made), assigned(fixer), 'older'))).toMatchObject({ assignedBy: by, needsBy: by })
+
+    // Put back in the pool as this board folds it: whoever did is who it says, as for one made for anyone, its maker.
+    expect(shown(then(folded(made), assigned(null)))).toMatchObject({ for: null, assignedBy: other })
+    expect(shown(folded(['task.created', { ...about, needs: [], for: null, by }]))).toMatchObject({ for: null, assignedBy: by })
+    // As an older board folds it, its maker is left on the task, and it's not their word: no one's.
+    const pooled = then(folded(made), assigned(null), 'older')
+    expect(pooled.byId[1]!.task!.assigner?.author).toEqual(by)
+    expect(shown(pooled)).toMatchObject({ for: null, assignedBy: null })
+    // Nor after this board folds what comes next, until someone here says who it's for.
+    expect(shown(then(pooled, labeled))).toMatchObject({ for: null, assignedBy: null })
+    expect(shown(then(then(pooled, assigned(fixer)), assigned(null, by)))).toMatchObject({ for: null, assignedBy: by })
   })
 
   it('keeps tasks on roots that are there: a reply is no task, and a deleted root wears no label', () => {

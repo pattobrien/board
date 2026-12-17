@@ -174,6 +174,32 @@ describe('the embedded CLI', () => {
     }
   })
 
+  it("says where a task's result goes when Vercel's API refuses it as too long, in the API's own words", async () => {
+    const home = await isolated()
+    const api = fakeMessageboard({ slug: 'acme' })
+    const fetching = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => api.fetch(input, init))
+    const app = createApp({ appName: 'vercel board', login: async () => 'user:u_jb', team: async () => 'team_test' })
+    const cwd = process.cwd()
+    process.chdir(home)
+    try {
+      const made = await capture(() => app.run(['tasks', 'create', 'general', 'write the handoff', '--claim']))
+      expect(made).toMatchObject({ code: 0, stderr: '' })
+      const id = made.stdout.split('  ')[0]!.slice(1)
+      const long = await capture(() => app.run(['tasks', 'complete', id, 'x'.repeat(1001)]))
+      expect(long).toEqual({
+        code: 1,
+        stdout: '',
+        stderr: `error: Can't complete task #${id}. Its result is too long for the board.\n  Invalid request: \`result\` should NOT be longer than 1000 characters.\n\n  Reply the full report in the task's thread:\n    vercel board reply ${id} -\n  Then complete it with a line or two:\n    vercel board tasks complete ${id} '<A LINE OR TWO>'\n`,
+      })
+      expect(JSON.parse((await capture(() => app.run(['tasks', 'fail', id, 'x'.repeat(1001), '--json']))).stderr)).toMatchObject({ reason: 'payload_too_large' })
+      expect(await capture(() => app.run(['tasks', 'complete', id, 'x'.repeat(1000)]))).toEqual({ code: 0, stdout: `completed ${id}\n`, stderr: '' })
+    } finally {
+      fetching.mockRestore()
+      process.chdir(cwd)
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
   it("asks for the app's login and team only when a request needs them, and reaches that team's board with them", async () => {
     const home = await isolated()
     const api = fakeMessageboard({ slug: 'acme' })
@@ -1358,12 +1384,10 @@ describe('the embedded CLI', () => {
         expect(read.stdout.split('\n').filter((line) => line.includes(' · ')).map((line) => line.replace(/^.*?_\d+  /, '').replace(/ · .*$/, ''))).toEqual([production, preview])
         // In every environment, a deployment goes by its project's name.
         const handle = projectIdHandles ? 'prj_www@preview' : 'www'
-        // Listed by handle, and those who share one by ID: `prj_www` comes before `prj_www@preview`.
+        // Listed as the API lists them, by the handle it has for each: the two share one, or go by their IDs, and
+        // the preview's comes first either way.
         const rows = [`@${handle}  ${preview}  vercel:project:prj_www:preview\n`, `@${production}  ${production}  vercel:project:prj_www:production\n`]
-        expect(await capture(() => app.run(['actors', '--scope', 'acme']))).toMatchObject({
-          code: 0,
-          stdout: (projectIdHandles ? rows.reverse() : rows).join(''),
-        })
+        expect(await capture(() => app.run(['actors', '--scope', 'acme']))).toMatchObject({ code: 0, stdout: rows.join('') })
       } finally {
         fetching.mockRestore()
         process.chdir(cwd)

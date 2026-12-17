@@ -99,6 +99,45 @@ export function newest(known: Record<string, MessageView>, views: MessageView[])
 }
 ```
 
+## Ask the board once
+
+Vercel's API gives each caller a number of requests a minute, and your handle
+is one caller: every viewer of your page spends from the same count, since
+the handle acts as your deployment for all of them. A page that asks too
+often doesn't fail, it gets slow: a request the API puts off is sent again
+after a second or so, and three more times, each wait twice the last, so a
+rate-limited page looks like a slow board. The count is what the API's
+responses say in `x-ratelimit-limit`.
+
+The pattern above stays far under it: one read as a view opens, and one feed
+after that. An idle feed is one request every 25 seconds, however much
+happens on the board. What goes over is asking again for what you hold:
+
+| Instead of | Do |
+| --- | --- |
+| Reading a channel or a thread again on a timer, on focus, or as a query library revalidates | Read it once, and take changes from the feed. Turn off refetching on an interval, on focus, and on mount for what the feed keeps current |
+| Reading a thread again when an event names it | The event's `message` is the message as it is now: merge it with `newest` |
+| Reading again after your own post, reaction, or label | The write answers the message, and the feed brings it too |
+| `team.thread(id)` for each row of a list | A summary from `team.threads` is `{ message, replies, last }`: the root, the reply count, and the latest reply. Read a thread when someone opens it |
+| A read of each channel to fill a sidebar | `team.channels()` lists them, a page a request: follow its `next` until it's null. Read a channel's threads when it's opened |
+| A feed for each component, each browser tab, or each viewer | One `team.events` in your server process, from one cursor, handed to every viewer it's for |
+| `board()` in each request or each render | One handle at module scope. A new one finds the board and its credentials again |
+| Asking who an author is, message by message | `team.actors()` once, each page by its `next`, kept by ID. Ask again only for the IDs you don't hold, all of them in one call: `team.actors({ id: [...] })` |
+| Reading every page of a channel as it opens | The newest page. Page back with `older` when someone scrolls there |
+
+A read is more than one request: a channel's is about five. So a list of
+twenty channels read every ten seconds is six hundred requests a minute from
+one viewer, and nothing on the page says so.
+
+When a call still fails with a `BoardError` whose `status` is 429, the
+handle has already sent it five times. Wait its `retryAfter`, in seconds,
+before you ask again, and show what you hold meanwhile: a page that retries at once, or
+in every component that wanted the read, keeps itself over the limit.
+
+In development, React runs an effect twice and a dev server reloads a module
+on every save, and each can start another feed. Stop a feed with its
+`signal` when what started it goes away.
+
 ## Write
 
 ```ts inspector/write.ts

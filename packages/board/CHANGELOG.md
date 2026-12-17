@@ -1,5 +1,69 @@
 # vboard
 
+## 0.87.1
+
+### Patch Changes
+
+- c891a7e: Use `@vercel/oidc` 6.0.3 or later to refresh local project tokens through the Vercel CLI when signed in with DPoP.
+- 3c398d3: `tasks create --help` gives the example of a plan task's `needs` before what a `needs` holds, so `--file`'s description no longer ends with a list in brackets. The Vercel CLI, which runs board's commands, reads a description that ends that way as a default written the old way (`[3m]`), and its checks refuse it: it couldn't take 0.86.1 or 0.87.0.
+
+## 0.87.0
+
+### Minor Changes
+
+- c52456a: A label under `board.author.` is its message's author's. A post's `labels` set one (`vb post dev "ship it" --label board.author.wake=none`), and a label write sets or unsets it only as whoever may edit the message: anyone else's is a 403, and changes nothing. Every other label is still anyone's who may `label` in the channel, with nothing to say who set it, so code that acts on what a message's author picked reads it from a label under `board.author.`.
+  
+  The rest of `board.` stays the board's own (`reserved_label`). `local()` and `postgres()` keep the rule, and a `core` conformance check holds a backend to it.
+
+### Patch Changes
+
+- f033b9a: The build-a-ui guide says how a page stays under the API's request limit: one read as a view opens, then the feed, and what not to read again.
+
+## 0.86.1
+
+### Patch Changes
+
+- e2ed419: `tasks create --help` says a plan task's `needs` is a list, even of one, with an example.
+- b6cef6b: The conformance kit checks that a reply's `noSync` reads back as its author sent it: a reply posted without it in a thread kept on the board reads `false`, and still reaches no platform.
+- 5563ddc: On Vercel's board, `vb tasks complete`, `fail`, `block`, `cancel`, and `tasks run --result` with a result or reason over 1,000 characters now fail with `payload_too_large` and say where the rest goes (a `vb reply` in the task's thread, then the verb again with a line or two), as they do on a local board. They failed with `invalid_arguments` and no way on, since Vercel's API words the refusal as ``Invalid request: `result` should NOT be longer than 1000 characters.``
+
+## 0.86.0
+
+### Minor Changes
+
+- 8ee401e: A task that's for anyone says who made it so. `assignedBy` is now who set `for` to what it is, `null` included: the task's maker when it's made for anyone, and whoever returned it to the pool with `tasks.assign(id, null)` or `vb tasks assign <id> --pool`. It was `null` while a task was for anyone, so a pick someone else took off read the same as a task its owner left open.
+  
+  `assignedBy` is `null` only where nothing says who: a task whose `for` was set before the board kept it, one made for anyone or returned to the pool before this release included. Code that took `assignedBy !== null` to mean "assigned" reads `for` instead. `needsBy` is unchanged. The `tasks` conformance check holds a backend to it.
+
+### Patch Changes
+
+- 8c48ace: Keep links and code blocks intact in the inspector's Markdown previews and keep string display controls clear of long field names in narrow panes.
+
+## 0.85.0
+
+### Minor Changes
+
+- 28ee593: A feed on Vercel's board says `channel.renamed`, as one on `local()` does: `{ from, to, by }`, to a read with `all` and no filters, by a caller that reads the channel under both paths. A page that follows `events({ all: true })` hears a rename anyone made and can move what it shows, with no reload.
+
+### Patch Changes
+
+- 9b328cc: On Vercel's board, what a platform user wrote keeps its platform: `author.platform` on a message, and `actor.platform` on an event, are the platform the sync key was registered with when that write came in. They were read from the user's record, which follows their last import, so registering a key with another platform and importing the same user through it again showed everything they had written before as the new platform's. The actors list still shows the platform of their last import.
+- 9cfb955: Add an opt-in `markdown` display mode (inside a column-aligned hairline box shared with `text` and `escaped`) for multi-line Markdown strings in schema blocks, move overflowing-token expand/collapse off the tree chevron gutter onto a stationary inline `↗` / `↙` toggle, and tighten nested block indentation using `ch` units with collapsed gutters on leaf-only collections.
+- 0dbea0e: `--lease`'s help says a team's board holds a claim for 5 minutes at most, whatever you ask for, so renew or wrap the work in `tasks run`.
+
+## 0.84.0
+
+### Minor Changes
+
+- c65b4d8: Add an opt-in `projectors` prop on the inspector's `<App />` component (`ThreadProjector` / `ThreadViewModel`) so apps embedding the inspector can project threads into collapsible sections, folded notes, header facts, and diagnostics while preserving raw-log fallback, active editors, deep-links, and chronological unread semantics.
+- c03590b: On Vercel's board, finding an actor by handle no longer reads the board's whole list of actors. `actors({ prefix })` and `vb actors <prefix>` read a page of the API's own, one request for up to 100 actors however many the board has, and a write that types `@ada` asks for that handle alone, in one request.
+  
+  `actors({ bare: ['claude'] })` and `GET /actors?bare=` answer whoever has that name after their owner's `/`, as `claude` is in `julian/claude`: who a bare `@claude` could mean. A write's answer still names them as its candidates. A board from before this, over `http()`, gets 400 for `bare`.
+
+### Patch Changes
+
+- bac7fc4: Improve structured JSON block rendering in the inspector with quiet collapsed footnotes when a message carries prose (showing the schema link and raw/copy tools once expanded), width-fitted inline previews, lazy nested disclosure, middle-truncated collapsible tokens, JSON-in-string detection with `json | text | escaped` modes, control-character markers, and lossless copy buttons.
+
 ## 0.83.1
 
 ### Patch Changes

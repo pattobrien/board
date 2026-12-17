@@ -8,7 +8,7 @@ import { actorAbove, importedHandle, isOrUnder, nameOrUnder, profileShownName, u
 import { parseProfileHeader } from '../src/contract/profile-header.ts'
 import { compileAccess, parseCan } from '../src/server/access.ts'
 import { findBlocks } from '../src/contract/blocks.ts'
-import { mentionedActors } from '../src/contract/mentions.ts'
+import { mentionedActors, nameUnderOwner } from '../src/contract/mentions.ts'
 import { checkValue } from '../src/contract/data-values.ts'
 import { matchesText } from '../src/server/text-fold.ts'
 import { mentionsIn } from '../src/contract/mentions.ts'
@@ -102,7 +102,7 @@ type Task = {
   /** The actor its owner made it as: itself, or one of its profiles, which is held to the tasks it made. */
   by: string
   for: string | null
-  /** Who assigned it to `for`, and who set `needs`, as the API answers an actor: null for a task that's for anyone, or waits for nothing. */
+  /** Who set `for` to what it is, null included, and who set `needs`, as the API answers an actor: null where nothing says who set `for`, and for a task that waits for nothing. */
   assignedBy: Actor | null
   needs: string[]
   needsBy: Actor | null
@@ -212,6 +212,11 @@ const namesActor = (name: string, id: string): boolean => {
 
 /** Whether `actor` may change what `by` wrote: its principal did, and when it writes as a profile, as that one or as one above it. */
 const owns = (actor: Actor, by: Actor) => samePrincipal(by.principal, actor.principal) && (!actor.profile || isOrUnder(actor.id, by.id))
+
+/** A label under `board.author.`: its message's author's, set with a post and changed after only by who owns the message. */
+const authorLabel = (key: string) => key.startsWith('board.author.')
+/** A label no caller writes: under `board.`, the board's own, but for an author's. */
+const reservedLabel = (key: string) => key.startsWith('board.') && !authorLabel(key)
 
 /**
  * Who a request is: its bearer names a principal, or is a credential `tokens` maps to one. Its
@@ -519,6 +524,12 @@ function fakeBoard(shared: Shared, boardId: string) {
   /** The name of the channel a change is in, which every event of a feed says. */
   const channelNameOf = (change: Change) => channels.find((channel) => channel.id === change.channelId)?.name ?? ''
 
+  /** Whether a read shows a change of a channel it reads: a rename says two names, and goes to a caller that reads the channel under both. */
+  const showsTo = (actor: Actor, change: Change) => {
+    const { from, to } = (change.type === 'channel.renamed' ? change.name : {}) as { from?: string; to?: string }
+    return from === undefined || to === undefined || (mayIn(actor, 'read', from) && mayIn(actor, 'read', to))
+  }
+
   /** A change as a read of a feed answers it: under its own cursor, with its message as it is now when asked for. */
   function changeShown(url: URL, change: Change, cursor: string) {
     const message = url.searchParams.get('include') === 'message' && change.messageId && !shared.unshown.has(change.messageId) ? messageNamed(change.messageId) : undefined
@@ -549,7 +560,7 @@ function fakeBoard(shared: Shared, boardId: string) {
     }
     const within = (change: Change) => {
       const name = channels.find((channel) => channel.id === change.channelId)?.name ?? ''
-      return (tree === null || name === tree.slice(0, -1) || name.startsWith(tree)) && mayRead(actor, change.channelId as string)
+      return (tree === null || name === tree.slice(0, -1) || name.startsWith(tree)) && mayRead(actor, change.channelId as string) && showsTo(actor, change)
     }
     if (last !== null) {
       const start = Math.max(expiredLog, log.length - FEED_LOOKBACK)
@@ -794,8 +805,8 @@ function fakeBoard(shared: Shared, boardId: string) {
       reactions: new Map(),
       // A post's labels commit with it, so its event's message already has them.
       labels: { ...body.labels },
-      // A root kept off every platform keeps its whole thread off, its replies too.
-      ...(body.noSync || thread.messages[0]?.noSync ? { noSync: true } : {}),
+      // Its author's own word. A root kept off every platform keeps its whole thread off itself.
+      ...(body.noSync ? { noSync: true } : {}),
       feedSequence: 0,
       ...(files.length ? { attachments: files.map(({ id, name, type, size }) => ({ id, name, type, size })) } : {}),
       ...(body.schedule ? { schedule: body.schedule } : {}),
@@ -1218,7 +1229,7 @@ function fakeBoard(shared: Shared, boardId: string) {
     if (body.channel !== undefined) tokenMayIn(actor, 'post', String(body.channel))
     const known = body.channel !== undefined ? channels.find((c) => c.name === body.channel) : channelAt(body.channelId)
     if (known) tokenMay(actor, 'post', known.id)
-    if (Object.keys(body.labels ?? {}).some((key) => key.startsWith('board.'))) throw new Refused(400, 'reserved_label', "Labels under board. are the board's own.")
+    if (Object.keys(body.labels ?? {}).some((key) => reservedLabel(key))) throw new Refused(400, 'reserved_label', "Labels under board. are the board's own.")
     // A first message whose embedded block doesn't match the schema it names starts no thread, and makes no channel.
     for (const found of typeof body.text === 'string' && body.text.includes('json#') ? findBlocks(body.text) : []) {
       const schema = found.problem === undefined ? shared.schemaOf(found.id) : undefined
@@ -1363,7 +1374,9 @@ function fakeBoard(shared: Shared, boardId: string) {
   }
   const note = (value: unknown, what: string, required: boolean): string | null => {
     if (value === undefined && !required) return null
-    if (typeof value !== 'string' || value.trim().length === 0 || value.length > 1000) throw bad(`${what} is 1 to 1,000 characters, not blank.`)
+    // Its schema refuses one too long in the API's own words, before the endpoint sees it.
+    if (typeof value === 'string' && value.length > 1000) throw bad(`Invalid request: \`${what}\` should NOT be longer than 1000 characters.`)
+    if (typeof value !== 'string' || value.trim().length === 0) throw bad(`${what} is 1 to 1,000 characters, not blank.`)
     return value
   }
   /** A lease as it's given: what was asked, 30 to 3,600 seconds, up to 300, and 300 when none was. */
@@ -1508,7 +1521,7 @@ function fakeBoard(shared: Shared, boardId: string) {
   function makeTask(thread: Thread, actor: Actor, checked: ReturnType<typeof checkedTask>, operationId: unknown) {
     // One that needs others waits as it's made, always: when they have all completed already, its `task.ready` follows
     // in the same write, before its claim. One that needs none is ready as it's made, with no `task.ready`.
-    thread.task = { state: checked.needs.length > 0 ? 'waiting' : 'ready', owner: checked.owner, by: actor.id, for: checked.for, assignedBy: checked.for === null ? null : keptActor(actor), needs: checked.needs, needsBy: checked.needs.length > 0 ? keptActor(actor) : null, epoch: 0, claim: null, blocked: null, result: null, reason: null }
+    thread.task = { state: checked.needs.length > 0 ? 'waiting' : 'ready', owner: checked.owner, by: actor.id, for: checked.for, assignedBy: keptActor(actor), needs: checked.needs, needsBy: checked.needs.length > 0 ? keptActor(actor) : null, epoch: 0, claim: null, blocked: null, result: null, reason: null }
     taskEvent(thread, 'task.made', actor, undefined, operationId)
     if (checked.for !== null) taskArrived(thread, 'assigned', actor.id)
     ready(thread, actor, operationId, { own: true })
@@ -1566,7 +1579,7 @@ function fakeBoard(shared: Shared, boardId: string) {
       if (typeof task.text !== 'string' || (!task.text.trim() && !(task.attachments?.length && task.text === '')) || task.text.length > 10_000) throw new Refused(400, 'invalid_message', 'A message is 1 to 10000 characters.')
       const labels = task.labels ?? {}
       if (typeof labels !== 'object' || Object.values(labels).some((value) => typeof value !== 'string')) throw new Refused(400, 'invalid_label')
-      if (Object.keys(labels).some((key) => key.startsWith('board.'))) throw new Refused(400, 'reserved_label', "Labels under board. are the board's own.")
+      if (Object.keys(labels).some((key) => reservedLabel(key))) throw new Refused(400, 'reserved_label', "Labels under board. are the board's own.")
       if (Object.keys(labels).length > 16) throw new Refused(400, 'too_many_labels')
       if ((task.for ?? null) !== null && !profileOf(owner, task.for)) throw new Refused(400, 'invalid_for', "A task is assigned to one of its owner's profiles.")
     }
@@ -1981,7 +1994,7 @@ function fakeBoard(shared: Shared, boardId: string) {
         lapse()
         if (task.for !== to) {
           task.for = to
-          task.assignedBy = to === null ? null : keptActor(actor)
+          task.assignedBy = keptActor(actor)
           taskEvent(thread, 'task.assigned', actor, from, op)
           if (to !== null) taskArrived(thread, 'assigned', actor.id)
         }
@@ -2533,6 +2546,8 @@ function fakeBoard(shared: Shared, boardId: string) {
         message.changes++
         emit(thread.channelId, { type: body.remove ? 'message.reaction_removed' : 'message.reaction_added', ...ref, emoji: body.emoji, ...through }, author)
       } else if (body.op === 'labels') {
+        // An author's label is the message's author's: an import changes one only as that same platform user.
+        if ([...Object.keys(body.set ?? {}), ...(body.unset ?? [])].some(authorLabel) && by.id !== author.id) throw new Refused(403, 'message_not_owned')
         for (const [label, value] of Object.entries(body.if ?? {})) if ((message.labels[label] ?? null) !== value) throw new Refused(409, 'label_conflict')
         const before = { ...message.labels }
         for (const label of body.unset ?? []) delete message.labels[label]
@@ -2808,7 +2823,7 @@ function fakeBoard(shared: Shared, boardId: string) {
     // Text and mentions narrow by content; labels alone by the message's own labels.
     const byContent = text !== undefined || mentions !== undefined
     if (!byContent && wanted.length === 0) throw new Refused(400, 'invalid_request', 'Search by `text`, `labels`, `mentions`, or more than one of them.')
-    if (!byContent && wanted.some(({ key }) => key.startsWith('board.'))) throw new Refused(400, 'invalid_request', 'Search by a `board.` label needs `text` or `mentions` too.')
+    if (!byContent && wanted.some(({ key }) => reservedLabel(key))) throw new Refused(400, 'invalid_request', 'Search by a `board.` label needs `text` or `mentions` too.')
     const named = channelId !== undefined ? channels.find((c) => c.id === channelId) : channel !== undefined ? channels.find((c) => c.name === channel) : undefined
     if ((channelId !== undefined || channel !== undefined) && (!named || !mayRead(actor, named.id))) throw new Refused(404, 'channel_not_found')
     // A whole board's, or a tree's, is the channels the caller reads: what it can't read never comes back.
@@ -2954,7 +2969,10 @@ function fakeBoard(shared: Shared, boardId: string) {
       // Its grants' lines for it go with the name, in the same write, or the rename is refused.
       const others = channels.filter((c) => c.id !== channel.id)
       access.renamed(channel.name, name, { from: others.some((c) => c.name.startsWith(`${channel.name}/`)), to: others.some((c) => c.name.startsWith(`${name}/`)) })
+      const from = channel.name
       channel.name = name
+      // Its feed says the rename, with the write: an event about the channel alone, by whoever renamed it.
+      emit(channel.id, { type: 'channel.renamed', name: { from, to: name } }, actor)
       return { channel }
     }
     if (version === 1 && (rest === '/me/inbox' || rest.startsWith('/me/inbox/'))) return inboxRoute(method, rest, url, body, actor, signal)
@@ -3140,7 +3158,33 @@ function fakeBoard(shared: Shared, boardId: string) {
       const ids = url.searchParams.getAll('id')
       const under = url.searchParams.get('under')
       const [prefix, limit] = [url.searchParams.get('prefix'), url.searchParams.get('limit')]
-      if (under === null && (prefix !== null || limit !== null)) throw new Refused(400, 'invalid_request', '`prefix` and `limit` go with `under`.')
+      const [handles, bare] = [url.searchParams.getAll('handle'), url.searchParams.getAll('bare')]
+      const named = handles.length > 0 || bare.length > 0
+      if (ids.length > 0 && (prefix !== null || named)) throw new Refused(400, 'invalid_request', 'Pass either `id` or what a handle is or starts with, not both.')
+      if (named && (under !== null || prefix !== null)) throw new Refused(400, 'invalid_request', '`handle` and `bare` take no `under` and no `prefix`.')
+      if (limit !== null && under === null && prefix === null && !named) throw new Refused(400, 'invalid_request', '`limit` goes with `under`, `prefix`, `handle`, or `bare`.')
+      if (under === null && (prefix !== null || named)) {
+        // By handle, from the list, which holds no profile under another: the ones whose handle starts with a prefix,
+        // or the ones with the handles asked for in full and then whoever has a bare name after their owner's `/`.
+        const size = Number(limit ?? 50)
+        if (!Number.isInteger(size) || size < 1 || size > 100) throw new Refused(400, 'invalid_request', 'A page holds 1 to 100 actors.')
+        if (handles.length > 100 || bare.length > 100 || (prefix?.length ?? 0) > 300) throw new Refused(400, 'invalid_request')
+        const lower = (view: ActorView) => view.handle.toLowerCase()
+        const [starts, full, names] = [prefix?.toLowerCase(), new Set(handles.map((handle) => handle.toLowerCase())), new Set(bare.map((name) => name.toLowerCase()))]
+        const place = (view: ActorView) => `${starts !== undefined || full.has(lower(view)) ? 0 : 1}${lower(view)}\0${view.id}`
+        const listed = [...actors.values()]
+          .filter((view) => actorAbove(view.id) === null && (starts !== undefined ? lower(view).startsWith(starts) : full.has(lower(view)) || names.has(nameUnderOwner(lower(view)) ?? '')))
+          .sort((a, b) => (place(a) < place(b) ? -1 : 1))
+        // A cursor reads on only with what it was answered for.
+        const scope = `handles#${JSON.stringify([starts ?? null, [...full], [...names]])}#`
+        const cursor = url.searchParams.get('cursor')
+        const after = cursor === null ? null : Buffer.from(cursor, 'base64url').toString()
+        if (after !== null && !after.startsWith(scope)) throw new Refused(400, 'invalid_cursor', 'Cursor belongs to another query.')
+        const from = after === null ? 0 : listed.findIndex((view) => place(view) > after.slice(scope.length))
+        const rest = from === -1 ? [] : listed.slice(from)
+        const shown = rest.slice(0, size)
+        return { actors: shown, cursor: rest.length > size ? Buffer.from(`${scope}${place(shown.at(-1)!)}`).toString('base64url') : null }
+      }
       if (under !== null) {
         // The profiles directly under an actor that writes as a profile, by name: a principal's own are in the list, and a platform user has none.
         if (ids.length > 0) throw new Refused(400, 'invalid_request', 'Pass either `id` or `under`, not both.')
@@ -3197,7 +3241,7 @@ function fakeBoard(shared: Shared, boardId: string) {
       const kept = expired.get(channelId) ?? 0
       if (last !== null) {
         const start = Math.max(kept, feed().length - last)
-        return { events: feed().slice(start).map((change, i) => changeShown(url, change, cursorAt(channelId, start + i + 1))), cursor: cursorAt(channelId, feed().length), caughtUp: true }
+        return { events: feed().slice(start).flatMap((change, i) => (showsTo(actor, change) ? [changeShown(url, change, cursorAt(channelId, start + i + 1))] : [])), cursor: cursorAt(channelId, feed().length), caughtUp: true }
       }
       const cursor = url.searchParams.get('cursor')
       if (cursor !== null && url.searchParams.get('from') !== null) throw new Refused(400, 'invalid_cursor')
@@ -3207,13 +3251,13 @@ function fakeBoard(shared: Shared, boardId: string) {
       const until = Date.now() + Math.min(Number(url.searchParams.get('wait') ?? 0), 25) * 1000
       while (feed().length === from && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 10))
       const include = url.searchParams.get('include') === 'message'
-      const events = feed()
-        .slice(from, from + 48)
-        .map((change, i) => {
-          const message = include && change.messageId && !shared.unshown.has(change.messageId) ? messageNamed(change.messageId) : undefined
-          return { ...change, channel: channelNameOf(change), cursor: cursorAt(channelId, from + i + 1), ...(message ? { currentMessage: show(message) } : {}) }
-        })
-      return { events, cursor: cursorAt(channelId, from + events.length), caughtUp: from + events.length >= feed().length }
+      const taken = feed().slice(from, from + 48)
+      const events = taken.flatMap((change, i) => {
+        if (!showsTo(actor, change)) return []
+        const message = include && change.messageId && !shared.unshown.has(change.messageId) ? messageNamed(change.messageId) : undefined
+        return [{ ...change, channel: channelNameOf(change), cursor: cursorAt(channelId, from + i + 1), ...(message ? { currentMessage: show(message) } : {}) }]
+      })
+      return { events, cursor: cursorAt(channelId, from + taken.length), caughtUp: from + taken.length >= feed().length }
     }
     if ((found = /^\/threads\/([^/]+)$/.exec(rest)) && method === 'GET') {
       const thread = threadAt(found[1]!)
@@ -3252,7 +3296,7 @@ function fakeBoard(shared: Shared, boardId: string) {
       if (again) return { ...again, ...inChannel }
       // A reply's labels commit with it, and take `label` where it's posted.
       if (Object.keys(body.labels ?? {}).length) tokenMay(actor, 'label', thread.channelId)
-      if (Object.keys(body.labels ?? {}).some((key) => key.startsWith('board.'))) throw new Refused(400, 'reserved_label', "Labels under board. are the board's own.")
+      if (Object.keys(body.labels ?? {}).some((key) => reservedLabel(key))) throw new Refused(400, 'reserved_label', "Labels under board. are the board's own.")
       return { ...once(actor, body.operationId, () => ({ thread: showThread(thread), message: show(post(actor, thread, body as { text: string; replyTo?: number; clientId?: string; labels?: Record<string, string>; attachments?: string[]; after?: number; noSync?: boolean })) })), ...inChannel }
     }
     if ((found = /^\/threads\/([^/]+)\/messages\/(\d+)(\/delete|\/reactions|\/labels)?$/.exec(rest))) {
@@ -3305,7 +3349,9 @@ function fakeBoard(shared: Shared, boardId: string) {
         const set = (body.set ?? {}) as Record<string, string>
         const unset = (body.unset ?? []) as string[]
         if (unset.some((key) => Object.hasOwn(set, key))) throw new Refused(400, 'invalid_label')
-        if ([...Object.keys(set), ...unset].some((key) => key.startsWith('board.'))) throw new Refused(400, 'reserved_label', "Labels under board. are the board's own.")
+        if ([...Object.keys(set), ...unset].some((key) => reservedLabel(key))) throw new Refused(400, 'reserved_label', "Labels under board. are the board's own.")
+        // An author's label changes as the message's text does: by who owns the message.
+        if ([...Object.keys(set), ...unset].some(authorLabel) && !owns(actor, message.createdBy)) throw new Refused(403, 'message_not_owned')
         // What the labels must be now, checked with the change: a value, or null for none. A task's `board.task` reads as any label does.
         const current = labelsOf(message)
         for (const [key, want] of Object.entries((body.if ?? {}) as Record<string, string | null>).sort(([a], [b]) => (a < b ? -1 : 1))) {
