@@ -190,3 +190,43 @@ describe('the inspector in a route handler, given too much', () => {
     expect(pulled).toBeLessThan(40)
   })
 })
+
+describe('the inspector in a route handler, as whoever is visiting', () => {
+  it('acts as the handle the visitor callback names for each request, writes as no profile without asking, and refuses one it names no one for', async () => {
+    const url = `${server.origin}/api/board`
+    const ada = createBoardClient({ url, token: await personToken('u_ada', url), profile: null })
+    const visiting = inspector({ basePath: '/board', visitor: (request) => (request.headers.get('x-visitor') === 'ada' ? ada : null) })
+    const as = (visitor: string) =>
+      createBoardClient({ url: `${ORIGIN}/board/board`, token: '', headers: { ...PAGE, 'x-visitor': visitor }, profile: null, fetch: (input, init) => visiting(new Request(input, init)) })
+    const html = await (await visiting(new Request(`${ORIGIN}/board`, { headers: { 'x-visitor': 'ada' } }))).text()
+    expect(html).not.toContain('inspect-named')
+    expect((await visiting(new Request(`${ORIGIN}/board`))).status).toBe(401)
+    expect(await as('ada').me()).toMatchObject({ actor: 'vercel:user:u_ada' })
+    expect((await as('ada').post('ops', 'from the visitor')).by).toMatchObject({ actor: 'vercel:user:u_ada', profile: null })
+    await expect(as('stranger').me()).rejects.toMatchObject({ status: 401 })
+  })
+
+  it('writes as the visitor when it is given a board too, under a profile when the page names one, and still answers only its own page', async () => {
+    const visiting = inspector({ board: client, basePath: '/board', visitor: () => client })
+    const write = (headers: Record<string, string>, path = '/messages') =>
+      visiting(
+        new Request(`${ORIGIN}/board/board${path}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...headers },
+          body: JSON.stringify({ channel: 'ops', text: 'from the visitor' }),
+        }),
+      )
+    expect(await (await visiting(new Request(`${ORIGIN}/board`))).text()).not.toContain('inspect-named')
+    const unnamed = await write(PAGE)
+    expect(unnamed.status).toBe(201)
+    expect(await unnamed.json()).toMatchObject({ message: { by: { actor: 'vercel:user:u_julian', profile: null } } })
+    const named = await write({ ...PAGE, 'x-board-profile': 'ada' })
+    expect(named.status).toBe(201)
+    expect(await named.json()).toMatchObject({ message: { by: { actor: 'vercel:user:u_julian+ada', profile: 'ada' } } })
+    expect((await write({ ...PAGE, 'x-inspect-token': 'guess' })).status).toBe(403)
+    expect((await write({ ...PAGE, 'sec-fetch-site': 'cross-site' })).status).toBe(403)
+    expect((await write({ ...PAGE, origin: 'https://evil.example' })).status).toBe(403)
+    expect((await write(PAGE, '/%2E%2E%2Fsecret')).status).toBe(400)
+    expect((await write({ ...PAGE, 'content-length': String(2 * 1024 * 1024) })).status).toBe(413)
+  })
+})
